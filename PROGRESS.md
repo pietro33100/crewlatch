@@ -16,7 +16,7 @@
 
 ## Known issues and open items
 - **Undocumented behavior we rely on:** an unlisted `_hook` that hooks can still call (S-d), and Claude Code respawning a crashed MCP server (S-a; the R2 docs say otherwise). Both need contract tests in Phase 3.
-- **The asyncRewake waiter is deaf after its `timeout`.** Whether a long `timeout` is honoured is recorded in `spikes/c-idle-wake/README.md` under "Long timeout". It decides whether the monitor fallback is needed by default.
+- **The asyncRewake waiter is deaf after its `timeout`.** A long `timeout` is honoured (3600 s woke the session after 657 s idle), so the design uses 4 h and re-arms at every Stop. After a long idle period, the model's first action took about 3 s because the prompt cache was cold. The wake itself took 145 ms.
 - SessionStart(resume) context from a command hook does reach the model (a random token was quoted), but haiku muddled its answer. Re-check with the real shim in Phase 3.
 - The asyncRewake and monitor wake mechanisms were not tested in `-p` / headless mode.
 - `pnpm` is not installed on this machine. Phase 1 will use `corepack enable`, which ships with Node, and will ask first if that needs anything beyond it.

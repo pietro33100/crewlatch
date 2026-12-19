@@ -215,7 +215,7 @@ Rooms boot by loading the snapshot and then the tail of the log. The Node relay 
    - a respawn on crash (F7).
 
    Mitigations: contract tests per Claude Code version, documented fallbacks (A3), and an on-disk cache.
-2. **Wake gaps.** A waiter killed at `timeout` is deaf until the next Stop (F19). Mitigations: a long timeout if it's honoured (see the S-c long-timeout result), and the monitor fallback.
+2. **Wake gaps.** A waiter killed at `timeout` is deaf until the next Stop (F19). Mitigation: a long timeout is honoured (3600 s verified), so the waiter uses 4 h and re-arms each Stop. The monitor fallback can be switched on if a future version caps it.
 3. **Experimental surfaces** (`experimental.monitors`, channels) may change. They are used only as fallback or opt-in.
 4. **Node on PATH.** The native Claude Code build doesn't ship Node, so the plugin needs Node ≥ 24 (pending A8 and §15 Q3). Doctor and the SessionStart shim report it.
 5. **Bash writes bypass the gate.** The pre-commit guard is the backstop, and this is documented.

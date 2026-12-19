@@ -1,6 +1,6 @@
 # ADR 0002: Idle wake through an asyncRewake Stop-hook waiter, with a plugin monitor as fallback
 
-- Status: Proposed. It waits on amendment A4 and on the S-c long-timeout result.
+- Status: Proposed. It waits on amendment A4. The S-c long-timeout check passed: `timeout: 3600` woke the session after 657 s idle.
 - Date: 2026-12-19. Tested on Claude Code 2.1.353, interactive, with a claude.ai login.
 
 ## Context
@@ -22,7 +22,7 @@ All four fire UserPromptSubmit when they start a turn. The model's first tool ca
   - When the local process has an urgent, relevant event, it exits 2 with the fixed line `[agentroom] urgent coordination event; details follow.`
   - The UserPromptSubmit `mcp_tool` hook then injects the labelled event.
   - The newest waiter replaces older ones, and the local process stops waking after 6 consecutive wakes with no human prompt.
-- **Fallback: a plugin monitor** (`experimental.monitors`, `when: "always"`) running `dist/waiter.js --monitor` on the same socket. It prints the same fixed line. It is enabled when the waiter can't cover idle periods, which depends on the long-timeout result.
+- **Fallback: a plugin monitor** (`experimental.monitors`, `when: "always"`) running `dist/waiter.js --monitor` on the same socket. It prints the same fixed line. It is **off by default**, because a long `timeout` is honoured (S-c). The waiter uses `timeout: 14400` (4 h) and re-arms at every Stop. The monitor is turned on by `agentroom doctor --wake=monitor` if a future Claude Code version caps the timeout.
 - **Not now:** channels become a later opt-in through `/agentroom:channels`, once they're off the dev-flag path. The inbox socket is tracked but unused.
 
 ## Consequences

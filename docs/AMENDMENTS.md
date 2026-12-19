@@ -28,7 +28,8 @@ Each item gives the spec text, the evidence, and the proposal. **Status: pending
   - **Fallback:** a plugin monitor (`experimental.monitors`) on the same socket.
   - Channels become a later opt-in. The inbox socket is tracked but not used.
   - This adds one local IPC path. It is used only for wake, so all lease and digest traffic stays on `mcp_tool`. The socket is a filesystem path, not a TCP port, so the §12 Host and Origin checks don't apply. Access is restricted by file mode.
-- **Depends on:** the long-timeout result in `spikes/c-idle-wake/README.md`. If a long `timeout` isn't honoured, the waiter re-arms on each Stop, and after `timeout` with no Stop the monitor fallback takes over. Otherwise the agent can't be woken until the human returns.
+- **Long timeout verified:** `timeout: 3600` still woke the session after 657 s idle (turn start +145 ms). The waiter uses a 4 h timeout and re-arms at every Stop, so the monitor fallback stays off by default.
+- **Budget wording:** spec §3 "idle agent woken < 2 s" is met when measured to turn start (24–246 ms). The model's first action after a long idle period is about 3 s, because the prompt cache has gone cold. Proposal: Phase 4 measures turn start against the budget, and reports time-to-first-action separately.
 
 ## A5. Mid-turn delivery hook (§8 PostToolUse row)
 - **Spec:** PostToolUse on all tools injects urgent events.

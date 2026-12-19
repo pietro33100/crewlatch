@@ -31,7 +31,7 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 ## Waking an idle session (S-c, interactive, n=5)
 | # | Mechanism | Turn start p50/max | Constraint |
 |---|---|---|---|
-| F19 | `asyncRewake` Stop hook | 24 / 33 ms | Killed at its `timeout`, then can't wake the session until the next Stop. |
+| F19 | `asyncRewake` Stop hook | 24 / 33 ms | Killed at its `timeout`, then can't wake the session until the next Stop. A long `timeout` is honoured: with 3600, it woke the session after 657 s idle, turn start +145 ms. |
 | F20 | channel (`notifications/claude/channel`) | 27 / 38 ms | Needs `--dangerously-load-development-channels plugin:<name>@inline` and a dialog on every launch. Interactive only. Subject to the `channelsEnabled` policy. Fails on MCP revision 2026-07-28. |
 | F21 | inbox socket `CLAUDE_CODE_MESSAGING_SOCKET`, posted by the MCP server | 31 / 34 ms | The line format is undocumented. The message appears as a user prompt. Subject to `crossSessionInbound`. |
 | F22 | plugin monitor (`experimental.monitors`) | 246 / 252 ms | Experimental key. Not run under `-p`. A mid-turn event arrives as tool output. |

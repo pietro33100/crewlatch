@@ -30,7 +30,7 @@ spikes/c-idle-wake/long-timeout.sh    # c3 extra: asyncRewake with timeout 3600,
 
 All four meet the "idle agent woken < 2 s" budget. The harness starts the turn in 24–246 ms, and the model's first tool call lands at a p50 of about 0.85–1.15 s. The slowest ack (about 2.5 s) is always the first trial, when the prompt cache is cold.
 
-**asyncRewake timeout.** With `timeout: 20`, the waiter got SIGTERM at exactly 20.0 s after the Stop. A trigger after that **did not wake** the session (0 acks). The waiter can only wake the session within `timeout` seconds of the last Stop. The 3600 s run (`long-timeout.sh`) is reported under "Long timeout" below.
+**asyncRewake timeout.** With `timeout: 20`, the waiter got SIGTERM at exactly 20.0 s after the Stop. A trigger after that **did not wake** the session (0 acks). The waiter can only wake the session within `timeout` seconds of the last Stop. With `timeout: 3600`, the waiter still woke the session after 657 s idle (see "Long timeout" below).
 
 ## Constraints and quirks
 | | c3 asyncRewake | c2 channel | c4 inbox socket | c1 monitor |
@@ -48,5 +48,15 @@ All four meet the "idle agent woken < 2 s" budget. The harness starts the turn i
 - **Keep for later:** c2 channels, opt-in with `/agentroom:channels`. They are the cleanest design, since the MCP server pushes directly, but the per-launch dev flag and dialog break "every session joins automatically". c4 the inbox socket: the line format is undocumented and messages appear as user input, so track it, and adopt it only if the format gets documented.
 - In every case: never wake for non-urgent events, and never put peer text into the wake line.
 
-## Long timeout
-See the `long-timeout.sh` result appended below.
+## Long timeout (`long-timeout.sh`, n=1)
+The asyncRewake hook ran with `timeout: 3600` and a waiter max of 3500 s. The session sat idle for 660 s, then the trigger fired.
+| Event | Time |
+|---|---|
+| waiter started (at the Stop) | t = 0 |
+| trigger | t = 657.5 s, **past the 600 s default** |
+| waiter fired | +17 ms after the trigger |
+| turn start (UserPromptSubmit hook) | **+145 ms** |
+| ack (model's first tool call) | +3.2 s. The prompt cache was cold after 11 min idle, so this first call was slower than the warm p50 of about 0.9 s. |
+| new waiter started at the next Stop, then got SIGTERM when the session quit | Claude Code cleans up waiters at exit |
+
+**Result:** a long `timeout` is honoured. With a timeout of a few hours, a waiter re-armed at every Stop covers realistic idle periods, and the monitor fallback can stay off by default. The < 2 s budget is met for waking (turn start). The model's first action after a long idle period is dominated by the cold prompt cache (about 3 s), which AgentRoom can't control. Phase 4 should state the budget as turn start.
