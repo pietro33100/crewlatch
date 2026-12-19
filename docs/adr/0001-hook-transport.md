@@ -14,7 +14,7 @@ Spec §4 bets that hooks can call a tool on the session's already-running MCP se
 - R4: the v2 SDK's `McpServer` refuses calls to disabled or unknown tools.
 
 ## Decision
-1. Every hook except SessionStart(`startup|resume|fork`) and the idle-wake waiter is `type: "mcp_tool"`, with `server: "plugin:agentroom:agentroom"` and `tool: "_hook"`. Inputs are passed with `${…}` substitution, and all values arrive as strings. Every hook sets an explicit short `timeout` (1–2 s), because the default is 600 s.
+1. Every hook except SessionStart(`startup|resume|fork`) and the idle-wake waiter is `type: "mcp_tool"`, with `server: "plugin:crewlatch:crewlatch"` and `tool: "_hook"`. Inputs are passed with `${…}` substitution, and all values arrive as strings. Every hook sets an explicit short `timeout` (1–2 s), because the default is 600 s.
 2. `_hook` is **not listed** in `tools/list`. The local process installs its own `tools/call` handler, which routes `_hook` to the hook dispatcher and everything else to `McpServer`'s handler. Its input is validated with zod; any malformed input returns `{}`, which fails open.
 3. SessionStart(`startup|resume|fork`) is a command hook, `dist/session-start.js`. It reads the snapshot files the local process writes and makes no network calls. If the local process for this `CLAUDE_PID` is already running, which it checks through a pid file the process writes in `CLAUDE_PLUGIN_DATA`, the case is an in-session resume. Then it prints nothing, because the `mcp_tool` hook covers that case.
 4. MCP SDK: `@modelcontextprotocol/server` 2.6.x and `zod` 4.x, connected with `connect(new StdioServerTransport())` on revision 2025-11-25 so that channels stay possible. Logs go to stderr only.

@@ -244,9 +244,9 @@
 - **Delivery**: "When the receiving session is idle, Claude Code starts a new turn with the message". During a turn, it is read "between tool calls" [XS#message-delivery]. Such messages fire UserPromptSubmit [H#userpromptsubmit].
 - **Inbox socket**: each session binds one and exports it as `CLAUDE_CODE_MESSAGING_SOCKET` "before any hook runs, including `SessionStart`". A hook posting to its own session's socket is "own-child" and is delivered. The connection must send a complete line within 30 s [XS#the-sessions-inbox-socket].
 
-## Implications for AgentRoom
+## Implications for Crewlatch
 
-- **Plugin naming**: `mcp_tool.server` must be `plugin:<plugin>:<server>`, and matchers for AgentRoom's own tools must be `mcp__plugin_<plugin>_<server>__.*`, never the bare key.
+- **Plugin naming**: `mcp_tool.server` must be `plugin:<plugin>:<server>`, and matchers for Crewlatch's own tools must be `mcp__plugin_<plugin>_<server>__.*`, never the bare key.
 - **Launch registration**: SessionStart `startup` and `resume` at launch skip mcp_tool. Register at launch with a `command` hook (exec form, `${CLAUDE_PLUGIN_ROOT}`), or lazily on the first UserPromptSubmit or PreToolUse mcp_tool call. `clear` and `compact` can use mcp_tool.
 - **Lease gate scope**: match `Edit|Write|NotebookEdit` (MultiEdit is gone). Key on `tool_input.file_path` (absolute) or `notebook_path` (normalize it yourself).
 - **Lease gate failure handling**: the gate fails open on timeout or error. Set `onFailure:"block"` (mcp_tool v2.1.328+) and an explicit small `timeout`, since the default is 600 s.
@@ -257,7 +257,7 @@
 - **Stop-hook loops**: guard Stop hooks with `stop_hook_active`. The 8-in-a-row continuation cap ends the turn anyway.
 - **SessionEnd budget**: SessionEnd gets 1.5 s total, plugin timeouts can't raise it, and mcp_tool there doesn't wait for a connecting server. Make lease release best-effort and back it with TTL or heartbeat expiry.
 - **Identity**: `session_id` changes on `/clear`, but the stdio MCP server keeps its spawn-time `CLAUDE_CODE_SESSION_ID`. Pass identity per call via `input: {"session_id": "${session_id}", "agent_id": "${agent_id}"}` rather than trusting server env. Missing-path behavior is UNCONFIRMED, and `agent_id` is absent in the main thread.
-- **Connection wait**: on blocking events, mcp_tool waits up to `MCP_TIMEOUT` (30 s default) for a connecting server, and every hook in the group waits with it. Keep the AgentRoom server's startup fast.
+- **Connection wait**: on blocking events, mcp_tool waits up to `MCP_TIMEOUT` (30 s default) for a connecting server, and every hook in the group waits with it. Keep the Crewlatch server's startup fast.
 - **Idempotency**: hooks run in parallel, and a plugin's copy isn't deduplicated against a user's identical hook. Make the coordination tools idempotent.
-- **To verify by experiment**: `${path}` behavior on missing and non-string values, whether a hook's call to AgentRoom's own tool needs an allow rule, and async hook fate on a new turn or at exit.
+- **To verify by experiment**: `${path}` behavior on missing and non-string values, whether a hook's call to Crewlatch's own tool needs an allow rule, and async hook fate on a new turn or at exit.
 - **Debugging**: use `claude --debug-file <path>` and grep for `Hooks:` lines, `mcp_tool hooks are not available`, and `Hook output does not start with {`.

@@ -185,7 +185,7 @@
 - **Hooks**: an `asyncRewake` hook "wakes an idle session immediately" on exit 2; consecutive wakes are capped at 8. **Mods**: `$.prompt.submit({text})` "waits until the session is idle and then starts a new turn", and `$.session.send` sends to another session. [D]/hooks#run-hooks-in-the-background · [D]/plugins/mods/api#start-a-turn-from-a-background-job
 - **Channels**: MCP `notifications/claude/channel` (research preview). They need `--channels` and an allowlist, or `--dangerously-load-development-channels`, and don't work in `-p`. [D]/channels-reference#notification-format
 
-## Implications for AgentRoom
+## Implications for Crewlatch
 
 1. **Names**: plugin name, server key and tool names must stay short and `[A-Za-z0-9_-]`. Tools become `mcp__plugin_<plugin>_<server>__<tool>` (≤128 chars); hooks and `allowed-tools` must use these full names, and the `mcp_tool` `server` field uses `plugin:<plugin>:<server>`.
 2. **Server lifetime**: there is one local-agent process per CC process. It isn't respawned on `/clear`, so its `CLAUDE_CODE_SESSION_ID` goes stale. Track the live session ID through hooks (`SessionStart` source=`clear`/`resume`) and pass it to the server, for example with a hook that calls a tool.
@@ -199,6 +199,6 @@
 10. **Fallbacks for waking an idle session** (all documented): an `asyncRewake` hook (exit 2), cross-session inbox socket posts from a hook or Bash child, or a mod's `$.prompt.submit`. The built-in Monitor tool caps at 30 min, so it isn't a durable listener.
 11. **Hidden tools**: a bare deny rule removes a tool from context, but `mcp_tool` hook behavior with denied or unlisted tools is UNCONFIRMED. The only documented hidden-but-callable path is MCP Apps `visibility: ["app"]` plus a mod `$.mcp.call({asApp:true})` (v2.1.353). Otherwise keep internal RPC off MCP (for example the local socket).
 12. **Secrets**: userConfig `sensitive` values reach the MCP server only through `${user_config.KEY}` in `env`/`args`. Hooks get `CLAUDE_PLUGIN_OPTION_*`, monitors get nothing. Values are user-scope only, so a repo can't preset them.
-13. **Distribution**: develop with `--plugin-dir` (id `agentroom@inline`). For teams, use a local or git marketplace plus `--scope project` and `defaultEnabled: false`, so the plugin is enabled only in chosen repos; each user still installs once. Run `claude plugin validate --strict` in CI.
-14. **Reloads**: `/reload-plugins` keeps a server whose config is unchanged, so code edits during development need `/mcp reconnect plugin:agentroom:<server>`. Adding or removing servers mid-session is held behind `--force` because it invalidates the prompt cache.
-15. **Overlap with cross-session messaging**: CC already ships same-machine `SendMessage`/`ListAgents` with idle wake-up and inbound controls. AgentRoom should either build on it or clearly differentiate (rooms, persistence, structure), and must respect `crossSessionInbound`.
+13. **Distribution**: develop with `--plugin-dir` (id `crewlatch@inline`). For teams, use a local or git marketplace plus `--scope project` and `defaultEnabled: false`, so the plugin is enabled only in chosen repos; each user still installs once. Run `claude plugin validate --strict` in CI.
+14. **Reloads**: `/reload-plugins` keeps a server whose config is unchanged, so code edits during development need `/mcp reconnect plugin:crewlatch:<server>`. Adding or removing servers mid-session is held behind `--force` because it invalidates the prompt cache.
+15. **Overlap with cross-session messaging**: CC already ships same-machine `SendMessage`/`ListAgents` with idle wake-up and inbound controls. Crewlatch should either build on it or clearly differentiate (rooms, persistence, structure), and must respect `crossSessionInbound`.

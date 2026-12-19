@@ -1,6 +1,6 @@
 # Phase 0 spikes (throwaway)
 
-These spikes check the AgentRoom design's bets against the real Claude Code (2.1.353). Each spike's README gives the commands, the environment and the measured numbers. Logs and work directories live in `spikes/.work/` and `logs/`, both gitignored. Transcripts and pty logs can contain account details, so they are never committed.
+These spikes check the Crewlatch design's bets against the real Claude Code (2.1.353). Each spike's README gives the commands, the environment and the measured numbers. Logs and work directories live in `spikes/.work/` and `logs/`, both gitignored. Transcripts and pty logs can contain account details, so they are never committed.
 
 | Spike | Question | Headline |
 |---|---|---|

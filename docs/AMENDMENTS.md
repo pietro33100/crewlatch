@@ -10,9 +10,9 @@ Each item's decision is recorded under its heading.
 
 ## A1. Hook server name and matchers (§8 sketch). Clarification only.
 - **Decision (2026-12-19): approved.**
-- **Spec:** `"server": "agentroom"`.
+- **Spec:** `"server": "crewlatch"`.
 - **Evidence:** plugin servers are addressed as `plugin:<plugin>:<server>`. Model-facing tool names are `mcp__plugin_<plugin>_<server>__<tool>`, and a matcher on the bare server key never fires (F2, S-a).
-- **Proposal:** use `"server": "plugin:agentroom:agentroom"` and the matcher `mcp__plugin_agentroom_agentroom__.*`. If the plugin is renamed (§15 Q1), these strings change with it.
+- **Proposal:** use `"server": "plugin:crewlatch:crewlatch"` and the matcher `mcp__plugin_crewlatch_crewlatch__.*`. If the plugin is renamed (§15 Q1), these strings change with it.
 
 ## A2. SessionStart on startup and resume can't use `mcp_tool` (§8 hooks table)
 - **Decision (2026-12-19): approved.**
@@ -22,7 +22,7 @@ Each item's decision is recorded under its heading.
   - SessionStart(`startup|resume|fork`) becomes a **command hook**, `node ${CLAUDE_PLUGIN_ROOT}/dist/session-start.js`. It costs about 60 ms, once per launch. It never touches the network.
     - It looks up the `session_id` in `sessions.json`. For a known agent, it prints that agent's snapshot (`context/<agent_id>.json`, ≤ 600 chars).
     - For an unknown session (a fresh start or a fork), it prints only room-level context: who's online, the top ready tasks, and how to claim. It prints no claims.
-    - With no credentials it prints the one-line join hint. Without `.agentroom.json` it prints nothing.
+    - With no credentials it prints the one-line join hint. Without `.crewlatch.json` it prints nothing.
     - It also prints nothing if the local process for this `CLAUDE_PID` is already running. That happens on in-session `/resume`, where the `mcp_tool` hook injects instead, so nothing is injected twice.
   - SessionStart(`clear|compact|resume`) also has the `mcp_tool` hook, which only runs when not at launch.
   - **Backstop:** the first UserPromptSubmit after a process start includes the room context if the snapshot was missing or stale. This happens once and counts against the 800-char digest budget.
@@ -38,7 +38,7 @@ Each item's decision is recorded under its heading.
 - **Spec:** choose between a plugin monitor, a channel, and a Stop hook with asyncRewake.
 - **Evidence:** all three, plus the inbox socket, meet the < 2 s budget (24–246 ms to turn start, about 0.9–1.2 s to the model's first tool call). Channels need a dev flag and a dialog on every launch. asyncRewake is documented and flag-free, but is killed at its `timeout` (F19–F23, S-c).
 - **Proposal:**
-  - **Primary:** an asyncRewake Stop-hook "waiter". It is a command hook that long-polls the local process over a **per-process Unix socket** at `$TMPDIR/agentroom-<uid>/<CLAUDE_PID>.sock`. The directory is 0700. The path is short, to stay under macOS's 104-byte socket limit, and a stale socket is unlinked on start. The waiter exits 2 with a fixed, plugin-authored line, and the UserPromptSubmit `mcp_tool` hook then injects the labelled event. The local process answers a waiter only while the agent is idle, meaning between Stop and the next UserPromptSubmit. On UserPromptSubmit it dismisses the waiter, so a wake never duplicates mid-turn PostToolBatch delivery.
+  - **Primary:** an asyncRewake Stop-hook "waiter". It is a command hook that long-polls the local process over a **per-process Unix socket** at `$TMPDIR/crewlatch-<uid>/<CLAUDE_PID>.sock`. The directory is 0700. The path is short, to stay under macOS's 104-byte socket limit, and a stale socket is unlinked on start. The waiter exits 2 with a fixed, plugin-authored line, and the UserPromptSubmit `mcp_tool` hook then injects the labelled event. The local process answers a waiter only while the agent is idle, meaning between Stop and the next UserPromptSubmit. On UserPromptSubmit it dismisses the waiter, so a wake never duplicates mid-turn PostToolBatch delivery.
   - **Fallback:** a plugin monitor (`experimental.monitors`) on the same socket.
   - Channels become a later opt-in. The inbox socket is tracked but not used.
   - This adds one local IPC path. It is used only for wake, so all lease and digest traffic stays on `mcp_tool`. The socket is a filesystem path, not a TCP port, so the §12 Host and Origin checks don't apply. Access is restricted by file mode.
@@ -63,8 +63,8 @@ Each item's decision is recorded under its heading.
 - **Evidence (F35–F37):**
   - Cross-session messaging now wakes idle sessions and reaches the same account's other machines.
   - MCP Agent Mail now has pre-push guards and authenticated networked HTTP. It still polls, has no account model, and has no merge queue.
-  - Added before Phase 1: **dotcommander/agentroom** (MIT, Go + Redis; F38). It has task claims, TTL leases, inboxes, a `guard` preflight and Claude Code hooks. It is pull-only, uses one shared Redis credential, has no merge queue, and its `guard` is cooperative. Ideas only, no code. Its name, and the other name collisions, are why the project is being renamed (§15 Q1, reopened).
-- **Proposal:** reword §2 so it no longer says these lack waking or networking. AgentRoom's niche, different people and accounts plus structured coordination plus push, still holds. Agent Mail's license rider means **ideas only**: no code, no running or benchmarking it. That affects the backlog "benchmark harness" item only if it ever meant comparing against Agent Mail.
+  - Added before Phase 1: **dotcommander/agentroom** (MIT, Go + Redis; F38). It has task claims, TTL leases, inboxes, a `guard` preflight and Claude Code hooks. It is pull-only, uses one shared Redis credential, has no merge queue, and its `guard` is cooperative. Ideas only, no code. Its name, and the other collisions, are why the project was renamed to Crewlatch (§15 Q1).
+- **Proposal:** reword §2 so it no longer says these lack waking or networking. Crewlatch's niche, different people and accounts plus structured coordination plus push, still holds. Agent Mail's license rider means **ideas only**: no code, no running or benchmarking it. That affects the backlog "benchmark harness" item only if it ever meant comparing against Agent Mail.
 
 ## A8. Runtime baseline (§15 Q3 and §4). Depends on your answer.
 - **Decision (2026-12-19): settled by §15 Q3: Node ≥ 24.15.**
@@ -79,10 +79,10 @@ Each item's decision is recorded under its heading.
 
 ## A10. Never run commands that come from the relay (§9 merge step 4, invariant 9)
 - **Decision (2026-12-19): approved in a tightened form, after first being declined. See the proposal below.**
-- **Spec:** `agentroom merge` runs `test_cmd` and the task's `done_when`.
+- **Spec:** `crewlatch merge` runs `test_cmd` and the task's `done_when`.
 - **Risk:** `done_when` is task metadata that any member can author through the relay. Running it executes peer-supplied text with no permission prompt, which breaks invariant 9.
-- **Proposal (as approved):** `agentroom merge` reads `.agentroom.json` and `tasks.yaml` **as committed on `origin/<integration>` before this merge**, so a task branch can't change its own check.
-  - It runs `test_cmd` only from that `.agentroom.json`, and `done_when` only from that `tasks.yaml`.
+- **Proposal (as approved):** `crewlatch merge` reads `.crewlatch.json` and `tasks.yaml` **as committed on `origin/<integration>` before this merge**, so a task branch can't change its own check.
+  - It runs `test_cmd` only from that `.crewlatch.json`, and `done_when` only from that `tasks.yaml`.
   - If the task has no committed entry, or the relay's text differs, the merge refuses with a fixed message and the task returns to `claimed`.
   - The relay stores `done_when` for display only.
   - A human approves a command by committing it. There is deliberately **no** interactive approval path, because a model that can run Bash without prompts could fake one, for example with `script`.
@@ -94,13 +94,13 @@ Each item's decision is recorded under its heading.
 - **Evidence:** in interactive mode, Claude Code doesn't restart a crashed plugin server. Every later `mcp_tool` hook is skipped silently, and edits go through unchecked until the user reconnects in `/mcp` (F7, S-a). Only `-p` respawns it.
 - **Proposal:** keep fail-open, as the spec says, and make the crash visible and unlikely:
   1. The local process is split into a tiny, never-throwing stdio front, which holds the cache and answers hooks, and a restartable worker thread for the relay connection.
-  2. The Stop waiter checks the local socket. If the repo is configured and nothing answers, it wakes Claude once per process with `[agentroom] the AgentRoom server is not running, so edits aren't lease-checked. Ask your user to reconnect plugin:agentroom:agentroom in /mcp.`
+  2. The Stop waiter checks the local socket. If the repo is configured and nothing answers, it wakes Claude once per process with `[crewlatch] the Crewlatch server is not running, so edits aren't lease-checked. Ask your user to reconnect plugin:crewlatch:crewlatch in /mcp.`
   3. Add to the Phase 3 acceptance criteria: "killing the local process makes hooks fail open **and the user is told within one turn**".
 
-## A12. Permission prompts for AgentRoom's tools (§3 goal 1)
+## A12. Permission prompts for Crewlatch's tools (§3 goal 1)
 - **Decision (2026-12-19): approved, after first being declined. `join` also makes sure `settings.local.json` is git-ignored.**
 - **Evidence:** plugins can't ship allow rules (F27). In default permission mode, every model call to `room_status`, `claim_task` and the rest prompts the user. Hooks don't need permission.
-- **Proposal:** `agentroom join`, which a human runs, offers once, with a y/N question, to add `"permissions": {"allow": ["mcp__plugin_agentroom_agentroom__*"]}` to the repo's `.claude/settings.local.json`. That file is not committed and belongs to that user. Saying no keeps the prompts. Nothing peer-controlled can change permissions (invariant 9).
+- **Proposal:** `crewlatch join`, which a human runs, offers once, with a y/N question, to add `"permissions": {"allow": ["mcp__plugin_crewlatch_crewlatch__*"]}` to the repo's `.claude/settings.local.json`. That file is not committed and belongs to that user. Saying no keeps the prompts. Nothing peer-controlled can change permissions (invariant 9).
 
 ## A13. `abandon_grace_min` default (§5 settings)
 - **Decision (2026-12-19): approved, with a 30-minute default.**

@@ -1,6 +1,6 @@
 # Spike d: an MCP tool that hooks can call but the model can't see
 
-**Question.** Can AgentRoom's hook handler (`_hook`) be callable from `mcp_tool` hooks while staying out of the model's tool list?
+**Question.** Can Crewlatch's hook handler (`_hook`) be callable from `mcp_tool` hooks while staying out of the model's tool list?
 
 **Environment.** Claude Code 2.1.353, macOS 27.0.1, Node 24.18.0, `--model haiku`, `-p`. Measured 2026-12-19.
 
@@ -21,7 +21,7 @@ Each run tries an edit of `src/locked.txt`, which the hook denies. It then asks 
 ## Findings
 1. **Claude Code does not check `mcp_tool` hook calls against the server's advertised tool list.** A tool that is never returned by `tools/list` is still called by hooks, and its result is parsed normally. The model never sees it; it appears only in local `data-flow-records` telemetry in the transcript, not in any request.
 2. **Permission deny rules also hide a listed tool from the model without blocking hooks.** That needs settings on every machine, so the unlisted approach is simpler and needs no user config.
-3. **Consequence for the §3 token budget:** the hook handler costs **0 model-facing tokens**. In a repo without `.agentroom.json`, the server can return an empty `tools/list` and still answer hooks, so they can return `{}` at once.
+3. **Consequence for the §3 token budget:** the hook handler costs **0 model-facing tokens**. In a repo without `.crewlatch.json`, the server can return an empty `tools/list` and still answer hooks, so they can return `{}` at once.
 4. Plugin MCP tools reach this model as **deferred** tools: only the name is listed until Claude loads the schema with tool search. The full-description budget (≤ 2,000 tokens) still applies once loaded, and the always-on cost is the 7 names. Whether to mark some tools `alwaysLoad` is a Phase 3 measurement.
 
 **Verdict.** Use an unlisted `_hook` tool. The spec's fallback, a visible `_hook` tool with a "never call this" description, isn't needed. A spec clarification is proposed in `docs/AMENDMENTS.md`.

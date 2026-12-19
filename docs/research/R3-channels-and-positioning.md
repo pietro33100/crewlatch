@@ -75,7 +75,7 @@
 - In the walkthrough, the first `reply` call prompted for permission ("If Claude Code asks for permission for the first reply, approve it", https://code.claude.com/docs/en/channels#quickstart).
   - Derived: pre-allow `mcp__<server>__<tool>`.
 
-**Permission relay (AgentRoom must NOT implement it)**
+**Permission relay (Crewlatch must NOT implement it)**
 - Opting in takes `experimental['claude/channel/permission']: {}`. Claude Code then sends `notifications/claude/channel/permission_request` {request_id, tool_name, description, input_preview}. The verdict comes back as `notifications/claude/channel/permission` {request_id, behavior: allow|deny} (https://code.claude.com/docs/en/channels-reference#relay-permission-prompts).
 - The risk: "anyone who can reply through your channel can approve or deny tool use in your session" (https://code.claude.com/docs/en/channels-reference#add-relay-to-a-chat-bridge).
 - To opt out: "omit the key or set it to `false`" (#server-options). On versions before v2.1.234, `false` was treated as declared, so omit the key.
@@ -195,9 +195,9 @@ Prior claim: "it doesn't cover different people/accounts/machines with structure
   - It has no merge queue or contract model; Beads is a separate tool for tasks.
   - The claim stays true for "different people/accounts + push", not for "machines" or "structured coordination" on their own.
 
-## Implications for AgentRoom
+## Implications for Crewlatch
 
-1. Channels are the only documented way for a non-Claude, cross-account source to start a turn in someone's local session. Build the AgentRoom local client as a stdio MCP channel server: events come in, and tools such as ack and claim go out.
+1. Channels are the only documented way for a non-Claude, cross-account source to start a turn in someone's local session. Build the Crewlatch local client as a stdio MCP channel server: events come in, and tools such as ack and claim go out.
 2. Pin the channel server to MCP TS SDK 1.x, or set `MCP_PROTOCOL_NEGOTIATION=legacy`. If it negotiates 2026-07-28 on v2.1.232+, it silently fails to register.
 3. A custom channel must start via `--dangerously-load-development-channels` in an interactive session. There is a confirmation dialog each launch, and `-p` and the SDK ignore the flag.
    - Prefer the `server:<name>` form from `.mcp.json` or `--mcp-config`. Whether `plugin:<name>@inline` works for `--plugin-dir` needs testing.
@@ -218,7 +218,7 @@ Prior claim: "it doesn't cover different people/accounts/machines with structure
     - A mod's `$.prompt.submit` works on any provider from v2.1.287, but org policy can block mods.
     - Or polling through an MCP tool or hook.
 11. `asyncRewake` hooks can also wake an idle session. They are bounded by the hook timeout (600 seconds by default), so they suit a long-poll loop at best. Keep them as a fallback, not the main path.
-12. Don't build on cross-session messaging or Remote Control. Both are single-account and plain text. AgentRoom's value is the cross-account layer.
+12. Don't build on cross-session messaging or Remote Control. Both are single-account and plain text. Crewlatch's value is the cross-account layer.
 13. Reuse agent-teams semantics in the design: pending, in-progress and completed tasks with dependencies, atomic claim, and exit-2 quality-gate hooks like `TaskCompleted`. Those users already know this vocabulary.
 14. Competitive edge to state:
     - Versus Agent Mail: cross-account humans plus push wake plus a merge queue and contracts. Agent Mail already has leases and a commit guard, so ours must at least match them.

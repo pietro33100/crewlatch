@@ -148,7 +148,7 @@
   - It bars providing the software or derivatives to them ("You may not provide, disclose, distribute, sublicense, sell, lease, lend, host"), and defines "use" to include testing, benchmarking and indexing.
   - Every distribution must "include this rider provision unmodified". A breach "automatically and immediately terminates the permissions".
   - Source: https://raw.githubusercontent.com/Dicklesworthstone/mcp_agent_mail/main/LICENSE.
-  - **Consequence:** AgentRoom is built with Claude and released under its own license, so it must not copy, vendor, port, run or benchmark this code. Borrow ideas only, from public descriptions. I read only the README and LICENSE, no source files.
+  - **Consequence:** Crewlatch is built with Claude and released under its own license, so it must not copy, vendor, port, run or benchmark this code. Borrow ideas only, from public descriptions. I read only the README and LICENSE, no source files.
 - **Storage:** messages are Markdown files with JSON frontmatter, committed to a Git repo. Each message has a canonical copy plus per-recipient inbox and outbox copies, and every message and lease is a commit, which makes the history auditable. SQLite with FTS5 indexes search, directory and reservations. Locks are per-project `.archive.lock` and repo `.commit.lock` files. Layout under `STORAGE_ROOT`: `projects/<slug>/`, `file_reservations/<sha1(path)>.json`, `build_slots/<slot>/<agent>__<branch>.json`.
 - **Identity:** agents get memorable adjective+noun names such as "GreenCastle" and register under a `project_key`. "a project path alone is not a credential". Contact policies and `request_contact`/`respond_contact` gate cross-project messages. A "HumanOverseer" sender bypasses policies and tells agents to pause and prioritize.
 - **File reservations:** advisory, TTL-based leases on paths or globs: `file_reservation_paths(..., ["src/**"], ttl_seconds=3600, exclusive=true)`.
@@ -161,7 +161,7 @@
   - A chain-runner runs `hooks.d/<hook>/*` and then the preserved `<hook>.orig`, so existing hooks keep working.
   - It checks both the old and new names of a rename, with NUL-delimited paths.
   - `AGENT_MAIL_GUARD_MODE=warn` makes it advisory. The bypass is `AGENT_MAIL_BYPASS=1` or `--no-verify`. It needs `AGENT_NAME`.
-- **Delivery is pull-only:** agents call `fetch_inbox` (`unread_only=true` saves tokens) or read `resource://inbox/...`. `ack_required` plus `acknowledge_message` provide acknowledgements, with an optional scan for overdue acks. The README describes no push or wake mechanism, which is the gap AgentRoom targets.
+- **Delivery is pull-only:** agents call `fetch_inbox` (`unread_only=true` saves tokens) or read `resource://inbox/...`. `ack_required` plus `acknowledge_message` provide acknowledgements, with an optional scan for overdue acks. The README describes no push or wake mechanism, which is the gap Crewlatch targets.
 - **Ideas worth borrowing:**
   - The hook chain-runner that preserves `.orig` hooks.
   - A warn-mode switch and an explicit bypass environment variable that gets logged.
@@ -174,7 +174,7 @@
 
 ---
 
-## Implications for AgentRoom
+## Implications for Crewlatch
 1. **Core contract:** keep `apply(state, cmd, now)` pure and synchronous. In the DO, run each command with synchronous `sql.exec` inside `transactionSync(() => ...)` and no `await`. The input gate then gives one command at a time, and the output gate holds replies until the write is durable. Node mirrors this with a synchronous `DatabaseSync` and a `BEGIN IMMEDIATE`/`COMMIT` wrapper.
 2. **No `BEGIN` in shared SQL:** write a `Store` interface with `tx(fn)`. In the DO it maps to `transactionSync`, and in Node to manual `BEGIN`/`COMMIT`. Shared SQL strings must never contain `BEGIN` or `SAVEPOINT`, and must stay within 100 bound parameters, 100 columns and 100 KB per statement.
 3. **Node SQLite driver:** use `node:sqlite`. On v24.18 it is RC, needs no flag and prints no warning (verified locally). It has zero native dependencies, so Docker images stay simple. Pin `engines` to `>=24.15`, and treat better-sqlite3 13 (bundled musl and glibc prebuilds) as a fallback only.
@@ -189,4 +189,4 @@
 12. **Cloudflare config:** use `wrangler.jsonc` with Wrangler 4. Decide early between the new `exports` map (`storage: "sqlite"`) and `migrations` + `new_sqlite_classes`, because a deploy with `exports` can't be reverted, and storage type is fixed once a namespace exists. Set the compatibility date ≥ 2026-04-07 so the runtime auto-replies to close frames.
 13. **Testing:** use `@cloudflare/vitest-plugin`, not the deprecated `vitest-pool-workers`, with Vitest 4.1+ or 5. `evictDurableObject(stub, { webSockets: "hibernate" })` and `runDurableObjectAlarm` let us test resume-after-hibernation and expiry deterministically. Run the same reducer conformance suite against both runtimes.
 14. **Reconnects:** deploys can disconnect sockets. The client must reconnect with backoff and resync from `seq`, which is the snapshot path in the spec.
-15. **MCP Agent Mail license:** the rider names Anthropic, so don't copy, port, run or benchmark it. Record in an ADR that we take ideas only (hook chain-runner, warn/bypass modes, rename-aware guard, stale-lease notifications), and that AgentRoom differs on two points: exclusive conflicts are denied rather than advisory, and delivery is pushed rather than polled.
+15. **MCP Agent Mail license:** the rider names Anthropic, so don't copy, port, run or benchmark it. Record in an ADR that we take ideas only (hook chain-runner, warn/bypass modes, rename-aware guard, stale-lease notifications), and that Crewlatch differs on two points: exclusive conflicts are denied rather than advisory, and delivery is pushed rather than polled.

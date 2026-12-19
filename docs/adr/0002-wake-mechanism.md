@@ -19,16 +19,16 @@ All four fire UserPromptSubmit when they start a turn. The model's first tool ca
 
 ## Decision
 - **Primary: `waiter.js`,** a `Stop` command hook with `async: true`, `asyncRewake: true` and a long `timeout`.
-  - It connects to `$TMPDIR/agentroom-<uid>/<CLAUDE_PID>.sock` and sends `{"wait":"<session_id>"}`. The directory is 0700 and the path stays under macOS's 104-byte limit. A stale socket is unlinked on start.
-  - On Windows (§15 Q4), it uses a named pipe, `\\.\pipe\agentroom-<user-sid-hash>-<CLAUDE_PID>`. The pipe's default access rights aren't verified yet.
+  - It connects to `$TMPDIR/crewlatch-<uid>/<CLAUDE_PID>.sock` and sends `{"wait":"<session_id>"}`. The directory is 0700 and the path stays under macOS's 104-byte limit. A stale socket is unlinked on start.
+  - On Windows (§15 Q4), it uses a named pipe, `\\.\pipe\crewlatch-<user-sid-hash>-<CLAUDE_PID>`. The pipe's default access rights aren't verified yet.
   - The front replies only `{"wake":1}` or `{"bye":1}`, and the waiter prints its own constant line. Nothing read from the socket or pipe ever reaches Claude, so a squatted pipe can at worst cause a spurious wake, or none.
   - The local process answers only while the agent is idle, between Stop and the next UserPromptSubmit. On UserPromptSubmit it sends `bye`, so a wake can't duplicate mid-turn PostToolBatch delivery.
-  - If the repo is configured but nothing answers on the socket, the waiter wakes Claude **once per process** with a fixed "AgentRoom server is not running; ask your user to reconnect it in /mcp" line (A11).
-  - When the local process has an urgent, relevant event, the waiter exits 2 with the fixed line `[agentroom] urgent coordination event; details follow.`
+  - If the repo is configured but nothing answers on the socket, the waiter wakes Claude **once per process** with a fixed "Crewlatch server is not running; ask your user to reconnect it in /mcp" line (A11).
+  - When the local process has an urgent, relevant event, the waiter exits 2 with the fixed line `[crewlatch] urgent coordination event; details follow.`
   - The UserPromptSubmit `mcp_tool` hook then injects the labelled event.
   - The newest waiter replaces older ones. Wakes are coalesced to at most one per 30 s. Claude Code's own cap of 8 consecutive rewakes is respected: once it is hit, urgent events wait for the next prompt and `room_status` shows it.
-- **Fallback: a plugin monitor** (`experimental.monitors`, `when: "always"`) running `dist/waiter.js --monitor` on the same socket. It prints the same fixed line. It is **off by default**, because a long `timeout` is honoured (S-c). The waiter uses `timeout: 14400` (4 h) and re-arms at every Stop. The monitor process always runs, but it prints only when `CLAUDE_PLUGIN_DATA/wake-mode` contains `monitor`, which `agentroom doctor --wake=monitor` writes. Use that if a future Claude Code version caps the timeout.
-- **Not now:** channels become a later opt-in through `/agentroom:channels`, once they're off the dev-flag path. The inbox socket is tracked but unused.
+- **Fallback: a plugin monitor** (`experimental.monitors`, `when: "always"`) running `dist/waiter.js --monitor` on the same socket. It prints the same fixed line. It is **off by default**, because a long `timeout` is honoured (S-c). The waiter uses `timeout: 14400` (4 h) and re-arms at every Stop. The monitor process always runs, but it prints only when `CLAUDE_PLUGIN_DATA/wake-mode` contains `monitor`, which `crewlatch doctor --wake=monitor` writes. Use that if a future Claude Code version caps the timeout.
+- **Not now:** channels become a later opt-in through `/crewlatch:channels`, once they're off the dev-flag path. The inbox socket is tracked but unused.
 
 ## Consequences
 - No launch flags, works on any provider. The cost is one small background process per idle period.

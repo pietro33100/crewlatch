@@ -18,7 +18,7 @@
 
 ## Decisions (2026-12-19)
 - **§15 answers:**
-  - Q1: name AgentRoom (npm `agentroom` was free).
+  - Q1: **Crewlatch**, renamed from AgentRoom before Phase 1 because of name collisions (DESIGN §16). npm `crewlatch` and the GitHub user or org name were free.
   - Q2: Apache-2.0.
   - Q3: Node ≥ 24.15.
   - Q4: **native Windows in v0.1**, verified by a GitHub Actions `windows-latest` job.
@@ -26,7 +26,7 @@
   - Q6: warn on human commits.
   - Q7: `hack/main`.
 - **Amendments:** first, A1–A3, A5, A6 and A13 were approved and the rest declined. Before Phase 1 you revised that, so **all of A1–A13 are approved**:
-  - A10 runs only what is committed in `tasks.yaml` and `.agentroom.json` on the integration branch, with no approval path.
+  - A10 runs only what is committed in `tasks.yaml` and `.crewlatch.json` on the integration branch, with no approval path.
   - A13 sets the grace period to 30 min.
   - A8 is settled by Q3.
 
@@ -37,7 +37,7 @@
    - `CLAUDE.md`, plus `LICENSE` and SPDX headers for Apache-2.0;
    - `packages/core` with property tests for every §6 invariant.
 2. CI only runs once the repo has a GitHub remote. Creating one, and pushing to it, waits for your go-ahead.
-3. Phase 2 is now the Cloudflare relay, with the Node relay moved to Phase 7. The Phase 2 plan settles how `agentroom relay dev` runs workerd locally.
+3. Phase 2 is now the Cloudflare relay, with the Node relay moved to Phase 7. The Phase 2 plan settles how `crewlatch relay dev` runs workerd locally.
 
 ## Known issues and open items
 - **Undocumented behavior we rely on:** an unlisted `_hook` that hooks can still call (S-d), and `mcp_tool` running on in-session `/resume` (S-e). Both need contract tests in Phase 3.

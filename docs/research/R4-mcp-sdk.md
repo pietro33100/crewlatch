@@ -1,4 +1,4 @@
-# R4: MCP TypeScript SDK and protocol, for the AgentRoom local agent process
+# R4: MCP TypeScript SDK and protocol, for the Crewlatch local agent process
 
 - **Date read:** 2026-12-19
 - **Sources:** npm registry (`npm view`, plus `npm pack` of `@modelcontextprotocol/sdk@1.32.3`, `@modelcontextprotocol/server@2.6.0`, `@modelcontextprotocol/core@2.6.0` and `@modelcontextprotocol/client@2.6.0` into a scratch dir, where I read the `.d.mts` and `.mjs` files); https://github.com/modelcontextprotocol/typescript-sdk (README, `docs/`, releases, issues); https://ts.sdk.modelcontextprotocol.io/v2/ (migration pages); https://modelcontextprotocol.io/specification/2026-07-28/ (changelog, versioning, tools, discover, stdio, subscriptions, schema); https://code.claude.com/docs/en/mcp and https://code.claude.com/docs/en/channels-reference (how Claude Code, the client, behaves).
@@ -163,12 +163,12 @@ import { McpServer, type RegisteredTool } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import * as z from 'zod/v4';
 
-const log = (...a: unknown[]) => console.error('[agentroom]', ...a); // stderr ONLY, never stdout
+const log = (...a: unknown[]) => console.error('[crewlatch]', ...a); // stderr ONLY, never stdout
 
 const mcp = new McpServer(
-  { name: 'agentroom', version: '0.1.0' },
+  { name: 'crewlatch', version: '0.1.0' },
   {
-    instructions: 'AgentRoom: how/when to use these tools (keep < 4,096 chars).',
+    instructions: 'Crewlatch: how/when to use these tools (keep < 4,096 chars).',
     capabilities: {
       tools: { listChanged: true },           // v2: installs tools/list+call now, even with 0 tools
       experimental: { 'claude/channel': {} }, // Claude Code channel listener
@@ -231,7 +231,7 @@ for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(s, () => 
 - `registerTool`, `RegisteredTool`, `mcp.server.notification` and `instructions` have the same shape as in v2.
 - Unlike v2, you must register every tool before `connect()` and watch stdin EOF yourself.
 
-## Implications for AgentRoom
+## Implications for Crewlatch
 
 1. **Use v2 `@modelcontextprotocol/server` 2.6.x with `zod` ≥4.2.** It installs 4 packages instead of 95, has no Express or Hono, and stays maintained. v1 support is guaranteed only until about 2027-01-27.
 2. **Connect with `mcp.connect(new StdioServerTransport())`, which keeps the connection on the legacy era. Do not use `serveStdio`.** A 2026-07-28 connection "can't carry channel messages", so `notifications/claude/channel` would be dropped.
@@ -239,9 +239,9 @@ for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(s, () => 
 4. **Always declare `capabilities.tools` in the constructor, even in the no-config "zero tools" mode.** Then `tools/list` returns `[]` instead of -32601, and tools can be added later without restarting the process.
 5. **Register all 8 tools (7 model tools plus `_hook`) up front and toggle them with `enable()`/`disable()`.** This works on both SDK lines and makes `list_changed` automatic. Debounce `notifications/tools/list_changed`.
 6. **Return tools in a stable order.** The spec says SHOULD, for prompt-cache hits, and `McpServer` lists them in registration order (object key order).
-7. **`_hook` is a valid name.** Nothing in MCP hides a tool from the model; "hook-only" must be enforced by AgentRoom (a description saying it is not for the model, argument validation, or a shared secret). **UNCONFIRMED:** whether Claude Code's `_meta.ui.visibility` (MCP Apps) can hide a tool from the model.
+7. **`_hook` is a valid name.** Nothing in MCP hides a tool from the model; "hook-only" must be enforced by Crewlatch (a description saying it is not for the model, argument validation, or a shared secret). **UNCONFIRMED:** whether Claude Code's `_meta.ui.visibility` (MCP Apps) can hide a tool from the model.
 8. **Set annotations deliberately.** `readOnlyHint: true` on read and list tools gives parallel calls and safe retries. Default hints count as destructive and open-world; set `openWorldHint: false` for room-local tools.
-9. **Send channel pushes with `mcp.server.notification()`.** Declare `experimental['claude/channel']: {}`, keep `meta` keys to `[A-Za-z0-9_]`, and expect no acknowledgement. Delivery must be idempotent or tracked on the AgentRoom side.
+9. **Send channel pushes with `mcp.server.notification()`.** Declare `experimental['claude/channel']: {}`, keep `meta` keys to `[A-Za-z0-9_]`, and expect no acknowledgement. Delivery must be idempotent or tracked on the Crewlatch side.
 10. **Keep the instructions under 4,096 characters and put the critical routing rules first.** Claude Code truncates longer text, and the instructions are the main hook for tool search.
 11. **Never write to stdout.** Route all logs through `console.error` or a stderr logger, and pass `logger` to `McpServer`, because its default debug sink is stdout.
 12. **Shut down within about 100 ms of SIGINT.** Handle SIGINT, SIGTERM and stdin EOF. Keep cleanup synchronous and fast (remove lockfiles, deregister); SIGKILL arrives about 500 ms after SIGINT.

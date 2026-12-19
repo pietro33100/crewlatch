@@ -1,6 +1,6 @@
-# Facts AgentRoom relies on (Phase 0, 2026-12-19)
+# Facts Crewlatch relies on (Phase 0, 2026-12-19)
 
-These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 27. **AgentRoom's minimum Claude Code is 2.1.328**, the first version with `onFailure` on `mcp_tool`. Everything else used is older or unversioned in the docs. CI and contract tests pin 2.1.353. Each fact has a minimum version where the docs state one, and a source: a research sheet (R1–R5, with doc URLs inside) or a spike (S-a … S-e, with measured numbers). **Bold** marks facts that change the spec. Re-verify everything here when Claude Code's minor version moves.
+These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 27. **Crewlatch's minimum Claude Code is 2.1.328**, the first version with `onFailure` on `mcp_tool`. Everything else used is older or unversioned in the docs. CI and contract tests pin 2.1.353. Each fact has a minimum version where the docs state one, and a source: a research sheet (R1–R5, with doc URLs inside) or a spike (S-a … S-e, with measured numbers). **Bold** marks facts that change the spec. Re-verify everything here when Claude Code's minor version moves.
 
 ## Hooks into the local process
 | # | Fact | Min version | Source |
@@ -42,7 +42,7 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 - F25: `--plugin-dir` loads a plugin as `<name>@inline`. Project-scoped enablement uses `enabledPlugins` in `.claude/settings.json`, and each user still installs the plugin once. `claude plugin validate` exists (R2).
 - F26: Server `instructions` are truncated at 4,096 chars. Tools are deferred behind tool search by default, unless `_meta["anthropic/alwaysLoad"]` is set (per-tool `false` is respected since v2.1.285). Results over 50,000 chars spill to a file (R2, R4).
 - F27: Plugins can't ship default permission allow rules (R2). The model's calls to plugin tools prompt unless the user adds allow rules.
-- F27b: `allowManagedHooksOnly` (managed settings) blocks plugin hooks, and with them AgentRoom. This is a deployment constraint for managed orgs (R2).
+- F27b: `allowManagedHooksOnly` (managed settings) blocks plugin hooks, and with them Crewlatch. This is a deployment constraint for managed orgs (R2).
 
 ## MCP SDK (R4)
 - F28: `@modelcontextprotocol/server` **2.6.x** (stable since 2026-07-27) needs Node ≥ 20 and zod ≥ 4.2, and installs 4 packages. v1 `@modelcontextprotocol/sdk` 1.32 installs 95 packages, including express and hono, and is in maintenance until about 2027-01.

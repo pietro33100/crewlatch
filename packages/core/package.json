@@ -1,8 +1,8 @@
 {
-  "name": "@agentroom/core",
+  "name": "@crewlatch/core",
   "version": "0.0.0",
   "private": true,
-  "description": "AgentRoom room engine: pure, deterministic state machine for tasks, leases, messages, contracts and the merge slot.",
+  "description": "Crewlatch room engine: pure, deterministic state machine for tasks, leases, messages, contracts and the merge slot.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {

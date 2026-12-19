@@ -16,7 +16,7 @@
   4. Any other unknown `session_id` gets a new agent at the next `hello`. That covers a fresh start, a new process, or a `fork`. A fork's context says it doesn't own the original agent's claims.
 - The session id always comes from hook input, never from the server's environment.
 - **SessionEnd:** `reason=clear` and `reason=resume` do nothing; the following SessionStart decides. Exit reasons (`prompt_input_exit`, `logout`, `other`) send one `agent_offline` frame. Claims are kept; abandonment after `abandon_grace_min` handles them (invariant 8).
-- **`hello` carries `agent_id`**, checked against the token's member (ADR 0005). Credentials live under `$(git rev-parse --git-common-dir)/agentroom/`, so linked worktrees share the member credentials while each Claude Code process is its own agent.
+- **`hello` carries `agent_id`**, checked against the token's member (ADR 0005). Credentials live under `$(git rev-parse --git-common-dir)/crewlatch/`, so linked worktrees share the member credentials while each Claude Code process is its own agent.
 - Agent names (adjective-noun) are assigned by the relay, unique per room, and stable for the agent's life.
 - Nothing that identifies the user leaves the machine. The relay sees an `agent_id` it issued itself, and a `machine_label` the human chose (default `machine-<4 hex>`, never the hostname). It never sees session ids, paths or usernames.
 

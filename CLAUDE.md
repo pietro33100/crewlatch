@@ -1,6 +1,6 @@
-# AgentRoom
+# Crewlatch
 
-AgentRoom lets Claude Code agents on different machines, run by different people, coordinate on one git repository in real time:
+Crewlatch lets Claude Code agents on different machines, run by different people, coordinate on one git repository in real time:
 - tasks are claimed atomically;
 - file leases are enforced by hooks;
 - short typed messages are pushed to agents;
