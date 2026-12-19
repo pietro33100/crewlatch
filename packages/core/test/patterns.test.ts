@@ -22,10 +22,6 @@ describe("parsePattern", () => {
     ["e\u0301.ts", "\u00e9.ts"],
     ["a/b/c/**", "a/b/c/**"],
     [".github/workflows/ci.yml", ".github/workflows/ci.yml"],
-    // Brackets and braces are literal: route files are real paths (ADR 0009).
-    ["app/[id]/page.tsx", "app/[id]/page.tsx"],
-    ["app/[...slug]/**", "app/[...slug]/**"],
-    ["src/{a,b}.ts", "src/{a,b}.ts"],
   ])("accepts %j as %j", (input, out) => {
     expect(ok(input)).toBe(out);
   });
@@ -47,7 +43,12 @@ describe("parsePattern", () => {
     "**",
     "src/*.ts",
     "src/a?.ts",
+    // ADR 0007 refuses these too; proposed amendment A14 would make them literal.
+    "src/[a].ts",
+    "app/[id]/page.tsx",
+    "src/{a,b}.ts",
     "!src/a.ts",
+    "src/a!.ts",
     "src/**/x.ts",
     "src/**/**",
     "a\u0000b",

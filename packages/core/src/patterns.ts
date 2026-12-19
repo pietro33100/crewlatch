@@ -10,9 +10,10 @@ const MAX_LEN = 512;
 const MAX_INPUT = MAX_LEN * 4;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f]/;
-// `*` and `?` are glob syntax and can't appear in Windows file names. Brackets
-// and braces are literal: route files like `app/[id]/page.tsx` are real paths.
-const GLOB = /[*?]/;
+// Glob characters are refused anywhere but a trailing `/**` (ADR 0007).
+// Proposed amendment A14 would make `[ ] { }` literal, for route files such as
+// `app/[id]/page.tsx`; until it's approved, the ADR's rule applies.
+const GLOB = /[*?[\]{}!]/;
 const DRIVE = /^[A-Za-z]:/;
 
 const bad = (reason: string): ParseResult => ({ ok: false, reason });
@@ -45,8 +46,7 @@ export const parsePattern = (input: string): ParseResult => {
   const s = r.value;
   if (s === "**") return bad("a pattern can't cover the whole repo");
   const base = s.endsWith("/**") ? s.slice(0, -3) : s;
-  if (GLOB.test(base) || base.startsWith("!"))
-    return bad("only exact paths and dir/** are allowed");
+  if (GLOB.test(base)) return bad("only exact paths and dir/** are allowed");
   return { ok: true, value: s };
 };
 
