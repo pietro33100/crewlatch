@@ -27,10 +27,12 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
   - Agent commands need an agent, else `bad_request`, and the agent must not be offline, else `conflict`. That rules out commands from an agent whose socket is already closed.
   - `send` is open to any member, with or without an agent.
 - **Errors:** a fixed code, and a message from a fixed template. A message may name ids and names that have already been validated, and never anything else. A schema error names only the schema path, such as `invalid send payload at to`.
+- **Results and events are fresh objects.** No result, event or stored outcome shares an object with another, so a relay that edits one can't corrupt the next.
 - **Ids** that are keys of `Object.prototype` (`constructor`, `toString` and so on) are refused. Every record lookup also goes through `Object.hasOwn`.
 
 ### Time and expiry
 - `now` is injected, in ms. A lease or the slot is **live while `expires_at > now`**, so at `expires_at` exactly it has expired.
+- **Time never goes back.** State keeps `clock`, the time of the last event. Core acts at `max(ctx.now, clock)`: every handler, query and idempotency timestamp uses that clamped time, so event times never decrease, and the reducer refuses an event dated before `clock`. Without this, a relay clock stepping back (NTP, or a Durable Object moving hosts) could revive an expired lease after someone else had taken the path, giving two live overlapping exclusive leases (invariant 2). A clock that jumps forward is not caught; expiry then simply comes early.
 - Expiry is enforced **on every read**: conflict checks, the scheduler, `checkEdit` and renewals all compare against `now`. `tick` turns expiry into events, as housekeeping:
   - `lease_expired`;
   - slot expiry, as a bounce back to the author with the note `slot expired`;
@@ -51,6 +53,9 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
   
   A shared lease of mine never overrides someone else's exclusive one. This corrects the earlier order in DESIGN §5.
 - When `shared_paths` changes, existing leases keep their modes.
+- `checkEdit` refuses a path of `**` or ending in `/**` as `invalid`: a file literally named `**` is legal on POSIX, but it would read as a directory prefix.
+- **Budget:** each agent may hold up to 500 of the room's 2,000 leases, so one agent can't starve the rest. An agent near the cap should lease a directory instead of single files.
+- **Overlap queries** go through an index of pattern bases (exact paths, `dir/**` prefixes, and every pattern filed under its ancestor directories), kept up to date by diffing lease objects. It is memoization only: the answers are those of `overlaps` over every live lease, which a reference test checks.
 
 ### Tasks
 - **Import:**
@@ -67,7 +72,7 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
   - The touches must not overlap another agent's live exclusive lease, else `conflict`.
   - The branch is `task/<id>`. It is kept across claimants.
   - An agent may hold several tasks.
-  - With no id, the scheduler picks the task (spec §7).
+  - With no id, the scheduler picks the task (spec §7). "Tasks it unblocks" counts its direct dependents that aren't `merged` or `cancelled`.
 - **`task_update`**, by the claimant only:
 
 | Action | From | To |
@@ -93,9 +98,10 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
   - A new agent id registers the agent and assigns its name, which is deterministic from the id and unique in the room.
   - A known id reconnects it and keeps its name.
   - An id that belongs to another member gets `forbidden`; the relay then creates a new agent (ADR 0006).
-- **The agent cap** (50) counts only agents that aren't offline, so old sessions don't fill the room.
+- **The agent cap** (50) counts only agents that aren't offline, so old sessions don't fill the room. It applies to reconnects too: a known offline agent can't come back while 50 others are connected.
+- **Agent records** are capped at 200, offline ones included. A new agent past that forgets the least recently seen offline agent holding no task and no lease (`agent_forgotten`, which also drops its contract subscriptions). If every offline agent still holds work, the new agent gets `too_large`.
 - **Revoking** a member takes their agents offline. Abandonment then releases their work after the grace period. The last admin can't be revoked.
-- **Abandonment** (invariant 8) happens at the first tick with `now ≥ offline_at + abandon_grace_min`. It releases the agent's leases, returns its active tasks to `ready` with their branches kept, and frees the slot if the agent held it. A reconnect before then clears `offline_at`.
+- **Abandonment** (invariant 8) happens at the first tick at or after the agent's deadline: the later of `offline_at` plus the grace in force when it went offline (recorded in `agent_offline` as `abandon_at`) and `offline_at` plus the current grace. Changing `abandon_grace_min` therefore never shortens anyone's grace period; raising it extends it. It releases the agent's leases, returns its active tasks to `ready` with their branches kept, and frees the slot if the agent held it. A reconnect before then clears `offline_at`.
 - **Pause** stops new claims only. Merges, the slot and messages keep working.
 
 ### Messages and contracts
@@ -104,7 +110,8 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
 - **Replies** inherit the parent's thread. The parent must still be in the ring, which keeps the last 1,000 messages.
 - Text is stored exactly as sent. Rendering strips control characters (DESIGN §7).
 - **Contracts:**
-  - A subscription can come before the first publish; it creates a version-0 placeholder.
+  - A subscription can come before the first publish; it creates a version-0 placeholder. Subscribers are agents, so `contract_subscribe` needs an agent (DESIGN §9 says "Anyone"; corrected there).
+  - A room holds at most 200 contracts, placeholders included.
   - Anyone may publish a new contract. Changing an existing one takes its owner agent, or the active claimant of its owning task.
   - Every publish bumps the version and sends `contract_changed` to the other subscribers.
 
@@ -112,21 +119,26 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
 - **The store** is `execute()`'s, kept outside room state. It maps `(member, or system) + command id` to `{canonical JSON of {type, payload}, outcome, first-run time}`, for 24 h from the first run.
 - **Same id, same type and payload:** the stored outcome, **errors included**, with `replayed: true`, no events and the same state object.
 - **Same id, different type or payload:** `idempotency_conflict`, with no events and no change. The stored original stays, so a later exact retry still gets it.
-- Ids are 1 to 128 characters. Comparison uses canonical JSON (sorted keys) rather than a hash, because core can't import `crypto`, and frames are at most 16 KiB.
+- Ids are 1 to 128 characters. The key has no agent in it (ADR 0005), so two agents of one member must not reuse an id: clients send uuid v4 ids, and a reused id gets the first command's outcome. Comparison uses canonical JSON (sorted keys) rather than a hash, because core can't import `crypto`, and frames are at most 16 KiB.
 
 ### Limits (enforced in core)
 - Room size:
   - 100 members;
-  - 50 connected agents;
+  - 50 connected agents, and 200 agent records;
   - 500 tasks;
-  - 2,000 leases;
+  - 2,000 leases, at most 500 per agent;
+  - 200 contracts;
+  - 100 `shared_paths`;
   - 1,000 messages in the ring.
 - Text:
   - message text up to 500 chars;
-  - goals, `done_when`, summaries and notes up to 1,000;
+  - task titles up to 200;
+  - goals, `done_when`, summaries and notes (task notes, update and bounce notes) up to 1,000;
   - names 1 to 32 chars of `[A-Za-z0-9 ._-]`.
 - Per command:
   - 50 patterns per lease and 50 touches;
+  - 20 `depends_on` and 20 each of `contracts_in` and `contracts_out` per task;
+  - 100 ids per command (lease renew and release, approve);
   - 20 recent paths;
   - 1,000 merged files;
   - 10 refs of each kind.

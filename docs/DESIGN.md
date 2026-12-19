@@ -222,7 +222,8 @@ This is as spec §9, with these clarifications:
 | `lease_renew`, `lease_release` | **The holder only.** |
 | `send` | Any agent or member. The recipient must exist in the room. |
 | `contract_publish` | The contract's owner (agent, or the claimant of its owning task), or anyone if the contract is new. |
-| `contract_subscribe`, `contract_get` | Anyone. |
+| `contract_subscribe` | Any agent (subscribers are agents; ADR 0009). |
+| `contract_get` | Anyone. |
 | `slot_request`, `slot_report_merged`, `slot_bounce` | The claimant of the task, or the current slot holder for the report and bounce. |
 | `task_cancel`, `slot_reorder`, `member_revoke`, `invite_create`/`invite_revoke`, `room_pause`/`room_resume`, `task_import` | **Admin only.** |
 
