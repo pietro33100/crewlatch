@@ -1,6 +1,6 @@
 # ADR 0007: Lease pattern rules
 
-- Status: Accepted (Phase 0)
+- Status: Accepted. Amendment A9 was declined on 2026-12-19, so comparison is byte-exact.
 - Date: 2026-12-19
 
 ## Decision
@@ -13,7 +13,7 @@
   2. Strip a leading `./` and collapse repeated `/`.
   3. Unicode NFC.
   4. Reject anything that still contains `..` or starts with `/`.
-  5. Comparison is **byte-exact**, as spec §5 says. Proposed in amendment A9 and not active until approved: a room setting `case_insensitive`, defaulting to true and chosen at `room create`, that case-folds for comparison only.
+  5. Comparison is **byte-exact**, as spec §5 says. On macOS and Windows, `src/Auth.ts` and `src/auth.ts` are then different leases for the same file. The README states this limitation.
 - **Overlap** (spec §5), with `P` the prefix written without `/**`:
   - exact `a` vs exact `b`: `a == b`;
   - prefix `P/**` vs exact `b`: `b` starts with `P + "/"`;

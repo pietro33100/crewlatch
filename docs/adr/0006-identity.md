@@ -1,6 +1,6 @@
 # ADR 0006: Agent identity across `/clear`, compaction and resume
 
-- Status: Proposed. The SessionEnd part waits on amendment A6.
+- Status: Accepted. Amendment A6 was approved on 2026-12-19.
 - Date: 2026-12-19. Measured on Claude Code 2.1.353 (S-e).
 
 ## Evidence (S-e)

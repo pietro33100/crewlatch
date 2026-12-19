@@ -1,6 +1,7 @@
 # ADR 0002: Idle wake through an asyncRewake Stop-hook waiter, with a plugin monitor as fallback
 
-- Status: Proposed. It waits on amendment A4. The S-c long-timeout check passed: `timeout: 3600` woke the session after 657 s idle.
+- Status: **Reopened.** Amendment A4 was declined on 2026-12-19, so the per-process socket, the monitor fallback and the budget rewording are out. The spec's rule stands: idle wake is one of its three candidates, chosen by spike. The spike's pick is the asyncRewake Stop hook, 24 ms to turn start. How the waiter learns about events without a socket is settled in the Phase 4 plan; the candidate is a per-agent wake file in `CLAUDE_PLUGIN_DATA`. The decision text below is the declined proposal, kept for the record.
+- The S-c long-timeout check passed: `timeout: 3600` woke the session after 657 s idle.
 - Date: 2026-12-19. Tested on Claude Code 2.1.353, interactive, with a claude.ai login.
 
 ## Context

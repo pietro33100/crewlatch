@@ -1,6 +1,6 @@
 # ADR 0008: Plugin packaging, with a bundled local process and no npx
 
-- Status: Accepted (Phase 0). The runtime part waits on §15 Q3.
+- Status: Accepted. Node ≥ 24.15 was chosen on 2026-12-19 (§15 Q3), with native Windows in scope (§15 Q4).
 - Date: 2026-12-19
 
 ## Context
@@ -19,9 +19,9 @@ Spec §4.5: bundle the built local process into the plugin, so that starting a s
 
   They are built in CI and committed into the plugin's release artifact, not into the git source tree.
 - `.mcp.json` runs `node ${CLAUDE_PLUGIN_ROOT}/dist/local.js`. There are no `npx` calls and no install step.
-- Plugin name `agentroom` and server key `agentroom` (pending §15 Q1). Hooks therefore use `plugin:agentroom:agentroom`.
+- Plugin name `agentroom` and server key `agentroom` (§15 Q1: the name stays AgentRoom; `agentroom` was free on npm on 2026-12-19). Hooks therefore use `plugin:agentroom:agentroom`.
 - **Enablement is project-scoped**, as spec §4 prefers. `plugin.json` sets `defaultEnabled: false`, each user installs the plugin once, and `agentroom join` sets `enabledPlugins` for the plugin in the repo's `.claude/settings.json` (F25). Phase 3 verifies that `defaultEnabled` behaves as documented. Without `.agentroom.json` the plugin is inert anyway: no tools, `{}` from hooks, a silent shim, and a waiter that exits at once.
-- **Requirement:** `node` ≥ 24.15 on PATH. The SessionStart shim checks `process.versions.node` and prints a one-line requirement if it's too old. `doctor` checks this too. A Bun-compiled single binary is the alternative if you prefer it (§15 Q3).
+- **Requirement:** `node` ≥ 24.15 on PATH. The SessionStart shim checks `process.versions.node` and prints a one-line requirement if it's too old. `doctor` checks this too. Bun was considered and not chosen (§15 Q3). The bundles are plain JS, so the same `dist/` runs on macOS, Linux and Windows. `.mcp.json` and the command hooks call `node`. The Windows CI job checks that the bundles run there. Whether Claude Code on Windows launches them the same way needs a live, logged-in session, so it is an open item.
 - Validation: `claude plugin validate` runs in CI.
 
 ## Consequences

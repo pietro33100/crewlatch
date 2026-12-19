@@ -1,6 +1,6 @@
 # ADR 0001: Hooks reach the local process through `mcp_tool` hooks
 
-- Status: Accepted (Phase 0). The A1, A2 and A3 parts are proposed and wait on the spec amendments.
+- Status: Accepted. Amendments A1, A2 and A3 were approved on 2026-12-19. A11 (a crash warning) was declined.
 - Date: 2026-12-19. Claude Code ≥ 2.1.328 is required (`mcp_tool` with `onFailure`). Tested on 2.1.353.
 
 ## Context
@@ -16,12 +16,12 @@ Spec §4 bets that hooks can call a tool on the session's already-running MCP se
 ## Decision
 1. Every hook except SessionStart(`startup|resume|fork`) and the idle-wake waiter is `type: "mcp_tool"`, with `server: "plugin:agentroom:agentroom"` and `tool: "_hook"`. Inputs are passed with `${…}` substitution, and all values arrive as strings. Every hook sets an explicit short `timeout` (1–2 s), because the default is 600 s.
 2. `_hook` is **not listed** in `tools/list`. The local process installs its own `tools/call` handler, which routes `_hook` to the hook dispatcher and everything else to `McpServer`'s handler. Its input is validated with zod; any malformed input returns `{}`, which fails open.
-3. SessionStart(`startup|resume|fork`) is a command hook, `dist/session-start.js`. It reads the snapshot files the local process writes and makes no network calls. It does one local socket probe: if the local process for this `CLAUDE_PID` is up (in-session resume), it prints nothing, because the `mcp_tool` hook covers that case.
+3. SessionStart(`startup|resume|fork`) is a command hook, `dist/session-start.js`. It reads the snapshot files the local process writes and makes no network calls. If the local process for this `CLAUDE_PID` is already running, which it checks through a pid file the process writes in `CLAUDE_PLUGIN_DATA`, the case is an in-session resume. Then it prints nothing, because the `mcp_tool` hook covers that case.
 4. MCP SDK: `@modelcontextprotocol/server` 2.6.x and `zod` 4.x, connected with `connect(new StdioServerTransport())` on revision 2025-11-25 so that channels stay possible. Logs go to stderr only.
-5. **Robustness is part of the transport.** The MCP front (stdio, cache, `_hook`) never throws and does no network I/O. The relay connection lives in a restartable `worker_thread`. A dead front is detected by the Stop waiter, which tells the user once (ADR 0002, A11).
+5. **Robustness is part of the transport.** The MCP front (stdio, cache, `_hook`) never throws and does no network I/O. The relay connection lives in a restartable `worker_thread`. This is an implementation choice, not a spec change. With A11 declined, there is no crash warning: a dead front shows only as ✘ in `/mcp`.
 
 ## Consequences
 - The lease check costs about 4 ms of transport plus the cache lookup, comfortably under p99 30 ms.
 - We depend on undocumented behaviors: the unlisted tool, and `mcp_tool` running on in-session resume. A contract test in Phase 3 runs a real `claude` against the built plugin and checks both. Fallback: list `_hook` with a "never call" description.
-- In an interactive session, a crash of the front disables the gate for that session. This is accepted as fail-open, per the spec, and made rare and visible.
+- In an interactive session, a crash of the front silently disables the gate for that session, until the user reconnects in `/mcp`. This is the spec's fail-open behavior. The design only makes it rare.
 - There's one extra process launch, about 60 ms, per Claude Code start, for the SessionStart shim.
