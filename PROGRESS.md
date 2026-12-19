@@ -25,7 +25,10 @@
   - Q5: **Cloudflare first**. The DO relay is Phase 2, the Node relay Phase 7.
   - Q6: warn on human commits.
   - Q7: `hack/main`.
-- **Amendments:** approved A1–A3, A5, A6, and A13 (grace 30 min). A8 is settled by Q3. Declined: A4, A7, A9–A12. DESIGN §15 lists the consequences.
+- **Amendments:** first, A1–A3, A5, A6 and A13 were approved and the rest declined. Before Phase 1 you revised that, so **all of A1–A13 are approved**:
+  - A10 runs only what is committed in `tasks.yaml` and `.agentroom.json` on the integration branch, with no approval path.
+  - A13 sets the grace period to 30 min.
+  - A8 is settled by Q3.
 
 ## Next
 1. Phase 1, on a new branch `phase-1`, starting in plan mode:
@@ -38,11 +41,8 @@
 
 ## Known issues and open items
 - **Undocumented behavior we rely on:** an unlisted `_hook` that hooks can still call (S-d), and `mcp_tool` running on in-session `/resume` (S-e). Both need contract tests in Phase 3.
-- **In an interactive session, a crashed local process stays down** (S-a). The gate fails open, silently, until the user reconnects in `/mcp`. A11's warning was declined, so the design only makes a crash rare, through the front/worker split.
-- **Wake signalling is open** (A4 declined). The waiter is the asyncRewake Stop hook, but how it learns about events without a socket is settled in the Phase 4 plan.
-- **A member-set `done_when` runs on the merger's machine** (A10 declined). This conflicts with invariant 9; see DESIGN §14, risk 9.
-- **Byte-exact lease paths** (A9 declined). On macOS and Windows, two spellings that differ only in case are different leases for the same file.
-- **Windows is unverified.** All spikes ran on macOS. Live Claude Code checks on Windows need a logged-in Windows session, which CI doesn't have.
+- **In an interactive session, a crashed local process stays down** (S-a). The gate fails open until the user reconnects in `/mcp`. The design makes this rare with the front/worker split, and visible with the waiter's one-time warning (A11).
+- **Windows is unverified.** All spikes ran on macOS. Live Claude Code checks on Windows need a logged-in Windows session, which CI doesn't have. So do the waiter named pipe's default access rights.
 - **The asyncRewake waiter is deaf after its `timeout`.** A long `timeout` is honoured (3600 s woke the session after 657 s idle), so the design uses 4 h and re-arms at every Stop. After a long idle period, the model's first action took about 3 s because the prompt cache was cold. The wake itself took 145 ms.
 - SessionStart(resume) context from a command hook does reach the model (a random token was quoted), but haiku muddled its answer. Re-check with the real shim in Phase 3.
 - The asyncRewake and monitor wake mechanisms were not tested in `-p` / headless mode.

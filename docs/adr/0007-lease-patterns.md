@@ -1,6 +1,6 @@
 # ADR 0007: Lease pattern rules
 
-- Status: Accepted. Amendment A9 was declined on 2026-12-19, so comparison is byte-exact.
+- Status: Accepted. Amendment A9 was approved on 2026-12-19.
 - Date: 2026-12-19
 
 ## Decision
@@ -13,7 +13,11 @@
   2. Strip a leading `./` and collapse repeated `/`.
   3. Unicode NFC.
   4. Reject anything that still contains `..` or starts with `/`.
-  5. Comparison is **byte-exact**, as spec §5 says. On macOS and Windows, `src/Auth.ts` and `src/auth.ts` are then different leases for the same file. The README states this limitation.
+  5. The room setting `case_insensitive` is chosen at `room create` and defaults to **true** (A9).
+     - When true, comparison uses NFC plus a locale-independent `toLowerCase()`, and the original case is stored and displayed.
+     - When false, comparison is byte-exact, as spec §5 has it.
+     - Folding can over-block (`Makefile` against `makefile`), but never under-blocks on macOS or Windows.
+     - Property tests run every overlap invariant in both modes.
 - **Overlap** (spec §5), with `P` the prefix written without `/**`:
   - exact `a` vs exact `b`: `a == b`;
   - prefix `P/**` vs exact `b`: `b` starts with `P + "/"`;

@@ -1,9 +1,10 @@
 # Proposed amendments to docs/MASTER_PROMPT.md (Phase 0)
 
-Each item gives the spec text, the evidence, and the proposal. **Decided 2026-12-19:**
-- Approved: A1–A3, A5, A6, and A13 (30 min).
+Each item gives the spec text, the evidence, and the proposal. **Decided 2026-12-19**, then revised before Phase 1:
+- All of A1–A13 are approved.
+- A10 is in its committed-files-only form, with no approval path.
+- A13 sets the grace period to 30 min.
 - A8 is settled by §15 Q3.
-- Declined: A4, A7, A9, A10, A11, A12. For those, the spec's wording stands.
 
 Each item's decision is recorded under its heading.
 
@@ -33,7 +34,7 @@ Each item's decision is recorded under its heading.
 - **Proposal:** `_hook` is **unlisted**, so it costs 0 tokens. A contract test in Phase 3 asserts this on each supported Claude Code version. Fallback: a listed `_hook` with a "never call" description, or a deny rule.
 
 ## A4. Idle-wake mechanism and an extra IPC path (§8 Delivery, §4 "no port discovery")
-- **Decision (2026-12-19): declined. The spec wording stands: idle wake is one of its three candidates, chosen by spike, and the asyncRewake Stop hook was picked. There is no socket and no monitor fallback, and the budget wording is unchanged. How the waiter is signalled is settled in the Phase 4 plan.**
+- **Decision (2026-12-19): approved, after first being declined. On Windows the socket becomes a named pipe, and the waiter never forwards what it reads.**
 - **Spec:** choose between a plugin monitor, a channel, and a Stop hook with asyncRewake.
 - **Evidence:** all three, plus the inbox socket, meet the < 2 s budget (24–246 ms to turn start, about 0.9–1.2 s to the model's first tool call). Channels need a dev flag and a dialog on every launch. asyncRewake is documented and flag-free, but is killed at its `timeout` (F19–F23, S-c).
 - **Proposal:**
@@ -58,7 +59,7 @@ Each item's decision is recorded under its heading.
   - `resume`: deferred. If the resumed session belongs to a different known agent, the current agent goes offline and that one comes back. Otherwise the current agent continues. See ADR 0006.
 
 ## A7. Positioning text (§2). Update only.
-- **Decision (2026-12-19): declined. §2 is used as written.**
+- **Decision (2026-12-19): approved, after first being declined.**
 - **Evidence (F35–F37):**
   - Cross-session messaging now wakes idle sessions and reaches the same account's other machines.
   - MCP Agent Mail now has pre-push guards and authenticated networked HTTP. It still polls, has no account model, and has no merge queue.
@@ -70,19 +71,25 @@ Each item's decision is recorded under its heading.
 - **Proposal:** "current Node LTS" means `engines: >=24.15`, with CI on 24 and 26 and development on 26. The plugin bundles plain JS, so whatever `node` is on PATH runs it. If `node` is missing, `doctor` and SessionStart print the requirement.
 
 ## A9. Case-insensitive lease comparison (§5 overlap rules)
-- **Decision (2026-12-19): declined. Comparison is byte-exact.**
+- **Decision (2026-12-19): approved, after first being declined.**
 - **Spec:** "exact vs exact: the paths are equal".
 - **Evidence:** macOS and Windows default to case-insensitive filesystems, so `src/Auth.ts` and `src/auth.ts` are the same file there. The model passes whatever case it typed, as an absolute `file_path` (F11).
 - **Proposal:** add a room setting `case_insensitive` (default `true`, chosen at `room create`). When it's on, overlap compares case-folded paths and stores the original case. When off, comparison is byte-exact, exactly as the spec says. **Until you answer, the design follows the spec: case-sensitive.**
 
 ## A10. Never run commands that come from the relay (§9 merge step 4, invariant 9)
-- **Decision (2026-12-19): declined. The merge runs `done_when` from the task record, as §9 says. The conflict with invariant 9 is noted as a risk in DESIGN §14.**
+- **Decision (2026-12-19): approved in a tightened form, after first being declined. See the proposal below.**
 - **Spec:** `agentroom merge` runs `test_cmd` and the task's `done_when`.
 - **Risk:** `done_when` is task metadata that any member can author through the relay. Running it executes peer-supplied text with no permission prompt, which breaks invariant 9.
-- **Proposal:** the merge script runs `test_cmd` and `done_when` **only from files committed on the integration branch tip**: `.agentroom.json` and `tasks.yaml`. Those changes go through git like code. If the relay's copy differs from the committed one, the merge script refuses and reports the mismatch. The relay stores `done_when` for display only. `plan` writes tasks to `tasks.yaml`, so the committed copy always exists.
+- **Proposal (as approved):** `agentroom merge` reads `.agentroom.json` and `tasks.yaml` **as committed on `origin/<integration>` before this merge**, so a task branch can't change its own check.
+  - It runs `test_cmd` only from that `.agentroom.json`, and `done_when` only from that `tasks.yaml`.
+  - If the task has no committed entry, or the relay's text differs, the merge refuses with a fixed message and the task returns to `claimed`.
+  - The relay stores `done_when` for display only.
+  - A human approves a command by committing it. There is deliberately **no** interactive approval path, because a model that can run Bash without prompts could fake one, for example with `script`.
+  - `tasks import` warns about tasks whose `done_when` isn't committed yet.
+  - Peer text never executes.
 
 ## A11. A local-process crash disables the gate for the rest of an interactive session (§11 Phase 3 acceptance)
-- **Decision (2026-12-19): declined. There is no crash warning, and the Phase 3 acceptance is unchanged.**
+- **Decision (2026-12-19): approved, after first being declined.**
 - **Evidence:** in interactive mode, Claude Code doesn't restart a crashed plugin server. Every later `mcp_tool` hook is skipped silently, and edits go through unchecked until the user reconnects in `/mcp` (F7, S-a). Only `-p` respawns it.
 - **Proposal:** keep fail-open, as the spec says, and make the crash visible and unlikely:
   1. The local process is split into a tiny, never-throwing stdio front, which holds the cache and answers hooks, and a restartable worker thread for the relay connection.
@@ -90,7 +97,7 @@ Each item's decision is recorded under its heading.
   3. Add to the Phase 3 acceptance criteria: "killing the local process makes hooks fail open **and the user is told within one turn**".
 
 ## A12. Permission prompts for AgentRoom's tools (§3 goal 1)
-- **Decision (2026-12-19): declined. `join` doesn't touch permissions.**
+- **Decision (2026-12-19): approved, after first being declined. `join` also makes sure `settings.local.json` is git-ignored.**
 - **Evidence:** plugins can't ship allow rules (F27). In default permission mode, every model call to `room_status`, `claim_task` and the rest prompts the user. Hooks don't need permission.
 - **Proposal:** `agentroom join`, which a human runs, offers once, with a y/N question, to add `"permissions": {"allow": ["mcp__plugin_agentroom_agentroom__*"]}` to the repo's `.claude/settings.local.json`. That file is not committed and belongs to that user. Saying no keeps the prompts. Nothing peer-controlled can change permissions (invariant 9).
 
