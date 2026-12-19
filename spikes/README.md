@@ -1,0 +1,21 @@
+# Phase 0 spikes (throwaway)
+
+These spikes check the AgentRoom design's bets against the real Claude Code (2.1.353). Each spike's README gives the commands, the environment and the measured numbers. Logs and work directories live in `spikes/.work/` and `logs/`, both gitignored. Transcripts and pty logs can contain account details, so they are never committed.
+
+| Spike | Question | Headline |
+|---|---|---|
+| [a](a-mcp-tool-hook/README.md) | Can an `mcp_tool` PreToolUse hook use the plugin's own server? | Yes. p50 4 ms (a command hook is 61 ms). Fails open on timeout, crash or not-yet-connected. |
+| [b](b-additional-context/README.md) | Does `additionalContext` injection work from `mcp_tool`? | Yes on UserPromptSubmit, PostToolUse, PostToolBatch and SessionStart(compact/clear). **Not on SessionStart startup/resume.** |
+| [c](c-idle-wake/README.md) | How do we wake an idle agent? | asyncRewake 24 ms, channel 27 ms, inbox socket 31 ms, monitor 246 ms to turn start. Primary: asyncRewake; fallback: monitor. |
+| [d](d-hidden-tool/README.md) | Can a tool be callable by hooks but hidden from the model? | Yes: leave it out of `tools/list`. It costs 0 tokens. |
+| [e](e-session-identity/README.md) | Session identity across /clear, compaction, resume | `session_id` changes only on `/clear`. One server per CC process, and it survives `/clear`. |
+
+Shared harness (`_shared/`):
+- `server.mjs`: a zero-dependency stdio MCP server whose behavior is driven by `logs/control.json`.
+- `hooklog.mjs`: a command-hook logger.
+- `trigger.mjs`, `monitor.mjs`, `wake-wait.mjs`: the wake test parts.
+- `drive.py`: a pty driver for interactive sessions.
+- `hooktimes.mjs`: a `--debug-file` latency parser.
+- `env.sh`: per-spike setup. It strips inherited `CLAUDE*` env vars and runs nested sessions with `--model haiku`.
+
+Requirements: Claude Code ≥ 2.1.328, Node ≥ 22, python3 and a logged-in `claude`. The interactive spikes answer the folder-trust dialog the first time.
