@@ -13,11 +13,17 @@ export {
   reduceEvent,
 } from "./events.js";
 export {
+  checkRetry,
   type ExecuteResult,
   emptyIdem,
   execute,
   type IdemEntry,
   type IdemStore,
+  idemCanon,
+  idemKey,
+  isFresh,
+  type RetryCheck,
+  validCommandId,
 } from "./idempotency.js";
 export { exclusiveConflict, splitShared } from "./leasing.js";
 export { LIMITS, MINUTE_MS } from "./limits.js";

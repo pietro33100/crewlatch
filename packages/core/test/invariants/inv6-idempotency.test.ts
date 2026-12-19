@@ -4,7 +4,17 @@
 // rejected with idempotency_conflict (ADR 0009).
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { canonicalJson, type Outcome } from "../../src/index.js";
+import {
+  apply,
+  canonicalJson,
+  checkRetry,
+  type IdemEntry,
+  idemCanon,
+  idemKey,
+  type Outcome,
+  type RoomState,
+  validCommandId,
+} from "../../src/index.js";
 import { runWalk, walkArb } from "../arb.js";
 import { HOUR, MIN, numRuns, Room, task } from "../helpers.js";
 
@@ -112,5 +122,45 @@ describe("inv6: idempotency by command id", () => {
     const r = room.run(st?.actor as never, "send", st?.cmd.payload, st?.cmd.id);
     expect(r.replayed).toBe(false);
     expect(r.events.length).toBeGreaterThan(0);
+  });
+});
+
+describe("inv6: the per-key path the relays use", () => {
+  it("checkRetry over a keyed store gives the same outcomes as execute()", async () => {
+    await fc.assert(
+      fc.property(walkArb({ maxSteps: 40 }), ({ universe, syms }) => {
+        const { room } = runWalk(universe, syms);
+        // Re-drive the recorded commands through apply() plus a Map, as a relay would.
+        let state = room.steps[0]?.before as RoomState;
+        const store = new Map<string, IdemEntry>();
+        for (const st of room.steps) {
+          const key = idemKey(st.actor, st.cmd.id);
+          const canon = idemCanon(st.cmd);
+          const retry = checkRetry(store.get(key), canon, st.now);
+          if (retry.kind === "new") {
+            const r = apply(state, st.cmd, { actor: st.actor, now: st.now });
+            store.set(key, { canon, outcome: r.outcome, at: st.now });
+            state = r.state;
+            expect(r.outcome).toEqual(st.result.outcome);
+          } else {
+            expect(retry.outcome).toEqual(st.result.outcome);
+            expect(retry.kind === "replay").toBe(st.result.replayed);
+          }
+        }
+        expect(state).toEqual(room.state);
+      }),
+      { numRuns: numRuns(100) },
+    );
+  });
+
+  it("an entry older than 24 h is new again; an id must be 1–128 chars", () => {
+    const entry: IdemEntry = { canon: "x", outcome: { ok: true, result: null }, at: 0 };
+    expect(checkRetry(entry, "x", 24 * HOUR - 1).kind).toBe("replay");
+    expect(checkRetry(entry, "y", 24 * HOUR - 1).kind).toBe("conflict");
+    expect(checkRetry(entry, "x", 24 * HOUR).kind).toBe("new");
+    expect(validCommandId("")).toBe(false);
+    expect(validCommandId("x".repeat(129))).toBe(false);
+    expect(validCommandId(42)).toBe(false);
+    expect(validCommandId("c1")).toBe(true);
   });
 });

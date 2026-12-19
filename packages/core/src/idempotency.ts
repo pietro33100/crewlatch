@@ -31,51 +31,73 @@ export interface ExecuteResult extends ApplyResult {
 
 export const emptyIdem = (): IdemStore => ({ entries: {} });
 
-const actorKey = (a: Actor): string => (a.kind === "system" ? "system" : `m:${a.member_id}`);
+/** The store key: one namespace per member (or the relay), so ids never collide across members. */
+export const idemKey = (actor: Actor, cmdId: string): string =>
+  `${actor.kind === "system" ? "system" : `m:${actor.member_id}`}|${cmdId}`;
 
-const prune = (idem: IdemStore, now: number): IdemStore => {
-  const fresh = (e: IdemEntry) => now - e.at < LIMITS.idempotencyMs;
-  if (Object.values(idem.entries).every(fresh)) return idem;
-  return { entries: Object.fromEntries(Object.entries(idem.entries).filter(([, e]) => fresh(e))) };
+/** What a retry is compared by: the canonical JSON of its type and payload. */
+export const idemCanon = (cmd: Command): string =>
+  canonicalJson({ type: cmd.type, payload: cmd.payload });
+
+export const isFresh = (e: IdemEntry, now: number): boolean => now - e.at < LIMITS.idempotencyMs;
+
+export type RetryCheck =
+  { kind: "new" } | { kind: "replay"; outcome: Outcome } | { kind: "conflict"; outcome: Outcome };
+
+const CONFLICT: Outcome = {
+  ok: false,
+  error: {
+    code: "idempotency_conflict",
+    message: "this command id was already used with a different payload",
+  },
 };
 
-const reject = (
-  state: RoomState,
-  idem: IdemStore,
-  code: "bad_request" | "idempotency_conflict",
-  message: string,
-): ExecuteResult => ({
-  state,
-  idem,
-  events: [],
-  outcome: { ok: false, error: { code, message } },
-  replayed: false,
-});
+const BAD_ID: Outcome = {
+  ok: false,
+  error: { code: "bad_request", message: "a command needs an id of 1 to 128 characters" },
+};
 
+export const validCommandId = (id: unknown): id is string =>
+  typeof id === "string" && id.length > 0 && id.length <= 128;
+
+/**
+ * The per-key decision, for stores that look one key up (the relays keep the
+ * store in SQLite, ADR 0004): pass the stored entry for idemKey(), if any.
+ */
+export const checkRetry = (
+  entry: IdemEntry | undefined,
+  canon: string,
+  now: number,
+): RetryCheck => {
+  if (entry === undefined || !isFresh(entry, now)) return { kind: "new" };
+  return entry.canon === canon
+    ? { kind: "replay", outcome: entry.outcome }
+    : { kind: "conflict", outcome: CONFLICT };
+};
+
+const prune = (idem: IdemStore, now: number): IdemStore => {
+  if (Object.values(idem.entries).every((e) => isFresh(e, now))) return idem;
+  return {
+    entries: Object.fromEntries(Object.entries(idem.entries).filter(([, e]) => isFresh(e, now))),
+  };
+};
+
+/** apply() behind an in-memory store; the reference the property tests drive. */
 export const execute = (
   state: RoomState,
   idem: IdemStore,
   cmd: Command,
   ctx: Context,
 ): ExecuteResult => {
-  if (typeof cmd.id !== "string" || cmd.id.length === 0 || cmd.id.length > 128) {
-    return reject(state, idem, "bad_request", "a command needs an id of 1 to 128 characters");
-  }
+  const none = { state, events: [], replayed: false };
+  if (!validCommandId(cmd.id)) return { ...none, idem, outcome: BAD_ID };
   const store = prune(idem, ctx.now);
-  const key = `${actorKey(ctx.actor)}|${cmd.id}`;
-  const canon = canonicalJson({ type: cmd.type, payload: cmd.payload });
-  const hit = own(store.entries, key);
-  if (hit !== undefined) {
-    if (hit.canon !== canon) {
-      return reject(
-        state,
-        store,
-        "idempotency_conflict",
-        "this command id was already used with a different payload",
-      );
-    }
-    return { state, idem: store, events: [], outcome: hit.outcome, replayed: true };
-  }
+  const key = idemKey(ctx.actor, cmd.id);
+  const canon = idemCanon(cmd);
+  const retry = checkRetry(own(store.entries, key), canon, ctx.now);
+  if (retry.kind === "replay")
+    return { ...none, idem: store, outcome: retry.outcome, replayed: true };
+  if (retry.kind === "conflict") return { ...none, idem: store, outcome: retry.outcome };
   const r = apply(state, cmd, ctx);
   return {
     ...r,
