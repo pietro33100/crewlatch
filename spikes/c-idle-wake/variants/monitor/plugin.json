@@ -1,0 +1,4 @@
+{
+  "name": "spike", "version": "0.0.0", "description": "Phase 0 spike c1: plugin monitor",
+  "experimental": { "monitors": [ { "name": "spike-wake", "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/monitor.mjs\" \"${CLAUDE_PLUGIN_ROOT}/logs\"", "description": "Spike c urgent events" } ] }
+}
