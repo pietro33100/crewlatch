@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Spike a: mcp_tool PreToolUse hook into the plugin's own MCP server.
-# Usage: spikes/a-mcp-tool-hook/run.sh latency|command|slow|crash|late|formats
+# Usage: spikes/a-mcp-tool-hook/run.sh latency|command|slow|crash|late|formats|substitution
 set -u
 . "$(dirname "$0")/../_shared/env.sh" a-mcp-tool-hook
 HT="node $SPIKES/_shared/hooktimes.mjs"
@@ -37,5 +37,9 @@ formats) # non-JSON text, isError, and empty content
     grep -n -E 'mcp_tool|Hook PreToolUse|hook JSON|plain text|non-blocking' "$LOGS/debug.log" | grep -v 'hooks module' | cut -c1-220 | head -8
     tail -1 "$PROJ/src/free.txt"
   done ;;
-*) echo "usage: $0 latency|command|slow|crash|late|formats"; exit 2 ;;
+substitution) # ${...} edge cases: missing paths, booleans, interpolation, Stop
+  spike_setup; cp "$SPIKES/a-mcp-tool-hook/variants/substitution.json" "$PLUGIN/hooks/hooks.json"
+  cc -p "Append a line 'z' to src/free.txt with one Edit call. Reply done." --permission-mode acceptEdits < /dev/null
+  jq -c 'select(.ev=="hook_recv") | .args' "$LOGS/server.jsonl" | sed "s|$HOME|~|g" ;;
+*) echo "usage: $0 latency|command|slow|crash|late|formats|substitution  (interactive crash: crash-interactive.sh)"; exit 2 ;;
 esac

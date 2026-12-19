@@ -4,11 +4,11 @@ These spikes check the AgentRoom design's bets against the real Claude Code (2.1
 
 | Spike | Question | Headline |
 |---|---|---|
-| [a](a-mcp-tool-hook/README.md) | Can an `mcp_tool` PreToolUse hook use the plugin's own server? | Yes. p50 4 ms (a command hook is 61 ms). Fails open on timeout, crash or not-yet-connected. |
+| [a](a-mcp-tool-hook/README.md) | Can an `mcp_tool` PreToolUse hook use the plugin's own server? | Yes. p50 4 ms (a command hook is 61 ms). Fails open on timeout, crash or not-yet-connected. **Interactive: a crashed server stays down for the session.** |
 | [b](b-additional-context/README.md) | Does `additionalContext` injection work from `mcp_tool`? | Yes on UserPromptSubmit, PostToolUse, PostToolBatch and SessionStart(compact/clear). **Not on SessionStart startup/resume.** |
 | [c](c-idle-wake/README.md) | How do we wake an idle agent? | asyncRewake 24 ms, channel 27 ms, inbox socket 31 ms, monitor 246 ms to turn start. Primary: asyncRewake; fallback: monitor. |
 | [d](d-hidden-tool/README.md) | Can a tool be callable by hooks but hidden from the model? | Yes: leave it out of `tools/list`. It costs 0 tokens. |
-| [e](e-session-identity/README.md) | Session identity across /clear, compaction, resume | `session_id` changes only on `/clear`. One server per CC process, and it survives `/clear`. |
+| [e](e-session-identity/README.md) | Session identity across /clear, compaction, resume | `session_id` changes on `/clear` and fork. There is one server per CC process, and it survives `/clear` and in-session `/resume`. `mcp_tool` is skipped only at launch. |
 
 Shared harness (`_shared/`):
 - `server.mjs`: a zero-dependency stdio MCP server whose behavior is driven by `logs/control.json`.
