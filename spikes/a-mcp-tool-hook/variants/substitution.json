@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "PreToolUse": [ { "matcher": "Edit|Write|NotebookEdit", "hooks": [ { "type": "mcp_tool", "server": "plugin:spike:spike", "tool": "_hook",
+      "input": { "event": "pre_edit", "path": "${tool_input.file_path}", "nb": "${tool_input.notebook_path}", "missing": "${no.such.field}", "replace_all": "${tool_input.replace_all}", "mixed": "p=${tool_input.file_path};x", "cwd": "${cwd}" }, "timeout": 2 } ] } ],
+    "Stop": [ { "hooks": [ { "type": "mcp_tool", "server": "plugin:spike:spike", "tool": "_hook", "input": { "event": "stop", "active": "${stop_hook_active}", "session": "${session_id}" }, "timeout": 2 } ] } ]
+  }
+}
