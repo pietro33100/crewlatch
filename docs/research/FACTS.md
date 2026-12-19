@@ -1,6 +1,6 @@
 # Facts AgentRoom relies on (Phase 0, 2026-12-19)
 
-These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 27. Each one has a minimum version where one exists, and a source: a research sheet (R1–R5, with doc URLs inside) or a spike (S-a … S-e, with measured numbers). **Bold** marks facts that change the spec. Re-verify everything here when Claude Code's minor version moves.
+These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 27. **AgentRoom's minimum Claude Code is 2.1.328**, the first version with `onFailure` on `mcp_tool`. Everything else used is older or unversioned in the docs. CI and contract tests pin 2.1.353. Each fact has a minimum version where the docs state one, and a source: a research sheet (R1–R5, with doc URLs inside) or a spike (S-a … S-e, with measured numbers). **Bold** marks facts that change the spec. Re-verify everything here when Claude Code's minor version moves.
 
 ## Hooks into the local process
 | # | Fact | Min version | Source |
@@ -11,37 +11,38 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 | F4 | The tool must return one text item holding a JSON object. `{}` means no objection. Text that isn't JSON is "treated as plain text" and allows. `isError` is a non-blocking error. | – | R1, S-a |
 | F5 | The mcp_tool round trip is **p50 4 ms, max 8 ms** (n=10). A `node` command hook costs p50 61 ms. | – | S-a |
 | F6 | PreToolUse fails open on timeout, a crash, or a server that isn't connected yet. While the server is still connecting, the hook waits up to its own `timeout` (bounded by `MCP_TIMEOUT`, 30 s by default) and then skips. | – | R1, S-a |
-| F7 | A server that dies gets respawned by Claude Code on the next hook call ("Cleared connection cache for reconnection"), about 60 ms. The docs (R2) say there is no auto-restart; the measured behavior wins, but the design tolerates both. | – | S-a |
-| F8 | **`mcp_tool` hooks do not run on SessionStart `startup` or `resume`** ("no MCP client context"). They do run on `compact` and `clear`. Command hooks run on every source. | – | R1, S-b, S-e |
+| F7 | **What happens after a server crash depends on the mode.** With `-p`, Claude Code respawns the server on the next hook call (about 60 ms). In an **interactive** session it does **not** restart it: every later `mcp_tool` hook is skipped (fail open), and `/mcp` shows ✘ until the user reconnects. A failed plugin server is skipped for 15 min (R2). | – | S-a (both modes), R2 |
+| F8 | **`mcp_tool` hooks do not run on SessionStart at launch** (`startup`, launch-time `resume` via `--resume` or `--continue`, and `fork`): "no MCP client context". They do run on `compact`, `clear` and **in-session `/resume`**. Command hooks run on every source. | – | R1, S-b, S-e |
 | F9 | A hook may call a tool the server **does not list** in `tools/list`. The call works and the model never sees the tool. This is undocumented behavior, so it needs a contract test. | – | S-d |
 | F10 | `additionalContext` (inside `hookSpecificOutput`) reaches the model on UserPromptSubmit, PostToolUse, PostToolBatch (once per batch) and SessionStart. The cap is 10,000 chars per field. An empty `{}` adds nothing to the request. | – | R1, S-a, S-b |
 | F11 | The edit tools are `Edit` and `Write` (`file_path`, always absolute) and `NotebookEdit` (`notebook_path`, not guaranteed absolute). `MultiEdit` no longer exists. Input validation runs before PreToolUse. | – | R1, S-a |
 | F12 | When several hooks decide, deny wins. Deny holds even under bypassPermissions. A hook can never grant a permission its rules deny. | – | R1 |
-| F13 | SessionEnd hooks share a **1.5 s** budget that plugin timeouts can't raise. SessionEnd also fires on `/clear` (`reason: "clear"`). | – | R1, S-e |
+| F13 | SessionEnd hooks share a **1.5 s** budget that plugin timeouts can't raise. SessionEnd also fires on `/clear` (`reason: "clear"`) and on in-session `/resume` (`reason: "resume"`), with the process carrying on. | – | R1, S-e |
 | F14 | `async`/`asyncRewake` exist only on command hooks. `asyncRewake` exit 2 wakes an idle session at once; stderr is shown as a system reminder. The hook's `timeout` is enforced, and consecutive wakes are capped at 8. | – | R1, R2, S-c |
 
 ## Session and process identity
 | # | Fact | Source |
 |---|---|---|
-| F15 | `session_id` is in every hook input. It is stable across compaction and `--resume`, and **changes on `/clear`**. | S-e |
-| F16 | **There is one MCP server process per Claude Code process.** It survives `/clear`, and a resume starts a new one. Its env `CLAUDE_CODE_SESSION_ID` is set at spawn, so it goes stale after `/clear`. | S-e, R2 |
+| F15 | `session_id` is in every hook input. It is stable across compaction, `--resume` and `--continue`. It **changes on `/clear`** and on `--fork-session` (source `fork`). | S-e |
+| F16 | **There is one MCP server process per Claude Code process.** It survives `/clear` and in-session `/resume`. A launch with `--resume`, `--continue` or a fork starts a new one. Its env `CLAUDE_CODE_SESSION_ID` is set at spawn, so it goes stale after `/clear`. | S-e, R2 |
 | F17 | The server's cwd is the project directory. It gets `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `CLAUDE_PID` and `CLAUDE_CODE_SESSION_ID`. Command hooks get the same plus their own current `CLAUDE_CODE_SESSION_ID`. | S-a, S-e |
 | F18 | On shutdown the server gets SIGINT, then SIGTERM after 100 ms, then SIGKILL after another 400 ms. | R2, R4 |
 
 ## Waking an idle session (S-c, interactive, n=5)
 | # | Mechanism | Turn start p50/max | Constraint |
 |---|---|---|---|
-| F19 | `asyncRewake` Stop hook | 24 / 33 ms | Killed at its `timeout`, then can't wake the session until the next Stop. A long `timeout` is honoured: with 3600, it woke the session after 657 s idle, turn start +145 ms. |
-| F20 | channel (`notifications/claude/channel`) | 27 / 38 ms | Needs `--dangerously-load-development-channels plugin:<name>@inline` and a dialog on every launch. Interactive only. Subject to the `channelsEnabled` policy. Fails on MCP revision 2026-07-28. |
-| F21 | inbox socket `CLAUDE_CODE_MESSAGING_SOCKET`, posted by the MCP server | 31 / 34 ms | The line format is undocumented. The message appears as a user prompt. Subject to `crossSessionInbound`. |
-| F22 | plugin monitor (`experimental.monitors`) | 246 / 252 ms | Experimental key. Not run under `-p`. A mid-turn event arrives as tool output. |
+| F19 | `asyncRewake` Stop hook (no version stated) | 24 / 33 ms | Killed at its `timeout`, then can't wake the session until the next Stop. A long `timeout` is honoured: with 3600, it woke the session after 657 s idle, turn start +145 ms. |
+| F20 | channel (`notifications/claude/channel`; on v2.1.232+ a 2026-07-28-revision server silently fails to register) | 27 / 38 ms | Needs `--dangerously-load-development-channels plugin:<name>@inline` and a dialog on every launch. Interactive only. Subject to the `channelsEnabled` policy. Fails on MCP revision 2026-07-28. |
+| F21 | inbox socket `CLAUDE_CODE_MESSAGING_SOCKET` (v2.1.224+), posted by the MCP server | 31 / 34 ms | The line format is undocumented. The message appears as a user prompt. Subject to `crossSessionInbound`. |
+| F22 | plugin monitor (`experimental.monitors`, under `experimental` since v2.1.129; v2.1.310+ on some providers) | 246 / 252 ms | Experimental key. Not run under `-p`. A mid-turn event arrives as tool output. |
 | F23 | Every mechanism fires UserPromptSubmit when it starts a turn, so the `mcp_tool` digest hook can add labelled details. | S-c |
 
 ## Plugin packaging
 - F24: The layout is `.claude-plugin/plugin.json`, with `.mcp.json`, `hooks/hooks.json`, `skills/<name>/SKILL.md`, `commands/` and `monitors/monitors.json` at the plugin root. `${CLAUDE_PLUGIN_ROOT}` and `${CLAUDE_PLUGIN_DATA}` resolve in hook commands and MCP args; monitors get the substitution but no exported env (R2).
 - F25: `--plugin-dir` loads a plugin as `<name>@inline`. Project-scoped enablement uses `enabledPlugins` in `.claude/settings.json`, and each user still installs the plugin once. `claude plugin validate` exists (R2).
-- F26: Server `instructions` are truncated at 4,096 chars. Tools are deferred behind tool search by default, unless `_meta["anthropic/alwaysLoad"]` is set. Results over 50,000 chars spill to a file (R2, R4).
-- F27: Plugins can't ship default permission allow rules (R2).
+- F26: Server `instructions` are truncated at 4,096 chars. Tools are deferred behind tool search by default, unless `_meta["anthropic/alwaysLoad"]` is set (per-tool `false` is respected since v2.1.285). Results over 50,000 chars spill to a file (R2, R4).
+- F27: Plugins can't ship default permission allow rules (R2). The model's calls to plugin tools prompt unless the user adds allow rules.
+- F27b: `allowManagedHooksOnly` (managed settings) blocks plugin hooks, and with them AgentRoom. This is a deployment constraint for managed orgs (R2).
 
 ## MCP SDK (R4)
 - F28: `@modelcontextprotocol/server` **2.6.x** (stable since 2026-07-27) needs Node ≥ 20 and zod ≥ 4.2, and installs 4 packages. v1 `@modelcontextprotocol/sdk` 1.32 installs 95 packages, including express and hono, and is in maintenance until about 2027-01.
