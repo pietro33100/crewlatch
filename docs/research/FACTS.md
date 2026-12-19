@@ -59,3 +59,9 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 - F35: Cross-session messaging now wakes idle sessions and reaches the same account's other machines through Remote Control. It is still plain text, the same account only, with no tasks, leases or git.
 - F36: Agent teams are still one lead session on one machine.
 - F37: MCP Agent Mail (now Rust) has advisory leases, pre-commit and pre-push guards, and networked HTTP with auth. It is poll-only, has no per-person or account model, and no merge queue. Its license is "MIT with OpenAI/Anthropic Rider", which grants Anthropic no rights. **Ideas only: no code, no running it, no benchmarking against it.**
+- F38: **dotcommander/agentroom** (github.com/dotcommander/agentroom, MIT, read 2026-12-19) is a Go library and CLI on Redis Streams (Redis ≥ 6.2). It is namespaced by repo and branch. Its features:
+  - room events, directed inboxes, task claims, and TTL leases on several resource kinds (`path:`, `db:` and others);
+  - a `guard` preflight command that the agent runs, which exits 3 on a conflict;
+  - acknowledged "quiet windows" for exclusive operations, TTL presence, `ask` (blocks for a correlated reply), `wait`, and work handoff.
+
+  It integrates with Claude Code through command hooks: SessionStart (a boot digest), UserPromptSubmit (a presence refresh) and SessionEnd. Codex and Pi integrate through an `AGENTS.md` block. Its docs call delivery "pull-on-demand, not a push". Access is one shared Redis credential, with no per-person identity, roles or invites. It has no merge queue. Sources: its README, `docs/integrations.md` and `docs/agent-guide.md`. **We study its ideas only. No code.**

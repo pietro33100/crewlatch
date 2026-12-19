@@ -63,6 +63,7 @@ Each item's decision is recorded under its heading.
 - **Evidence (F35–F37):**
   - Cross-session messaging now wakes idle sessions and reaches the same account's other machines.
   - MCP Agent Mail now has pre-push guards and authenticated networked HTTP. It still polls, has no account model, and has no merge queue.
+  - Added before Phase 1: **dotcommander/agentroom** (MIT, Go + Redis; F38). It has task claims, TTL leases, inboxes, a `guard` preflight and Claude Code hooks. It is pull-only, uses one shared Redis credential, has no merge queue, and its `guard` is cooperative. Ideas only, no code. Its name, and the other name collisions, are why the project is being renamed (§15 Q1, reopened).
 - **Proposal:** reword §2 so it no longer says these lack waking or networking. AgentRoom's niche, different people and accounts plus structured coordination plus push, still holds. Agent Mail's license rider means **ideas only**: no code, no running or benchmarking it. That affects the backlog "benchmark harness" item only if it ever meant comparing against Agent Mail.
 
 ## A8. Runtime baseline (§15 Q3 and §4). Depends on your answer.

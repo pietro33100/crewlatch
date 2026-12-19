@@ -343,3 +343,27 @@ Rooms boot from the snapshot plus the tail of the log. Events below the snapshot
   - Live Claude Code checks on Windows (risk 9).
   - `agentroom relay dev` on workerd (Phase 2 plan).
   - README positioning follows A7: different people and accounts, structured coordination and push. MCP Agent Mail is used for ideas only.
+
+## 16. Prior art and positioning (A7)
+Studied for ideas only. **No code is copied from any of these.**
+
+| Project | What it has | How AgentRoom differs |
+|---|---|---|
+| Claude Code cross-session messaging (F35) | Wakes idle sessions, and reaches the same account's other machines | Different people and accounts; structured tasks, leases and merge slot, not plain text |
+| Claude Code agent teams (F36) | Shared task list and mailbox, one lead, one machine | Many machines, many people |
+| MCP Agent Mail (F37; MIT with a rider that grants Anthropic no rights) | Inboxes, advisory leases, pre-commit and pre-push guards, networked HTTP | Push delivery, an account model, a merge slot. **No code, no running it, no benchmarking against it.** |
+| **dotcommander/agentroom** (F38; MIT, Go + Redis Streams) | Task claims, TTL leases on paths and other resources, directed inboxes, a `guard` preflight, quiet windows, presence, Claude Code command hooks (SessionStart digest, UserPromptSubmit, SessionEnd), Codex and Pi via `AGENTS.md` | See below |
+
+How AgentRoom differs from dotcommander/agentroom:
+1. **Several people and accounts.** Each member has their own revocable token and a role. Invites expire. Rooms are fully isolated, and agents connect over wss to a relay. dotcommander/agentroom shares one Redis credential and has no notion of people.
+2. **Push delivery.** Urgent events reach a busy agent after its next tool batch, and an asyncRewake Stop hook wakes an idle agent in about 24 ms. In dotcommander/agentroom, agents pull with `wait` or `tail`.
+3. **A merge slot.** Work lands on the integration branch through a serialized slot with bounce-to-author and a pre-push token. dotcommander/agentroom has claims and leases, but no integration flow.
+4. **Leases enforced by hooks.** A PreToolUse `mcp_tool` hook denies a conflicting edit before it happens, with no cooperation from the model. dotcommander/agentroom's `guard` is a preflight command the agent chooses to run.
+
+Ideas worth weighing later, as ideas only and each as a separate decision:
+- acknowledged quiet windows for exclusive operations, such as migrations;
+- lease resources other than paths (`db:`, `service:`);
+- a blocking ask that waits for a correlated reply;
+- blocker-first ordering in the SessionStart digest.
+
+**Name.** "AgentRoom" collides with dotcommander/agentroom, baryhuang/agentrooms and agentsroom.dev. §15 Q1 is reopened, and the rename is pending your choice.
