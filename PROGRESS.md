@@ -1,52 +1,108 @@
 # Progress
 
 ## Current phase
-**Phase 0: research, spikes and design. Complete.** Branch `phase-0`, local commits only, not pushed. Phase 1 has not started; it begins in plan mode when you say go.
+**Phase 1: monorepo and core engine. Complete.** It is on branch `phase-1`, created from `phase-0`, with local commits only and nothing pushed; `main` is untouched. Phase 2, the Cloudflare relay, has not started. It begins in plan mode when you say go.
 
-## Done (2026-12-19)
-- Doc research by 5 parallel subagents: `docs/research/R1`–`R5`, consolidated in `docs/research/FACTS.md` (F1–F37, with versions and sources).
-- Spikes a–e in `spikes/`, each with commands and measured numbers. Index: `spikes/README.md`.
-- `docs/DESIGN.md`, plus ADRs 0001–0008 in `docs/adr/`.
-- `docs/AMENDMENTS.md`: A1–A13 proposed spec changes, with the evidence and your decision for each.
-- Fresh-reviewer pass over DESIGN.md against the spec. It found 2 blockers, 16 should-fix items and nits. The fixes:
-  - added the asyncRewake long-timeout result;
-  - re-ran the crash test **interactively**: a crashed server is not restarted;
-  - added the resume, continue and fork identity spike;
-  - added reproduction scripts for the substitution and short-timeout results;
-  - revised DESIGN and the ADRs: robustness split, project-scoped enablement, authorization table, task state machine, worktree-safe credentials, `hello` by `agent_id`, per-agent snapshots, lease renewal, wake details, no-allow rule, name and `machine_label` hygiene;
-  - added amendments A9–A13.
+## Phase 1 (2026-12-19)
+**Built:**
+- **Workspace:**
+  - pnpm 12.30.1 via corepack;
+  - TypeScript 7.1.2, strict, with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`;
+  - Biome 2.6.11 for lint and format;
+  - vitest 5.1.2 with v8 coverage, and core's threshold at 90% lines;
+  - Apache-2.0 `LICENSE`, SPDX headers and `CLAUDE.md`.
+- **CI:** `.github/workflows/ci.yml` runs Ubuntu and `windows-latest` on Node 24 and 26. Its actions are pinned to SHAs. It hasn't run, because there is no remote.
+- **`packages/core`:** a pure engine of about 2,700 lines in `src/`. The only runtime dependency is zod 4.6.7, justified in commit `8b1f137`. It includes:
+  - lease patterns (ADR 0007, A9) and the zod schemas;
+  - JSON-plain state, events and `foldEvent`/`reduceEvent` as the only writer, plus `replay`;
+  - `apply`, with authorization per the DESIGN §9 table;
+  - handlers for rooms, members, settings, agents, tasks, leases, the slot, messages, contracts and tick;
+  - the scheduler, `checkEdit` (for the gate and the guard), and `nextDeadline` (for the relay alarm);
+  - `execute()` idempotency with `idempotency_conflict`, plus per-key helpers for SQLite-backed stores;
+  - a lease index for overlap queries, and a clock that never goes back past the last event.
+- **Docs:**
+  - ADR 0009 records every semantic choice core makes.
+  - ADR 0005 and DESIGN §9 now include `idempotency_conflict`.
+  - DESIGN §5's gate order is corrected.
+  - Amendment A14 is proposed.
+
+**Tests:** 188 tests in 20 files; about 3,500 lines in `test/`.
+- One property file per §6 invariant, each with random walks over a small universe in which collisions are common:
+  - 3 members and 4 agents;
+  - a DAG of 3–8 tasks;
+  - overlapping and case-variant paths;
+  - short TTLs;
+  - every command type, including settings changes, re-imports, a second admin, task-linked leases and replies;
+  - garbage commands, impostor and never-seen agents, a clock that steps back, and retries (same and changed payloads).
+- Checkers run after every step. Replay is compared strictly, conflict refusals must trace to a live lease, and no result or event may share an object with another.
+- `reference.test.ts` checks `overlaps`, `covers` and `within` against brute force over every path of a generated alphabet (as ADR 0007 promised), and the lease index against a naive scan.
+- `hardening.test.ts` reproduces each problem the review found.
+- `walk-coverage.test.ts` pins a seed and fails if the walks stop reaching any deep state (queue, grant, merge, bounce, abandonment, expiry) or any refusal code.
+- Results: line coverage 99.9%, branch coverage 94%. Clean at `FC_NUM_RUNS=2000` (5 s).
+- **Teeth check:** I planted one bug per invariant, ten in all, and each made its invariant's tests fail. After the review I planted four more (index without removal, index without ancestor prefixes, no clock clamp, current grace only); each was caught. All were reverted.
+
+**Measured** (macOS, Node 24.18):
+- With 1,500 leases and 400 tasks: `apply` with a keyed idempotency store takes 0.37 ms per command (`execute()` with its in-memory store, about 1.3 ms). `checkEdit` has a p99 of 0.002 ms, against the gate's 30 ms budget. Replay of 10,382 events takes 4 ms and equals the live state.
+- At the lease cap (1,998 leases of 50 patterns): a scheduler claim over 500 ready tasks takes 2.5 ms, and one acquire 0.65 ms. Before the index, the reviewer measured 5.1 s for 60 tasks.
+
+**Found and fixed along the way:**
+- fast-check 5's `fc.assert` returns a Promise. Without `await`, a failing property showed up only as an unhandled rejection while the test stayed green.
+  - Every call is now awaited.
+  - Biome's `nursery/noFloatingPromises` is an error.
+- The first walks were shallow: about 10 steps, with actors unrelated to the tasks they acted on, so they reached no merge or abandonment.
+  - Walks are now longer and owner-aware.
+  - The coverage test guards against this coming back.
+
+**Review** (a fresh reviewer subagent; no blocker; its own 1,600-walk fuzzer found no invariant failure under a non-decreasing clock). Fixed, each with a regression test:
+- A relay clock stepping back could revive an expired lease into a second overlapping exclusive lease (invariant 2). Core now acts at `max(now, last event time)`, and the reducer refuses an event from the past.
+- The 50-agent cap was skipped when a known offline agent reconnected.
+- State had no bound: unlimited contract placeholders and agent records. Contracts are capped at 200; agent records at 200, with idle offline agents forgotten.
+- One agent could take all 2,000 leases, and the overlap scan was quadratic. Each agent now gets at most 500, and overlap goes through an index.
+- Lowering `abandon_grace_min` after a disconnect shortened that agent's grace (invariant 8). The deadline at disconnect is now recorded and the later one governs.
+- ADR 0007's promised reference model for patterns was missing (now `reference.test.ts`).
+- `checkEdit` treated a path ending in `/**` as free; it is now `invalid`.
+- Results and events shared objects (message refs, settings, the reorder queue, constant error outcomes).
+- The reducer silently ignored an unknown event type; it now throws.
+- Walk gaps (settings, re-import, admin revocation, linked leases, new agents) and a loose `toEqual` in the replay check.
+
+Recorded rather than changed: the idempotency key has no agent in it (ADR 0005), so agents of one member must not reuse ids; they send uuid v4. `contract_subscribe` is agent-only (DESIGN §9 corrected), the scheduler's "unblocks" count and the full limits list are now in ADR 0009, and update and bounce notes go up to 1,000 as ADR 0009 says.
 
 ## Decisions (2026-12-19)
 - **§15 answers:**
-  - Q1: **Crewlatch**, renamed from AgentRoom before Phase 1 because of name collisions (DESIGN §16). npm `crewlatch` and the GitHub user or org name were free.
+  - Q1: **Crewlatch**, renamed from AgentRoom (DESIGN §16).
   - Q2: Apache-2.0.
   - Q3: Node ≥ 24.15.
-  - Q4: **native Windows in v0.1**, verified by a GitHub Actions `windows-latest` job.
-  - Q5: **Cloudflare first**. The DO relay is Phase 2, the Node relay Phase 7.
+  - Q4: native Windows in v0.1, through a CI `windows-latest` job.
+  - Q5: Cloudflare first. The DO relay is Phase 2 and the Node relay Phase 7.
   - Q6: warn on human commits.
   - Q7: `hack/main`.
-- **Amendments:** first, A1–A3, A5, A6 and A13 were approved and the rest declined. Before Phase 1 you revised that, so **all of A1–A13 are approved**:
-  - A10 runs only what is committed in `tasks.yaml` and `.crewlatch.json` on the integration branch, with no approval path.
-  - A13 sets the grace period to 30 min.
-  - A8 is settled by Q3.
+- **Amendments:** A1–A13 are approved, with A10 committed-only and A13 at 30 min.
+- **Plan review:** a retry with the same id and a different payload gets `idempotency_conflict` (ADR 0009).
+- **A14** (brackets and braces in patterns) is **pending**. Core follows ADR 0007 until you answer.
 
 ## Next
-1. Phase 1, on a new branch `phase-1`, starting in plan mode:
-   - pnpm monorepo, TypeScript strict, lint and format, vitest;
-   - CI on Node 24 and 26, on Ubuntu and `windows-latest`;
-   - `CLAUDE.md`, plus `LICENSE` and SPDX headers for Apache-2.0;
-   - `packages/core` with property tests for every §6 invariant.
-2. CI only runs once the repo has a GitHub remote. Creating one, and pushing to it, waits for your go-ahead.
-3. Phase 2 is now the Cloudflare relay, with the Node relay moved to Phase 7. The Phase 2 plan settles how `crewlatch relay dev` runs workerd locally.
+1. Your answer on A14.
+2. Phase 2, the Cloudflare Durable Object relay, starting in plan mode:
+   - framing schemas (ADR 0005);
+   - auth, invites and token hashes (ADR 0004);
+   - the SQLite event log, snapshots and the idempotency table;
+   - alarms at `nextDeadline`;
+   - tests on workerd via `@cloudflare/vitest-plugin`.
+   
+   The plan settles how `crewlatch relay dev` runs workerd locally.
+3. CI runs once the repo has a GitHub remote. Creating one, and pushing to it, waits for your go-ahead.
 
 ## Known issues and open items
-- **Undocumented behavior we rely on:** an unlisted `_hook` that hooks can still call (S-d), and `mcp_tool` running on in-session `/resume` (S-e). Both need contract tests in Phase 3.
-- **In an interactive session, a crashed local process stays down** (S-a). The gate fails open until the user reconnects in `/mcp`. The design makes this rare with the front/worker split, and visible with the waiter's one-time warning (A11).
-- **Windows is unverified.** All spikes ran on macOS. Live Claude Code checks on Windows need a logged-in Windows session, which CI doesn't have. So do the waiter named pipe's default access rights.
-- **The asyncRewake waiter is deaf after its `timeout`.** A long `timeout` is honoured (3600 s woke the session after 657 s idle), so the design uses 4 h and re-arms at every Stop. After a long idle period, the model's first action took about 3 s because the prompt cache was cold. The wake itself took 145 ms.
-- SessionStart(resume) context from a command hook does reach the model (a random token was quoted), but haiku muddled its answer. Re-check with the real shim in Phase 3.
-- The asyncRewake and monitor wake mechanisms were not tested in `-p` / headless mode.
-- Not separately verified: `additionalContext` delivery on SessionStart(`clear`). It uses the same path as `compact`, which was verified. `defaultEnabled: false` behavior is checked in Phase 3.
-- Reviewer nit still open: the plugin's Stop waiter spawns `node` on every Stop, even in unconfigured repos. It is async and non-blocking, but costs about 60 ms of CPU each time. Phase 3 can measure a shell pre-check.
-- `pnpm` is not installed on this machine. Phase 1 will use `corepack enable`, which ships with Node, and will ask first if that needs anything beyond it.
-- Local Node is 24.18, in maintenance. Node 26 is the Active LTS. `engines` is `>=24.15`, and CI covers both.
+- **CI has never run.** Only local macOS with Node 24 is verified, so Windows and Node 26 are unchecked until there is a remote.
+- **`rebase_needed` covers lease overlap only.** Overlap with other agents' branches needs git, and comes in Phase 6.
+- **The clock is clamped only backwards.** A relay clock that jumps forward expires leases early; that is safe for invariant 2 but surprising. The relay should use a monotonic source.
+- **The lease index** is a per-process cache of 16 rooms. A relay hosting more rooms in one isolate rebuilds the index when it switches; correct, just slower.
+- **The frame schemas** (`hello`, `welcome`, `ack`, `err`, `evt`) are not in core yet. They come with the relay in Phase 2.
+- Carried over from Phase 0:
+  - We rely on two undocumented behaviors: hooks calling the unlisted `_hook`, and `mcp_tool` on in-session `/resume`. Both need contract tests in Phase 3.
+  - An interactive session doesn't restart a crashed local process (A11 mitigates this).
+  - Live Claude Code checks on Windows are unverified.
+  - The asyncRewake waiter is deaf after its `timeout`, so it re-arms at every Stop.
+  - The asyncRewake and monitor wakes are untested in `-p` mode.
+  - `additionalContext` on SessionStart(`clear`) is not separately verified.
+  - The Stop waiter costs about 60 ms of CPU in unconfigured repos.
