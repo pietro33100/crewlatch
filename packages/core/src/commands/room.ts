@@ -5,6 +5,7 @@ import { LIMITS } from "../limits.js";
 import type { Payload } from "../schemas.js";
 import { own, sortedValues } from "../state.js";
 import type { Tx } from "../tx.js";
+import { goOffline } from "./agents.js";
 
 export const roomCreate = (tx: Tx, p: Payload<"room_create">) => {
   if (tx.s.room_id !== null) fail("conflict", "the room already exists");
@@ -40,7 +41,7 @@ export const memberRevoke = (tx: Tx, p: Payload<"member_revoke">) => {
   // Their agents go offline now; abandonment releases their work after the grace period.
   for (const a of sortedValues(tx.s.agents)) {
     if (a.member_id === m.id && a.status !== "offline") {
-      tx.emit("agent_offline", { agent_id: a.id, reason: "revoked" });
+      goOffline(tx, a.id, "revoked");
     }
   }
   return { member_id: m.id };
@@ -60,7 +61,7 @@ export const settingsUpdate = (tx: Tx, p: Payload<"settings_update">) => {
   if (patch.abandon_grace_min !== undefined) next.abandon_grace_min = patch.abandon_grace_min;
   if (patch.slot_ttl_min !== undefined) next.slot_ttl_min = patch.slot_ttl_min;
   tx.emit("settings_updated", { settings: next });
-  return { settings: next };
+  return { settings: { ...next, shared_paths: [...next.shared_paths] } };
 };
 
 export const roomPause = (tx: Tx) => {

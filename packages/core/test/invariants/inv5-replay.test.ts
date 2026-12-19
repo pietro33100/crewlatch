@@ -19,6 +19,7 @@ describe("inv5: seq and replay", () => {
     await fc.assert(
       fc.property(walkArb(), ({ universe, syms }) => {
         let seq = -1;
+        const seen = new WeakSet<object>();
         runWalk(universe, syms, (room, w) => {
           if (seq < 0) seq = room.steps[0]?.before.seq ?? 0;
           if (w.step === null) return;
@@ -32,6 +33,20 @@ describe("inv5: seq and replay", () => {
           }
           seq = checkSeq(st.before.seq, st.result.events);
           expect(room.state.seq).toBe(seq);
+          // Results and events never share objects with each other or with earlier ones,
+          // so a relay that edits one can't corrupt another or a stored outcome.
+          if (!st.result.replayed) {
+            const here = new Set<object>();
+            const walkObjects = (v: unknown): void => {
+              if (v === null || typeof v !== "object") return;
+              expect(seen.has(v) || here.has(v), "an object is shared").toBe(false);
+              here.add(v);
+              for (const x of Object.values(v)) walkObjects(x);
+            };
+            walkObjects(st.result.events);
+            walkObjects(st.result.outcome);
+            for (const o of here) seen.add(o);
+          }
         });
       }),
       { numRuns: numRuns() },

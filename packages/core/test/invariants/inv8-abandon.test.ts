@@ -3,7 +3,7 @@
 // abandon_grace_min, and never before.
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import type { RoomState } from "../../src/index.js";
+import { abandonDeadline, effectiveNow, type RoomState } from "../../src/index.js";
 import { runWalk, walkArb } from "../arb.js";
 import { MIN, numRuns, Room, task } from "../helpers.js";
 
@@ -94,6 +94,7 @@ describe("inv8: abandonment after the grace period, never before", () => {
           const st = room.steps[w.step];
           if (st === undefined) return;
           const grace = st.before.settings.abandon_grace_min * MIN;
+          const at = effectiveNow(st.before, st.now);
           for (const e of st.result.events) {
             const reason = "reason" in e.payload ? e.payload.reason : undefined;
             if (e.type !== "agent_abandoned" && reason !== "abandoned") continue;
@@ -108,16 +109,17 @@ describe("inv8: abandonment after the grace period, never before", () => {
             if (agent === undefined || agent === null) continue;
             const a = st.before.agents[agent];
             expect(a?.status).toBe("offline");
-            expect(st.now).toBeGreaterThanOrEqual(
-              (a?.offline_at ?? Number.POSITIVE_INFINITY) + grace,
-            );
+            // Never before the current grace, nor before the grace in force at disconnect.
+            expect(at).toBeGreaterThanOrEqual((a?.offline_at ?? Number.POSITIVE_INFINITY) + grace);
+            expect(at).toBeGreaterThanOrEqual(a?.abandon_at ?? Number.POSITIVE_INFINITY);
           }
           // After a tick, nobody past their deadline still holds anything.
           if (st.cmd.type === "tick" && st.result.outcome.ok && !st.result.replayed) {
+            const after = room.state.settings.abandon_grace_min * MIN;
             for (const a of Object.values(room.state.agents)) {
-              if (a.status !== "offline" || a.offline_at === null) continue;
-              if (room.now < a.offline_at + grace) continue;
-              expect(holdings(room.state, a.id, room.now)).toEqual({ tasks: [], leases: [] });
+              const due = abandonDeadline(a, after);
+              if (due === null || at < due) continue;
+              expect(holdings(room.state, a.id, at)).toEqual({ tasks: [], leases: [] });
             }
           }
         });

@@ -4,7 +4,7 @@
 // unblocked, then warm paths, then smaller size, then id.
 import { exclusiveConflict, matchOpts, splitShared } from "./leasing.js";
 import { covers } from "./patterns.js";
-import { FINAL_STATUSES, type RoomState, sortedValues, type Task } from "./state.js";
+import { effectiveNow, FINAL_STATUSES, type RoomState, sortedValues, type Task } from "./state.js";
 
 const SIZE_RANK: Record<Task["size"], number> = { S: 0, M: 1, L: 2 };
 
@@ -12,8 +12,9 @@ export const rankTasks = (
   s: RoomState,
   agentId: string,
   recentPaths: readonly string[],
-  now: number,
+  at: number,
 ): string[] => {
+  const now = effectiveNow(s, at);
   const tasks = sortedValues(s.tasks);
   const unblocks = new Map<string, number>();
   for (const t of tasks) {

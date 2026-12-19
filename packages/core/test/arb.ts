@@ -3,7 +3,7 @@
 // claims, leases and the slot collide often. Symbols (task index, lease index)
 // are resolved against the live state when the walk runs.
 import * as fc from "fast-check";
-import { type Actor, CommandSchemas, type RoomState } from "../src/index.js";
+import { type Actor, CommandSchemas, effectiveNow, type RoomState } from "../src/index.js";
 import {
   AGENT_MEMBER,
   AGENTS,
@@ -46,11 +46,16 @@ export interface Universe {
   /** Short grace and slot TTLs, so abandonment and slot expiry happen inside a walk. */
   grace: number;
   slotTtl: number;
+  /** m4 joins as a second admin, so the first one can be revoked. */
+  secondAdmin: boolean;
   tasks: Array<Record<string, unknown>>;
 }
 
-const agentArb = fc.constantFrom(...AGENTS);
-const memberArb = fc.constantFrom(...MEMBERS);
+/** a5 is never connected at setup; m4 is a second admin only in some universes. */
+export const WALK_AGENTS = [...AGENTS, "a5"] as const;
+export const WALK_MEMBERS = [...MEMBERS, "m4"] as const;
+const agentArb = fc.constantFrom(...WALK_AGENTS);
+const memberArb = fc.constantFrom(...WALK_MEMBERS);
 
 /** Peer text that tries hard to look like something other than data. */
 export const peerTextArb = fc.oneof(
@@ -71,6 +76,7 @@ export const universeArb: fc.Arbitrary<Universe> = fc
     approve: fc.boolean(),
     grace: fc.integer({ min: 1, max: 20 }),
     slotTtl: fc.integer({ min: 1, max: 10 }),
+    secondAdmin: fc.boolean(),
     n: fc.integer({ min: 3, max: 8 }),
     seeds: fc.array(
       fc.record({
@@ -82,11 +88,12 @@ export const universeArb: fc.Arbitrary<Universe> = fc
       { minLength: 8, maxLength: 8 },
     ),
   })
-  .map(({ caseInsensitive, approve, grace, slotTtl, n, seeds }) => ({
+  .map(({ caseInsensitive, approve, grace, slotTtl, secondAdmin, n, seeds }) => ({
     caseInsensitive,
     approve,
     grace,
     slotTtl,
+    secondAdmin,
     tasks: seeds.slice(0, n).map((s, i) =>
       task(`t${i}`, {
         // Dependencies only point backwards, so the graph is acyclic.
@@ -100,6 +107,24 @@ export const universeArb: fc.Arbitrary<Universe> = fc
 
 export type Sym =
   | { k: "advance"; ms: number }
+  | { k: "rewind"; ms: number }
+  | {
+      k: "settings";
+      member: string;
+      lease?: number;
+      grace?: number;
+      slot?: number;
+      shared?: string[];
+      flipCase: boolean;
+    }
+  | {
+      k: "reimport";
+      member: string;
+      task: number;
+      change: "title" | "deps" | "new";
+      dep: number;
+      approve: boolean;
+    }
   | { k: "tick" }
   | { k: "connect"; agent: string }
   | { k: "disconnect"; agent: string }
@@ -113,7 +138,14 @@ export type Sym =
       task: number;
       action: "progress" | "blocked" | "unblocked" | "release" | "submit";
     }
-  | { k: "acquire"; agent: string; patterns: number[]; mode: "exclusive" | "shared"; min: number }
+  | {
+      k: "acquire";
+      agent: string;
+      patterns: number[];
+      mode: "exclusive" | "shared";
+      min: number;
+      link: boolean;
+    }
   | { k: "renew"; agent: string; owner: boolean; lease: number }
   | { k: "release_lease"; agent: string; owner: boolean; lease: number }
   | { k: "merged"; agent: string; owner: boolean; task: number; files: number[] }
@@ -136,7 +168,7 @@ export type Sym =
       text: string;
       priority: "low" | "normal" | "urgent";
     }
-  | { k: "publish"; agent: string; contract: number; summary: string }
+  | { k: "publish"; agent: string; contract: number; summary: string; withTask: boolean }
   | { k: "subscribe"; agent: string; contract: number }
   | { k: "pause"; member: string }
   | { k: "resume"; member: string }
@@ -160,6 +192,39 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
       arbitrary: fc
         .oneof(fc.constant(0), fc.integer({ min: 1, max: 40 }))
         .map((m): Sym => ({ k: "advance", ms: m * MIN })),
+    },
+    // The caller's clock stepping back: core must act at its last event's time.
+    {
+      weight: 1,
+      arbitrary: fc.integer({ min: 1, max: 10 }).map((m): Sym => ({ k: "rewind", ms: m * MIN })),
+    },
+    {
+      weight: 1,
+      arbitrary: fc
+        .record(
+          {
+            member: memberArb,
+            lease: fc.integer({ min: 1, max: 60 }),
+            grace: fc.integer({ min: 1, max: 20 }),
+            slot: fc.integer({ min: 1, max: 10 }),
+            shared: fc.subarray(["package.json", "docs/z.md", "src/b/**"]),
+            flipCase: fc.integer({ min: 0, max: 9 }).map((n) => n === 0),
+          },
+          { requiredKeys: ["member", "flipCase"] },
+        )
+        .map((r): Sym => ({ k: "settings", ...r })),
+    },
+    {
+      weight: 1,
+      arbitrary: fc
+        .record({
+          member: memberArb,
+          task: taskIdx,
+          change: fc.constantFrom("title" as const, "deps" as const, "new" as const),
+          dep: fc.nat(),
+          approve: fc.boolean(),
+        })
+        .map((r): Sym => ({ k: "reimport", ...r })),
     },
     { weight: 3, arbitrary: fc.constant<Sym>({ k: "tick" }) },
     { weight: 2, arbitrary: agentArb.map((agent): Sym => ({ k: "connect", agent })) },
@@ -189,11 +254,13 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
           agent: agentArb,
           owner: mostly,
           task: taskIdx,
+          // Submit twice as often: it's the door to the slot, merges and rebase notices.
           action: fc.constantFrom(
             "progress" as const,
             "blocked" as const,
             "unblocked" as const,
             "release" as const,
+            "submit" as const,
             "submit" as const,
           ),
         })
@@ -210,6 +277,7 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
           }),
           mode: fc.constantFrom("exclusive" as const, "shared" as const),
           min: fc.integer({ min: 1, max: 60 }),
+          link: fc.boolean(),
         })
         .map((r): Sym => ({ k: "acquire", ...r })),
     },
@@ -248,7 +316,7 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
         .map((r): Sym => ({ k: "bounce", ...r })),
     },
     {
-      weight: 1,
+      weight: 3,
       arbitrary: fc
         .record({ agent: agentArb, owner: mostly, task: taskIdx })
         .map((r): Sym => ({ k: "slot_renew", ...r })),
@@ -289,7 +357,12 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
     {
       weight: 2,
       arbitrary: fc
-        .record({ agent: agentArb, contract: fc.nat({ max: 1 }), summary: peerTextArb })
+        .record({
+          agent: agentArb,
+          contract: fc.nat({ max: 1 }),
+          summary: peerTextArb,
+          withTask: fc.boolean(),
+        })
         .map((r): Sym => ({ k: "publish", ...r })),
     },
     {
@@ -356,6 +429,7 @@ export const setupRoom = (u: Universe): Room => {
     abandon_grace_min: u.grace,
     slot_ttl_min: u.slotTtl,
   });
+  if (u.secondAdmin) room.ok(SYSTEM, "member_join", { member_id: "m4", name: "Di", role: "admin" });
   room.tasks(u.tasks, u.approve);
   return room;
 };
@@ -419,6 +493,32 @@ const exec = (
     case "advance":
       room.advance(sym.ms);
       return;
+    case "rewind":
+      room.now -= sym.ms;
+      return;
+    case "settings": {
+      const settings: Record<string, unknown> = {};
+      if (sym.lease !== undefined) settings.lease_ttl_min = sym.lease;
+      if (sym.grace !== undefined) settings.abandon_grace_min = sym.grace;
+      if (sym.slot !== undefined) settings.slot_ttl_min = sym.slot;
+      if (sym.shared !== undefined) settings.shared_paths = sym.shared;
+      if (sym.flipCase) settings.case_insensitive = !u.caseInsensitive;
+      room.run(memberActor(sym.member), "settings_update", { settings });
+      return;
+    }
+    case "reimport": {
+      const i = sym.task % u.tasks.length;
+      const base = u.tasks[i] as Record<string, unknown>;
+      const spec =
+        sym.change === "title"
+          ? { ...base, title: `Retitled ${i}` }
+          : sym.change === "deps"
+            ? // Only earlier tasks, so the graph stays acyclic.
+              { ...base, depends_on: i === 0 ? [] : [`t${sym.dep % i}`] }
+            : task(`n${sym.dep % 4}`, { depends_on: [`t${sym.dep % u.tasks.length}`] });
+      room.run(memberActor(sym.member), "task_import", { tasks: [spec], approve: sym.approve });
+      return;
+    }
     case "tick":
       room.tick();
       return;
@@ -454,13 +554,19 @@ const exec = (
       });
       return;
     }
-    case "acquire":
+    case "acquire": {
+      const mine = Object.values(room.state.tasks)
+        .filter((x) => x.claimant === sym.agent && ["claimed", "blocked"].includes(x.status))
+        .map((x) => x.id)
+        .sort()[0];
       room.as(sym.agent, "lease_acquire", {
         patterns: sym.patterns.map((i) => PATTERNS[i]),
         mode: sym.mode,
         minutes: sym.min,
+        ...(sym.link ? { task: mine ?? t(0) } : {}),
       });
       return;
+    }
     case "renew":
     case "release_lease": {
       const id = lease(sym.lease);
@@ -523,6 +629,8 @@ const exec = (
         text: sym.text,
         priority: sym.priority,
         refs: { tasks: [t(0)], paths: ["src/a/x.ts"] },
+        // Every third message replies to the newest one (or to a seq that's gone).
+        ...(sym.to % 3 === 0 ? { reply_to: room.state.messages.at(-1)?.seq ?? 999_999 } : {}),
       });
       return;
     }
@@ -531,6 +639,12 @@ const exec = (
         name: CONTRACTS[sym.contract],
         summary: sym.summary,
         pointer: "src/shared/types.ts#User",
+        ...(sym.withTask
+          ? {
+              task:
+                Object.values(room.state.tasks).find((x) => x.claimant === sym.agent)?.id ?? t(0),
+            }
+          : {}),
       });
       return;
     case "subscribe":
@@ -565,7 +679,8 @@ const exec = (
       const key = (s: Step) =>
         `${s.actor.kind === "system" ? "system" : s.actor.member_id}|${s.cmd.id}`;
       const first = room.steps.find((s) => key(s) === key(prev)) as Step;
-      if (room.now - first.now >= 24 * HOUR) return;
+      const at = (st: Step) => effectiveNow(st.before, st.now);
+      if (effectiveNow(room.state, room.now) - at(first) >= 24 * HOUR) return;
       setOriginal(idx);
       const payload = sym.mutate
         ? { ...(prev.cmd.payload as Record<string, unknown>), __mutated: true }

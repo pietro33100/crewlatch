@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Housekeeping at deadlines (the relay's timer or alarm). Expiry is already
 // enforced on read; tick turns it into events: expired leases, an expired slot
-// (a bounce), and abandonment after abandon_grace_min (invariant 8).
+// (a bounce), and abandonment after the grace period (invariant 8): the later
+// of the grace in force at disconnect and the current one.
 import { MINUTE_MS } from "../limits.js";
-import { ACTIVE_STATUSES, own, sortedValues } from "../state.js";
+import { ACTIVE_STATUSES, abandonDeadline, own, sortedValues } from "../state.js";
 import type { Tx } from "../tx.js";
 import { grantNext } from "./flow.js";
 
@@ -21,7 +22,8 @@ export const tick = (tx: Tx) => {
 
   const grace = tx.s.settings.abandon_grace_min * MINUTE_MS;
   for (const a of sortedValues(tx.s.agents)) {
-    if (a.status !== "offline" || a.offline_at === null || now < a.offline_at + grace) continue;
+    const due = abandonDeadline(a, grace);
+    if (due === null || now < due) continue;
     const leases = sortedValues(tx.s.leases)
       .filter((l) => l.holder === a.id)
       .map((l) => l.id);

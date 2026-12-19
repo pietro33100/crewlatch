@@ -8,7 +8,7 @@ import { COMMANDS } from "./commands/index.js";
 import { CoreError, type CoreErrorInfo, fail } from "./errors.js";
 import type { RoomEvent } from "./events.js";
 import { CommandSchemas, type CommandType } from "./schemas.js";
-import type { RoomState } from "./state.js";
+import { effectiveNow, type RoomState } from "./state.js";
 import { Tx } from "./tx.js";
 
 export interface Command {
@@ -19,7 +19,7 @@ export interface Command {
 
 export interface Context {
   actor: Actor;
-  /** Milliseconds since the epoch, injected by the caller. */
+  /** Milliseconds since the epoch, injected by the caller; clamped to state.clock. */
   now: number;
 }
 
@@ -58,7 +58,9 @@ const dispatch = (tx: Tx, cmd: Command, actor: Actor): unknown => {
 };
 
 export const apply = (state: RoomState, cmd: Command, ctx: Context): ApplyResult => {
-  const tx = new Tx(state, ctx.now);
+  // Time never goes back past the last event (ADR 0009): a clock step-back or a
+  // relay restart on another host must not revive an expired lease.
+  const tx = new Tx(state, effectiveNow(state, ctx.now));
   let result: unknown;
   try {
     result = dispatch(tx, cmd, ctx.actor);

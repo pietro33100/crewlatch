@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Read-only queries over room state: the edit check that the local gate and the
 // pre-commit guard share, and the next deadline the relay sets its alarm for.
-import { isLive, leaseCovers, matchOpts } from "./leasing.js";
+import { isLive, matchOpts, overlappingLeases } from "./leasing.js";
 import { MINUTE_MS } from "./limits.js";
 import { covers, normalizePath } from "./patterns.js";
 import type { RoomSettings } from "./schemas.js";
-import { ACTIVE_STATUSES, type Lease, own, type RoomState, sortedValues } from "./state.js";
+import {
+  ACTIVE_STATUSES,
+  abandonDeadline,
+  effectiveNow,
+  type Lease,
+  own,
+  type RoomState,
+  sortedValues,
+} from "./state.js";
 
 export type EditCheck =
   | { kind: "invalid" }
@@ -28,14 +36,16 @@ export const checkEdit = (
   s: RoomState,
   agentId: string,
   rawPath: string,
-  now: number,
+  at: number,
 ): EditCheck => {
   const r = normalizePath(rawPath);
-  if (!r.ok) return { kind: "invalid" };
+  // A file literally named `**` would read as a directory prefix; refuse it.
+  if (!r.ok || r.value === "**" || r.value.endsWith("/**")) return { kind: "invalid" };
   const path = r.value;
+  const now = effectiveNow(s, at);
   const o = matchOpts(s);
   if (s.settings.shared_paths.some((p) => covers(p, path, o))) return { kind: "shared_path", path };
-  const leases = sortedValues(s.leases).filter((l) => leaseCovers(s, l, path, now));
+  const leases = overlappingLeases(s, [path], now);
   const other = leases.find((l) => l.holder !== agentId && l.mode === "exclusive");
   if (other !== undefined) {
     const agent = own(s.agents, other.holder);
@@ -69,12 +79,14 @@ export const nextDeadline = (s: RoomState): number | null => {
   }
   for (const id of holders) {
     const a = own(s.agents, id);
-    if (a?.status === "offline" && a.offline_at !== null)
-      next = Math.min(next, a.offline_at + grace);
+    const due = a === undefined ? null : abandonDeadline(a, grace);
+    if (due !== null) next = Math.min(next, due);
   }
   return Number.isFinite(next) ? next : null;
 };
 
 /** Live leases held by an agent. */
-export const leasesOf = (s: RoomState, agentId: string, now: number): Lease[] =>
-  sortedValues(s.leases).filter((l) => l.holder === agentId && isLive(l, now));
+export const leasesOf = (s: RoomState, agentId: string, at: number): Lease[] => {
+  const now = effectiveNow(s, at);
+  return sortedValues(s.leases).filter((l) => l.holder === agentId && isLive(l, now));
+};

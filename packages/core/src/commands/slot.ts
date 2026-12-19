@@ -3,9 +3,8 @@
 // renews. `task_update submit` is the slot request.
 import { type Caller, callerAgent } from "../authz.js";
 import { fail } from "../errors.js";
-import { isLive } from "../leasing.js";
+import { overlappingLeases } from "../leasing.js";
 import { LIMITS, MINUTE_MS } from "../limits.js";
-import { covers } from "../patterns.js";
 import type { Payload } from "../schemas.js";
 import { own, sortedValues } from "../state.js";
 import type { Tx } from "../tx.js";
@@ -22,13 +21,19 @@ const claimedBy = (tx: Tx, taskId: string, agentId: string) => {
 
 /** rebase_needed to every other agent whose live leases cover a merged file. */
 const rebaseNotices = (tx: Tx, taskId: string, sha: string, files: string[], author: string) => {
-  const o = { caseInsensitive: tx.s.settings.case_insensitive };
+  // holder → the changed files their live leases cover, in file order.
+  const hits = new Map<string, string[]>();
+  for (const f of files) {
+    for (const l of overlappingLeases(tx.s, [f], tx.now, (x) => x.holder !== author)) {
+      const list = hits.get(l.holder) ?? [];
+      if (list[list.length - 1] !== f) list.push(f);
+      hits.set(l.holder, list);
+    }
+  }
   const notified: string[] = [];
   for (const a of sortedValues(tx.s.agents)) {
-    if (a.id === author) continue;
-    const leases = sortedValues(tx.s.leases).filter((l) => l.holder === a.id && isLive(l, tx.now));
-    const hit = files.filter((f) => leases.some((l) => l.patterns.some((p) => covers(p, f, o))));
-    if (hit.length === 0) continue;
+    const hit = hits.get(a.id);
+    if (hit === undefined) continue;
     sendSystem(
       tx,
       `agent:${a.name}`,
@@ -84,6 +89,6 @@ export const slotReorder = (tx: Tx, p: Payload<"slot_reorder">) => {
   if (cur.length !== want.length || cur.some((id, i) => id !== want[i])) {
     fail("bad_request", "the new order must be a permutation of the queue");
   }
-  tx.emit("slot_reordered", { queue: p.queue });
-  return { queue: p.queue };
+  tx.emit("slot_reordered", { queue: [...p.queue] });
+  return { queue: [...p.queue] };
 };

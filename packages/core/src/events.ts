@@ -32,9 +32,15 @@ export interface EventPayloads {
     cc_version: string | null;
     branch: string | null;
   };
-  agent_offline: { agent_id: string; reason: "disconnected" | "session_end" | "revoked" };
+  agent_offline: {
+    agent_id: string;
+    reason: "disconnected" | "session_end" | "revoked";
+    abandon_at: number;
+  };
   agent_status: { agent_id: string; status: "online" | "busy" | "idle"; branch: string | null };
   agent_abandoned: { agent_id: string; tasks: string[]; leases: string[] };
+  /** An offline agent holding nothing, dropped to make room (ADR 0009). */
+  agent_forgotten: { agent_id: string };
   room_paused: Record<string, never>;
   room_resumed: Record<string, never>;
   task_added: { task: Task };
@@ -110,8 +116,7 @@ const dequeue = (s: Draft, id: string): void => {
 const dropLease = (s: Draft, id: string, at: number): void => {
   const l = own(s.leases, id);
   if (l === undefined) throw new Error(`event refers to a missing lease ${id}`);
-  // The draft's record is a private copy, so deleting from it is safe.
-  delete s.leases[id];
+  delete s.leases[id]; // the draft's record is a private copy
   if (l.task !== null) {
     const t = own(s.tasks, l.task);
     if (t !== undefined)
@@ -152,7 +157,9 @@ const placeholderContract = (name: string, at: number): Contract => ({
 /** Folds one event into a draft, in place. Throws on an event that doesn't fit. */
 export const foldEvent = (s: Draft, e: RoomEvent): void => {
   if (e.seq !== s.seq + 1) throw new Error(`event seq ${e.seq} doesn't follow ${s.seq}`);
+  if (!(e.at >= s.clock)) throw new Error(`event time ${e.at} is before ${s.clock}`);
   s.seq = e.seq;
+  s.clock = e.at;
   const at = e.at;
   switch (e.type) {
     case "room_created":
@@ -181,11 +188,17 @@ export const foldEvent = (s: Draft, e: RoomEvent): void => {
         cc_version,
         branch,
         last_seen: at,
+        abandon_at: null,
       });
       return;
     }
     case "agent_offline":
-      patch(s.agents, e.payload.agent_id, { status: "offline", offline_at: at, last_seen: at });
+      patch(s.agents, e.payload.agent_id, {
+        status: "offline",
+        offline_at: at,
+        abandon_at: e.payload.abandon_at,
+        last_seen: at,
+      });
       return;
     case "agent_status":
       patch(s.agents, e.payload.agent_id, {
@@ -197,6 +210,17 @@ export const foldEvent = (s: Draft, e: RoomEvent): void => {
     case "agent_abandoned":
       // A record of the release; the lease and task events did the work.
       return;
+    case "agent_forgotten": {
+      const id = e.payload.agent_id;
+      if (own(s.agents, id) === undefined) throw new Error(`event refers to a missing agent ${id}`);
+      delete s.agents[id];
+      for (const c of Object.values(s.contracts)) {
+        if (c.subscribers.includes(id)) {
+          s.contracts[c.name] = { ...c, subscribers: c.subscribers.filter((x) => x !== id) };
+        }
+      }
+      return;
+    }
     case "room_paused":
       s.paused = true;
       return;
@@ -323,6 +347,11 @@ export const foldEvent = (s: Draft, e: RoomEvent): void => {
         subscribers: [...cur.subscribers, e.payload.agent_id],
       };
       return;
+    }
+    default: {
+      // Exhaustive: an event type this reducer doesn't know is a bug, not a no-op.
+      const unknown: never = e;
+      throw new Error(`unknown event type ${(unknown as { type: string }).type}`);
     }
   }
 };

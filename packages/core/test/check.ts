@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Invariant checkers (spec §6), shared by the walk-based property tests.
 import { expect } from "vitest";
-import { checkEdit, overlaps, type RoomEvent, type RoomState, replay } from "../src/index.js";
+import {
+  checkEdit,
+  effectiveNow,
+  overlaps,
+  type RoomEvent,
+  type RoomState,
+  replay,
+} from "../src/index.js";
 import type { Room } from "./helpers.js";
 
 const ACTIVE = new Set(["claimed", "blocked", "queued", "merging"]);
@@ -113,12 +120,34 @@ export const checkSeq = (prevSeq: number, events: RoomEvent[]): number => {
   return seq;
 };
 
+/** The time core acts at (ADR 0009): the caller's clock, never before the last event. */
+export const nowOf = (room: Room): number => effectiveNow(room.state, room.now);
+
+/** Naive reference for conflicts: any live exclusive lease of another agent overlapping. */
+export const naiveConflict = (
+  s: RoomState,
+  agent: string,
+  patterns: readonly string[],
+  now: number,
+): boolean =>
+  Object.values(s.leases).some(
+    (l) =>
+      l.mode === "exclusive" &&
+      l.holder !== agent &&
+      l.expires_at > now &&
+      l.patterns.some((q) =>
+        patterns.some((p) => overlaps(p, q, { caseInsensitive: s.settings.case_insensitive })),
+      ),
+  );
+
 export const checkReplay = (room: Room, cut: number): void => {
-  expect(replay(room.log)).toEqual(room.state);
+  // Strict: JSON-plain state has no undefined-valued keys for toEqual to hide.
+  expect(JSON.parse(JSON.stringify(room.state))).toStrictEqual(room.state);
+  expect(replay(room.log)).toStrictEqual(room.state);
   // Snapshot at an arbitrary cut, through JSON, then replay the tail.
   const k = Math.min(cut, room.log.length);
   const snapshot = JSON.parse(JSON.stringify(replay(room.log.slice(0, k)))) as RoomState;
-  expect(replay(room.log.slice(k), snapshot)).toEqual(room.state);
+  expect(replay(room.log.slice(k), snapshot)).toStrictEqual(room.state);
 };
 
 /** Inv 7: a ready task has every dependency merged. */
@@ -134,8 +163,8 @@ export const checkReady = (s: RoomState): void => {
 export const checkAll = (room: Room, agents: string[]): void => {
   const s = room.state;
   checkClaimants(s);
-  checkExclusiveLeases(s, room.now);
-  checkExpiredNeverBlocks(s, room.now, agents);
+  checkExclusiveLeases(s, nowOf(room));
+  checkExpiredNeverBlocks(s, nowOf(room), agents);
   checkSlot(s);
   checkReady(s);
 };

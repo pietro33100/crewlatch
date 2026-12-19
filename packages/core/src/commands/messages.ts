@@ -6,8 +6,6 @@ import type { Payload, Recipient } from "../schemas.js";
 import { type MessageType, own, type Priority, type Refs } from "../state.js";
 import type { Tx } from "../tx.js";
 
-const NO_REFS: Refs = { tasks: [], paths: [], contracts: [] };
-
 const recipient = (tx: Tx, r: Recipient): string => {
   switch (r.kind) {
     case "all":
@@ -48,7 +46,7 @@ export const send = (tx: Tx, p: Payload<"send">, c: Caller) => {
       to,
       type: p.type,
       text: p.text,
-      refs: p.refs ?? NO_REFS,
+      refs: p.refs ?? { tasks: [], paths: [], contracts: [] },
       priority: p.priority,
       thread: thread ?? seq,
       reply_to,

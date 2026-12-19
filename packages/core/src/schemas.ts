@@ -191,7 +191,7 @@ const RefsSchema = z.strictObject({
 // ---------------------------------------------------------------- commands
 
 const empty = z.strictObject({});
-const note = z.string().max(LIMITS.text).optional();
+const note = z.string().max(LIMITS.notes).optional();
 
 export const CommandSchemas = {
   // System (the relay itself).

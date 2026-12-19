@@ -31,6 +31,10 @@ const MUST_SEE_EVENTS = [
   "contract_published",
   "room_paused",
   "room_resumed",
+  "task_updated",
+  "settings_updated",
+  "agent_registered",
+  "contract_subscribed",
 ];
 const MUST_SEE_OUTCOMES = [
   "bad_request",

@@ -22,7 +22,14 @@ export const HOUR = 60 * MIN;
 /** The fixed cast: m1 is admin. a1→m1, a2→m2, a3→m2, a4→m3. */
 export const MEMBERS = ["m1", "m2", "m3"] as const;
 export const AGENTS = ["a1", "a2", "a3", "a4"] as const;
-export const AGENT_MEMBER: Record<string, string> = { a1: "m1", a2: "m2", a3: "m2", a4: "m3" };
+/** a5 belongs to m3 but isn't connected by Room: walks use it as a never-seen agent id. */
+export const AGENT_MEMBER: Record<string, string> = {
+  a1: "m1",
+  a2: "m2",
+  a3: "m2",
+  a4: "m3",
+  a5: "m3",
+};
 
 export const SYSTEM: Actor = { kind: "system" };
 export const agentActor = (agent: string): Actor => {

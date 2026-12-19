@@ -25,7 +25,7 @@ export {
   type RetryCheck,
   validCommandId,
 } from "./idempotency.js";
-export { exclusiveConflict, splitShared } from "./leasing.js";
+export { exclusiveConflict, overlappingLeases, splitShared } from "./leasing.js";
 export { LIMITS, MINUTE_MS } from "./limits.js";
 export { agentName } from "./names.js";
 export {
@@ -57,7 +57,9 @@ export {
 export {
   type Agent,
   type AgentStatus,
+  abandonDeadline,
   type Contract,
+  effectiveNow,
   emptyState,
   type Lease,
   type LeaseMode,

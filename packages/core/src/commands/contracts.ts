@@ -2,10 +2,17 @@
 // Contracts (spec §5): a versioned pointer to shared types or API shapes.
 import { type Caller, callerAgent } from "../authz.js";
 import { fail } from "../errors.js";
+import { LIMITS } from "../limits.js";
 import type { Payload } from "../schemas.js";
 import { ACTIVE_STATUSES, own } from "../state.js";
 import type { Tx } from "../tx.js";
 import { sendSystem } from "./messages.js";
+
+const roomForContract = (tx: Tx): void => {
+  if (Object.keys(tx.s.contracts).length >= LIMITS.contracts) {
+    fail("too_large", "the room has too many contracts");
+  }
+};
 
 const activeClaimant = (tx: Tx, taskId: string | null, agentId: string): boolean => {
   const t = taskId === null ? undefined : own(tx.s.tasks, taskId);
@@ -21,6 +28,7 @@ export const contractPublish = (tx: Tx, p: Payload<"contract_publish">, c: Calle
     }
   }
   const cur = own(tx.s.contracts, p.name);
+  if (cur === undefined) roomForContract(tx);
   const isNew = cur === undefined || cur.version === 0;
   if (!isNew && cur.owner_agent !== agent.id && !activeClaimant(tx, cur.owner_task, agent.id)) {
     fail("forbidden", "only the contract's owner may change it");
@@ -59,6 +67,7 @@ export const contractSubscribe = (tx: Tx, p: Payload<"contract_subscribe">, c: C
   const agent = callerAgent(c);
   const cur = own(tx.s.contracts, p.name);
   if (cur?.subscribers.includes(agent.id)) fail("conflict", "already subscribed");
+  if (cur === undefined) roomForContract(tx);
   tx.emit("contract_subscribed", { name: p.name, agent_id: agent.id });
   return { name: p.name, version: cur?.version ?? 0 };
 };

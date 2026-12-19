@@ -6,9 +6,15 @@ export const MINUTE_MS = 60_000;
 
 export const LIMITS = {
   members: 100,
+  /** Connected (not offline) agents. */
   agents: 50,
+  /** Agent records kept, offline ones included; the oldest idle offline one is forgotten. */
+  agentRecords: 200,
   tasks: 500,
   leases: 2000,
+  /** One agent's share of the room's leases, so no agent can starve the rest. */
+  leasesPerAgent: 500,
+  contracts: 200,
   /** Messages kept in room state (a ring); older ones stay in the event log. */
   messages: 1000,
   text: 500,

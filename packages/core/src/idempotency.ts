@@ -10,7 +10,7 @@ import { type ApplyResult, apply, type Command, type Context, type Outcome } fro
 import type { Actor } from "./authz.js";
 import { canonicalJson } from "./canon.js";
 import { LIMITS } from "./limits.js";
-import { own, type RoomState } from "./state.js";
+import { effectiveNow, own, type RoomState } from "./state.js";
 
 export interface IdemEntry {
   canon: string;
@@ -44,18 +44,19 @@ export const isFresh = (e: IdemEntry, now: number): boolean => now - e.at < LIMI
 export type RetryCheck =
   { kind: "new" } | { kind: "replay"; outcome: Outcome } | { kind: "conflict"; outcome: Outcome };
 
-const CONFLICT: Outcome = {
+// Built per call: a relay may edit what it's handed.
+const conflictOutcome = (): Outcome => ({
   ok: false,
   error: {
     code: "idempotency_conflict",
     message: "this command id was already used with a different payload",
   },
-};
+});
 
-const BAD_ID: Outcome = {
+const badIdOutcome = (): Outcome => ({
   ok: false,
   error: { code: "bad_request", message: "a command needs an id of 1 to 128 characters" },
-};
+});
 
 export const validCommandId = (id: unknown): id is string =>
   typeof id === "string" && id.length > 0 && id.length <= 128;
@@ -72,7 +73,7 @@ export const checkRetry = (
   if (entry === undefined || !isFresh(entry, now)) return { kind: "new" };
   return entry.canon === canon
     ? { kind: "replay", outcome: entry.outcome }
-    : { kind: "conflict", outcome: CONFLICT };
+    : { kind: "conflict", outcome: conflictOutcome() };
 };
 
 const prune = (idem: IdemStore, now: number): IdemStore => {
@@ -90,18 +91,19 @@ export const execute = (
   ctx: Context,
 ): ExecuteResult => {
   const none = { state, events: [], replayed: false };
-  if (!validCommandId(cmd.id)) return { ...none, idem, outcome: BAD_ID };
-  const store = prune(idem, ctx.now);
+  if (!validCommandId(cmd.id)) return { ...none, idem, outcome: badIdOutcome() };
+  const now = effectiveNow(state, ctx.now);
+  const store = prune(idem, now);
   const key = idemKey(ctx.actor, cmd.id);
   const canon = idemCanon(cmd);
-  const retry = checkRetry(own(store.entries, key), canon, ctx.now);
+  const retry = checkRetry(own(store.entries, key), canon, now);
   if (retry.kind === "replay")
     return { ...none, idem: store, outcome: retry.outcome, replayed: true };
   if (retry.kind === "conflict") return { ...none, idem: store, outcome: retry.outcome };
   const r = apply(state, cmd, ctx);
   return {
     ...r,
-    idem: { entries: { ...store.entries, [key]: { canon, outcome: r.outcome, at: ctx.now } } },
+    idem: { entries: { ...store.entries, [key]: { canon, outcome: r.outcome, at: now } } },
     replayed: false,
   };
 };

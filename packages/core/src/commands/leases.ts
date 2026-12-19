@@ -31,6 +31,10 @@ export const grantLeases = (
   if (Object.keys(tx.s.leases).length + wanted > LIMITS.leases) {
     fail("too_large", "the room has too many leases");
   }
+  const mine = Object.values(tx.s.leases).filter((l) => l.holder === holder).length;
+  if (mine + wanted > LIMITS.leasesPerAgent) {
+    fail("too_large", "this agent holds too many leases; release some or lease a directory");
+  }
   const ids: string[] = [];
   for (const [mode, patterns] of modes) {
     if (patterns.length === 0) continue;
@@ -40,7 +44,7 @@ export const grantLeases = (
         id,
         holder,
         task,
-        patterns,
+        patterns: [...patterns],
         mode,
         expires_at: tx.now + ttlMs,
         acquired_at: tx.now,
@@ -75,7 +79,7 @@ export const leaseAcquire = (tx: Tx, p: Payload<"lease_acquire">, c: Caller) => 
   if (clash !== null) fail("conflict", `those paths are leased by ${holderName(tx, clash.holder)}`);
   const ttl = (p.minutes ?? tx.s.settings.lease_ttl_min) * MINUTE_MS;
   const lease_ids = grantLeases(tx, agent.id, p.task ?? null, parts, ttl, p.auto);
-  return { lease_ids, shared: parts.shared, expires_at: tx.now + ttl };
+  return { lease_ids, shared: [...parts.shared], expires_at: tx.now + ttl };
 };
 
 const ownLease = (tx: Tx, id: string, agentId: string) => {

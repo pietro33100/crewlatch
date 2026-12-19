@@ -29,6 +29,8 @@ export interface Agent {
   status: AgentStatus;
   last_seen: number;
   offline_at: number | null;
+  /** offline_at plus the grace in force at disconnect (invariant 8, ADR 0009). */
+  abandon_at: number | null;
 }
 
 export type TaskStatus =
@@ -126,6 +128,8 @@ export interface RoomState {
   room_id: string | null;
   created_at: number | null;
   seq: number;
+  /** The time of the last event. Core's clock never goes back past it (ADR 0009). */
+  clock: number;
   settings: RoomSettings;
   members: Record<string, Member>;
   agents: Record<string, Agent>;
@@ -144,6 +148,7 @@ export const emptyState = (): RoomState => ({
   room_id: null,
   created_at: null,
   seq: 0,
+  clock: 0,
   settings: { ...DEFAULT_SETTINGS, shared_paths: [] },
   members: {},
   agents: {},
@@ -166,6 +171,19 @@ export const FINAL_STATUSES: ReadonlySet<TaskStatus> = new Set(["merged", "cance
 /** Record lookup that ignores Object.prototype (ids are peer-chosen strings). */
 export const own = <T>(rec: Record<string, T>, key: string): T | undefined =>
   Object.hasOwn(rec, key) ? rec[key] : undefined;
+
+/** The time core acts at: the caller's clock, but never before the last event. */
+export const effectiveNow = (s: RoomState, now: number): number => Math.max(now, s.clock);
+
+/**
+ * When an offline agent's work is released: after the grace in force when it
+ * went offline and after the current grace, so changing the setting never
+ * shortens anyone's grace period.
+ */
+export const abandonDeadline = (a: Agent, graceMs: number): number | null =>
+  a.status !== "offline" || a.offline_at === null
+    ? null
+    : Math.max(a.abandon_at ?? a.offline_at, a.offline_at + graceMs);
 
 /** Values ordered by key, so iteration never depends on insertion history. */
 export const sortedValues = <T>(rec: Record<string, T>): T[] =>
