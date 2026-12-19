@@ -1,0 +1,32 @@
+# ADR 0002: Idle wake through an asyncRewake Stop-hook waiter, with a plugin monitor as fallback
+
+- Status: Proposed. It waits on amendment A4 and on the S-c long-timeout result.
+- Date: 2026-12-19. Tested on Claude Code 2.1.353, interactive, with a claude.ai login.
+
+## Context
+Urgent, relevant events must wake an idle agent in under 2 s (spec §3). Non-urgent events must never wake one. `mcp_tool` hooks can't be async, so the local process can't wake the session through them.
+
+## Evidence (S-c, n=5 idle trials each, ms from trigger to turn start)
+| Mechanism | p50 / max | Main constraint |
+|---|---|---|
+| asyncRewake Stop hook | 24 / 33 | SIGTERM at its `timeout`, after which it can't wake the session until the next Stop. Consecutive wakes are capped at 8. |
+| Channel | 27 / 38 | `--dangerously-load-development-channels` and a confirmation dialog on every launch. Interactive only. Org policy applies. |
+| Inbox socket | 31 / 34 | The line format is undocumented, and the message appears as a **user** prompt. |
+| Plugin monitor | 246 / 252 | Experimental manifest key. Mid-turn events read as untrusted tool output. |
+
+All four fire UserPromptSubmit when they start a turn. The model's first tool call lands at p50 0.85–1.15 s.
+
+## Decision
+- **Primary: `waiter.js`,** a `Stop` command hook with `async: true`, `asyncRewake: true` and a long `timeout`.
+  - It connects to `CLAUDE_PLUGIN_DATA/run/<CLAUDE_PID>.sock` (0600) and sends `{"wait":"<session_id>"}`.
+  - When the local process has an urgent, relevant event, it exits 2 with the fixed line `[agentroom] urgent coordination event; details follow.`
+  - The UserPromptSubmit `mcp_tool` hook then injects the labelled event.
+  - The newest waiter replaces older ones, and the local process stops waking after 6 consecutive wakes with no human prompt.
+- **Fallback: a plugin monitor** (`experimental.monitors`, `when: "always"`) running `dist/waiter.js --monitor` on the same socket. It prints the same fixed line. It is enabled when the waiter can't cover idle periods, which depends on the long-timeout result.
+- **Not now:** channels become a later opt-in through `/agentroom:channels`, once they're off the dev-flag path. The inbox socket is tracked but unused.
+
+## Consequences
+- No launch flags, works on any provider. The cost is one small background process per idle period.
+- Peer text never travels in the wake line, so nothing peer-authored is presented as user input or as a hook's system reminder.
+- One local IPC path is added, used only for wake. It is a filesystem socket, not a TCP port, so §12's HTTP rules don't apply.
+- To re-measure in Phase 4: the real waiter's latency, the behavior across `/clear` and resume, the `-p` behavior (not tested), and the wake cap.

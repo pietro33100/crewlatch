@@ -1,0 +1,28 @@
+# ADR 0008: Plugin packaging, with a bundled local process and no npx
+
+- Status: Accepted (Phase 0). The runtime part waits on §15 Q3.
+- Date: 2026-12-19
+
+## Context
+Spec §4.5: bundle the built local process into the plugin, so that starting a session doesn't depend on `npx` or the network.
+
+## Evidence
+- R2 and S-a: `${CLAUDE_PLUGIN_ROOT}` resolves in `.mcp.json` args and hook commands. `--plugin-dir` loads a plugin in place as `<name>@inline`. Installed plugins are copied into a cache, so every path must be relative to `CLAUDE_PLUGIN_ROOT`, and state belongs in `CLAUDE_PLUGIN_DATA`, which survives updates.
+- R4: the v2 MCP SDK bundles cleanly with esbuild (vendored Ajv, no dynamic requires). This is untested here, so CI will smoke-test the bundle.
+- S-a: a fresh `node` process costs about 60 ms, which is fine for the once-per-launch SessionStart shim.
+
+## Decision
+- `packages/plugin/dist/` holds three esbuild bundles, each ESM and single-file, targeting `node24`:
+  - `local.js`, the MCP server;
+  - `session-start.js`, the SessionStart shim;
+  - `waiter.js`, the wake waiter and monitor fallback.
+
+  They are built in CI and committed into the plugin's release artifact, not into the git source tree.
+- `.mcp.json` runs `node ${CLAUDE_PLUGIN_ROOT}/dist/local.js`. There are no `npx` calls and no install step.
+- Plugin name `agentroom` and server key `agentroom` (pending §15 Q1). Hooks therefore use `plugin:agentroom:agentroom`.
+- Enablement: install at user scope. The README recommends `enabledPlugins` in each joined repo's `.claude/settings.json`. Without `.agentroom.json`, the plugin is inert anyway: no tools, `{}` from hooks.
+- **Requirement:** `node` ≥ 24.15 on PATH. The SessionStart shim checks `process.versions.node` and prints a one-line requirement if it's too old. `doctor` checks this too. A Bun-compiled single binary is the alternative if you prefer it (§15 Q3).
+- Validation: `claude plugin validate` runs in CI.
+
+## Consequences
+Session start is offline-safe and quick. The plugin release must be rebuilt for every local-process change. Node must be present on every teammate's machine.
