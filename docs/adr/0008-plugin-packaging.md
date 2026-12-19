@@ -20,7 +20,7 @@ Spec §4.5: bundle the built local process into the plugin, so that starting a s
   They are built in CI and committed into the plugin's release artifact, not into the git source tree.
 - `.mcp.json` runs `node ${CLAUDE_PLUGIN_ROOT}/dist/local.js`. There are no `npx` calls and no install step.
 - Plugin name `agentroom` and server key `agentroom` (pending §15 Q1). Hooks therefore use `plugin:agentroom:agentroom`.
-- Enablement: install at user scope. The README recommends `enabledPlugins` in each joined repo's `.claude/settings.json`. Without `.agentroom.json`, the plugin is inert anyway: no tools, `{}` from hooks.
+- **Enablement is project-scoped**, as spec §4 prefers. `plugin.json` sets `defaultEnabled: false`, each user installs the plugin once, and `agentroom join` sets `enabledPlugins` for the plugin in the repo's `.claude/settings.json` (F25). Phase 3 verifies that `defaultEnabled` behaves as documented. Without `.agentroom.json` the plugin is inert anyway: no tools, `{}` from hooks, a silent shim, and a waiter that exits at once.
 - **Requirement:** `node` ≥ 24.15 on PATH. The SessionStart shim checks `process.versions.node` and prints a one-line requirement if it's too old. `doctor` checks this too. A Bun-compiled single binary is the alternative if you prefer it (§15 Q3).
 - Validation: `claude plugin validate` runs in CI.
 

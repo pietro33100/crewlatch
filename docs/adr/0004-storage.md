@@ -20,4 +20,4 @@ Invariant 5 says replaying the event log reproduces state, and invariant 6 says 
 
 ## Consequences
 - There is no runtime database dependency on Node. Its cost is that `node:sqlite` is still a release candidate.
-- Replay is tested directly: rebuilding from `events` must equal the snapshot (property test, Phase 1).
+- Replay is tested directly: rebuilding from `events` must equal the snapshot (property test, Phase 1). In the relays, where events below the snapshot are pruned, invariant 5 holds as "snapshot + tail reproduces state". The full replay from empty is a core-level test.
