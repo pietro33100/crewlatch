@@ -1,0 +1,4 @@
+node_modules/
+spikes/**/logs/
+spikes/.work/
+.DS_Store
