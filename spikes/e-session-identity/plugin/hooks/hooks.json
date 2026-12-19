@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "SessionStart": [ { "hooks": [
+      { "type": "command", "command": "SPIKE_LOG_DIR=\"${CLAUDE_PLUGIN_ROOT}/logs\" node \"${CLAUDE_PLUGIN_ROOT}/bin/hooklog.mjs\" session_start --inject NONCE-SS-CMD-E-{rand}", "timeout": 5 },
+      { "type": "mcp_tool", "server": "plugin:spike:spike", "tool": "_hook", "input": { "event": "session_start", "source": "${source}", "session": "${session_id}" }, "timeout": 2 } ] } ],
+    "UserPromptSubmit": [ { "hooks": [
+      { "type": "command", "command": "SPIKE_LOG_DIR=\"${CLAUDE_PLUGIN_ROOT}/logs\" node \"${CLAUDE_PLUGIN_ROOT}/bin/hooklog.mjs\" prompt", "timeout": 5 },
+      { "type": "mcp_tool", "server": "plugin:spike:spike", "tool": "_hook", "input": { "event": "prompt", "session": "${session_id}" }, "timeout": 2 } ] } ],
+    "Stop": [ { "hooks": [ { "type": "command", "command": "SPIKE_LOG_DIR=\"${CLAUDE_PLUGIN_ROOT}/logs\" node \"${CLAUDE_PLUGIN_ROOT}/bin/hooklog.mjs\" stop", "timeout": 5 } ] } ],
+    "SessionEnd": [ { "hooks": [ { "type": "command", "command": "SPIKE_LOG_DIR=\"${CLAUDE_PLUGIN_ROOT}/logs\" node \"${CLAUDE_PLUGIN_ROOT}/bin/hooklog.mjs\" session_end", "timeout": 2 } ] } ]
+  }
+}

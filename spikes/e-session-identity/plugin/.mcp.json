@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "spike": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/server.mjs"],
+      "env": { "SPIKE_LOG_DIR": "${CLAUDE_PLUGIN_ROOT}/logs", "SPIKE_NAME": "spike-e" }
+    }
+  }
+}
