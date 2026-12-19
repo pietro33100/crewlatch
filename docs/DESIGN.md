@@ -147,14 +147,14 @@ Folding can over-block, for example `Makefile` against `makefile`, but it never 
 **Gate (`pre_edit`)**:
 1. Take `path` (absolute, F11), or `nb` if `path == ""`. Resolve it against `cwd`, then make it relative to the git root. A path outside the repo returns `{}`.
 2. Under `shared_paths`: `{}`.
-3. Held by me (exclusive or shared): `{}`.
-4. Held by another agent's **unexpired** exclusive lease: deny. Example reason: `src/auth/ is leased by amber-falcon (Pietro, task auth-login) until 14:32. Ask with send, or pick other work.` The reason is ≤ 200 chars and comes from a fixed template. Names are constrained by §12, and the path is truncated in the middle if needed.
+3. Held by another agent's **unexpired** exclusive lease: deny, even if I also hold a shared lease on it (ADR 0009; this step used to come after "held by me"). Example reason: `src/auth/ is leased by amber-falcon (Pietro, task auth-login) until 14:32. Ask with send, or pick other work.` The reason is ≤ 200 chars and comes from a fixed template. Names are constrained by §12, and the path is truncated in the middle if needed.
+4. Held by me (exclusive or shared): `{}`.
 5. Unleased:
    - `open`: `{}`.
    - `strict`: deny with "claim a task or lease it first".
    - `auto-lease`: send `lease_acquire{patterns:[path], mode:exclusive, minutes:lease_ttl_min, auto:true}` and wait ≤ 300 ms. Ack: `{}`. Conflict: deny. Timeout or offline: `{}`, flagged in metrics and with a relay note.
 
-Steps 1–4 are cache-only, with a budget of p99 < 30 ms in process. The measured transport overhead is about 4 ms (F5).
+Steps 1–4 are cache-only. They are `core.checkEdit`, which the pre-commit guard reuses, with a budget of p99 < 30 ms in process. The measured transport overhead is about 4 ms (F5).
 
 **Expiry and renewal.** Every lease has an expiry: `lease_ttl_min` (30) by default, while `claim_task` leases last the task's claim. The front renews all of the agent's leases whose task is still claimed, or that were used in the last TTL, every `lease_ttl_min / 3` while connected (one `lease_renew` frame). Stop also renews (spec §8). A disconnected agent stops renewing, and abandonment releases everything after `abandon_grace_min` (invariant 8). `abandon_grace_min` defaults to **30** (A13).
 
@@ -207,8 +207,10 @@ This is as spec §9, with these clarifications:
 
 ## 9. Relay, protocol and authorization (ADRs 0003, 0005)
 - **Frames:** WebSocket text frames holding JSON with `v: 1`. The kinds are `hello`, `welcome`, `cmd`, `ack`, `err` and `evt`, as spec §7. Frames are ≤ 16 KiB; a larger snapshot is chunked.
-  - `err.code` is one of `bad_request|unauthorized|forbidden|conflict|not_found|rate_limited|too_large|paused|internal`.
-- **Idempotency:** `(member_id, cmd.id) → result` is kept for 24 h, so a retry returns the stored result (invariant 6).
+  - `err.code` is one of `bad_request|unauthorized|forbidden|conflict|not_found|rate_limited|too_large|paused|idempotency_conflict|internal`.
+- **Idempotency:** `(member_id, cmd.id) → result` is kept for 24 h from the first run (invariant 6, ADR 0009).
+  - A retry with the same type and payload, compared as canonical JSON, returns the stored result, errors included.
+  - A retry with the same id and a **different** payload gets `idempotency_conflict`, and the stored original stays.
 - **Resume:** `hello{token, agent_id?, agent:{machine_label, cc_version, branch}, last_seq?}`. If `last_seq ≥ log_floor`, the relay sends the missed events; otherwise a snapshot. The retained log is 10,000 events or 7 days.
 - **Authorization:** checked in `core.apply`, so both relays enforce it identically. Every command carries the actor: member, and agent where one applies.
 
@@ -240,7 +242,8 @@ This is as spec §9, with these clarifications:
 
 ## 10. Core engine, tasks and planning (Phases 1 and 5)
 - **State** holds settings, members, agents, tasks, leases, messages (a ring of the last 1,000), contracts, slot, `seq` and `paused`.
-- **Commands** are a zod discriminated union. `apply` returns events. State is only ever produced by `reduceEvent`, so replay = `events.reduce(reduceEvent, empty)` (invariant 5).
+- **Commands** have one strict zod schema per type. `apply` returns events. State is only ever produced by `reduceEvent`, so replay = `events.reduce(reduceEvent, empty)` (invariant 5).
+- **ADR 0009 records the exact semantics:** expiry, import, the `task_update` actions, the slot, abandonment, messages, contracts, idempotency and limits. `task_update{action:"submit"}` is the slot request.
 - **Task state machine** (spec §5), enforced in `apply`:
 
 | From | To | Trigger |
@@ -258,7 +261,7 @@ This is as spec §9, with these clarifications:
 
 - **The scheduler** is a pure function of the state and the agent's recent paths. It ranks by priority, then by the number of tasks unblocked, then by warm paths, then by smaller size, then by `id`.
 - **tasks.yaml:**
-  - `crewlatch tasks import` validates against the zod task schema and sends `task_import`. Unknown ids are created as `proposed`, or as `todo` with `--approve`. Existing ids get metadata updates only while the task is `proposed`, `todo` or `ready`.
+  - `crewlatch tasks import` validates against the zod task schema and sends `task_import`. Unknown ids are created as `proposed`, or as `todo` with `--approve`. Existing ids get metadata updates only while the task is `proposed`, `todo` or `ready`. An import that changes nothing is refused with `conflict`.
   - `export` writes the relay's view back.
   - The relay is the source of truth for status. The **committed** `tasks.yaml` on the integration branch is the only source of `done_when` (A10). `tasks import` warns about any task whose `done_when` isn't committed there, because that task can't merge.
 - **The planner** (`/crewlatch:plan <goals>`) runs in a human's session. Claude drafts tasks into `tasks.yaml` with `status: proposed`. The human reviews the diff, then runs `crewlatch tasks import --approve`. Nothing is imported without that step.

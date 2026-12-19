@@ -106,3 +106,15 @@ Each item's decision is recorded under its heading.
 - **Decision (2026-12-19): approved, with a 30-minute default.**
 - **Observation (reviewer):** closing a laptop drops its WebSocket. With a 10-minute grace, a sleeping agent's claims go back to `ready` and someone else can take them, while the branch stays linked.
 - **Question:** keep 10 (the spec default), or use 30 for hackathons? This is a default value only; rooms can change it.
+
+## A14. Brackets and braces in lease patterns (§5 lease patterns, ADR 0007)
+- **Decision: pending.** Until you answer, core follows ADR 0007 and refuses `[ ] { } !`.
+- **Spec:** "a pattern is either an exact repo-relative path or a directory prefix written `dir/**`. Reject all other glob syntax." ADR 0007 read "glob syntax" as the characters `* ? [ ] { } !`.
+- **Evidence (Phase 1):** brackets are ordinary file name characters in the frameworks hackathon teams use most:
+  - Next.js App Router has `app/[id]/page.tsx`, `app/[...slug]/` and `app/[[...slug]]/`;
+  - SvelteKit has `src/routes/[slug]/+page.svelte`;
+  - Nuxt has `pages/[id].vue`.
+  
+  Under ADR 0007, those files can't be named in `touches` or leased. When the edit gate's auto-lease (Phase 3) tries `lease_acquire{patterns:[path]}`, it gets `bad_request`. `*` and `?` are different: they can't appear in Windows file names, so refusing them costs nothing.
+- **Proposal:** keep refusing `*`, `?` and a leading `!`, which is the usual negation prefix. Treat `[ ] { }` as literal characters in exact paths and in `dir/**` prefixes. Matching stays literal everywhere except the trailing `/**`, so nothing new is interpreted. This is a two-line change in `patterns.ts` plus its tests.
+- **Downside:** someone who writes `src/{a,b}.ts` meaning a glob gets a literal path that matches nothing, instead of an error. The planner (Phase 5) writes plain prefixes, which limits this.

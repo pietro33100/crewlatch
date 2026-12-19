@@ -5,7 +5,7 @@
 
 ## Decision
 - **Syntax:** a pattern is either an exact repo-relative file path (`src/api/routes.ts`) or a directory prefix written `dir/**` (`src/auth/**`). Everything else is **rejected** with `bad_request`, including:
-  - glob characters `* ? [ ] { } !` anywhere other than a trailing `/**`;
+  - glob characters `* ? [ ] { } !` anywhere other than a trailing `/**`. Proposed amendment A14 (Phase 1) would make `[ ] { }` literal, for route files such as `app/[id]/page.tsx`; it is pending.
   - absolute paths, `..` segments, empty segments and a trailing `/`;
   - a bare `**`, which would mean the whole repo. An admin uses `room pause` for that.
 - **Normalization,** applied identically in core, the local process and the CLI:

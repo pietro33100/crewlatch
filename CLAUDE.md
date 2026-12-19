@@ -35,20 +35,26 @@ pnpm test:cov            # with coverage; core must stay >= 90% lines
 FC_NUM_RUNS=2000 pnpm test   # more property-test runs
 ```
 A property-test failure prints a seed and path. Replay it by passing `{ seed, path }` to `fc.assert` in that test.
+fast-check 5's `fc.assert` returns a Promise: always `await` it (Biome's noFloatingPromises enforces this).
 
 ## Layout
 ```
-packages/core/       pure room engine (Phase 1)
+packages/core/       pure room engine (Phase 1; semantics in ADR 0009)
   src/patterns.ts    lease pattern parse/normalize/overlap (ADR 0007, A9)
-  src/schemas.ts     zod: settings, task spec, commands, events, names
-  src/state.ts       RoomState (JSON-plain) and emptyState
-  src/events.ts      event types + reduceEvent: the ONLY way state changes
-  src/apply.ts       apply(state, cmd, ctx) → events, folded via reduceEvent
-  src/commands/      one file per area (tasks, leases, slot, …)
+  src/schemas.ts     zod: settings, .crewlatch.json, task spec, command payloads
+  src/state.ts       RoomState (JSON-plain), emptyState, own() for record lookups
+  src/events.ts      event types + foldEvent/reduceEvent: the ONLY writer of state
+  src/tx.ts          one command's draft; emit() folds each event at once
+  src/apply.ts       apply(state, cmd, ctx): type → room → caller → payload → handler
   src/authz.ts       who may run which command (DESIGN §9 table)
-  src/idempotency.ts execute(): (member, cmd id) dedupe outside room state
+  src/commands/      one file per area (room, agents, tasks, leases, slot, …, tick)
+  src/idempotency.ts execute(): (member, cmd id) store outside room state, 24 h
   src/scheduler.ts   claim_task with no id
+  src/queries.ts     checkEdit (the gate and guard), nextDeadline (relay alarm)
+  src/replay.ts      replay(events, from?)
   test/              property tests per invariant (test/invariants/) + examples
+                     arb.ts = walk generator, check.ts = invariant checkers,
+                     walk-coverage.test.ts fails if the walks get shallow
 spikes/              Phase 0 throwaway experiments (not product code)
 docs/                spec, design, ADRs, research
 ```
