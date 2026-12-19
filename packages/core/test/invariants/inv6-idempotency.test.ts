@@ -2,7 +2,7 @@
 // Invariant 6: commands are idempotent by client command id. Same id and same
 // payload returns the original outcome; same id and a different payload is
 // rejected with idempotency_conflict (ADR 0009).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { canonicalJson, type Outcome } from "../../src/index.js";
 import { runWalk, walkArb } from "../arb.js";
@@ -12,8 +12,8 @@ const actorKey = (a: { kind: string; member_id?: string }) =>
   a.kind === "system" ? "system" : `m:${a.member_id}`;
 
 describe("inv6: idempotency by command id", () => {
-  it("retries never apply twice, and the state equals a run without them", () => {
-    fc.assert(
+  it("retries never apply twice, and the state equals a run without them", async () => {
+    await fc.assert(
       fc.property(walkArb(), ({ universe, syms }) => {
         const first = new Map<string, { canon: string; outcome: Outcome }>();
         const { room } = runWalk(universe, syms, (r, w) => {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { covers, overlaps, parsePattern } from "../src/index.js";
 import { PATTERNS } from "./arb.js";
@@ -22,6 +22,10 @@ describe("parsePattern", () => {
     ["e\u0301.ts", "\u00e9.ts"],
     ["a/b/c/**", "a/b/c/**"],
     [".github/workflows/ci.yml", ".github/workflows/ci.yml"],
+    // Brackets and braces are literal: route files are real paths (ADR 0009).
+    ["app/[id]/page.tsx", "app/[id]/page.tsx"],
+    ["app/[...slug]/**", "app/[...slug]/**"],
+    ["src/{a,b}.ts", "src/{a,b}.ts"],
   ])("accepts %j as %j", (input, out) => {
     expect(ok(input)).toBe(out);
   });
@@ -43,8 +47,6 @@ describe("parsePattern", () => {
     "**",
     "src/*.ts",
     "src/a?.ts",
-    "src/[a].ts",
-    "src/{a,b}.ts",
     "!src/a.ts",
     "src/**/x.ts",
     "src/**/**",
@@ -56,8 +58,8 @@ describe("parsePattern", () => {
     expect(r.ok).toBe(false);
   });
 
-  it("normalization is idempotent", () => {
-    fc.assert(
+  it("normalization is idempotent", async () => {
+    await fc.assert(
       fc.property(fc.string({ maxLength: 30 }), (s) => {
         const r = parsePattern(s);
         if (r.ok) expect(parsePattern(r.value)).toEqual(r);
@@ -103,8 +105,8 @@ describe("overlaps and covers", () => {
     expect(covers("src/a.ts", "SRC/A.TS", cs)).toBe(false);
   });
 
-  it("overlap is symmetric and reflexive over the pool", () => {
-    fc.assert(
+  it("overlap is symmetric and reflexive over the pool", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...PATTERNS),
         fc.constantFrom(...PATTERNS),
@@ -119,8 +121,8 @@ describe("overlaps and covers", () => {
     );
   });
 
-  it("case-insensitive overlap is implied by case-sensitive overlap", () => {
-    fc.assert(
+  it("case-insensitive overlap is implied by case-sensitive overlap", async () => {
+    await fc.assert(
       fc.property(fc.constantFrom(...PATTERNS), fc.constantFrom(...PATTERNS), (a, b) => {
         if (overlaps(a, b, cs)) expect(overlaps(a, b, ci)).toBe(true);
       }),

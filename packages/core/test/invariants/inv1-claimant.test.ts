@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Invariant 1: a task has at most one claimant.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { runWalk, universeArb, walkArb } from "../arb.js";
 import { checkClaimants } from "../check.js";
 import { AGENTS, agentActor, numRuns, Room, task } from "../helpers.js";
 
 describe("inv1: at most one claimant", () => {
-  it("racing claims on one ready task give exactly one winner, in any order", () => {
-    fc.assert(
+  it("racing claims on one ready task give exactly one winner, in any order", async () => {
+    await fc.assert(
       fc.property(
         fc.uniqueArray(fc.constantFrom(...AGENTS), { minLength: 2, maxLength: 4 }),
         fc.boolean(),
-        (racers, byId) => {
+        fc.boolean(),
+        (racers, byId, withTouches) => {
           const room = new Room();
+          // Without touches, only the claim check itself can refuse the losers.
           room.tasks([
-            task("t0", { touches: ["src/a/**"] }),
+            task("t0", { touches: withTouches ? ["src/a/**"] : [] }),
             task("t1", { touches: ["docs/z.md"] }),
           ]);
           const results = racers.map((a) =>
@@ -35,8 +37,8 @@ describe("inv1: at most one claimant", () => {
     );
   });
 
-  it("schedulers racing for the same work never double-claim", () => {
-    fc.assert(
+  it("schedulers racing for the same work never double-claim", async () => {
+    await fc.assert(
       fc.property(
         universeArb,
         fc.array(fc.constantFrom(...AGENTS), { minLength: 2, maxLength: 12 }),
@@ -53,8 +55,8 @@ describe("inv1: at most one claimant", () => {
     );
   });
 
-  it("every walk keeps one claimant per active task, and a claim only succeeds on a ready task", () => {
-    fc.assert(
+  it("every walk keeps one claimant per active task, and a claim only succeeds on a ready task", async () => {
+    await fc.assert(
       fc.property(walkArb(), ({ universe, syms }) => {
         runWalk(universe, syms, (room, w) => {
           checkClaimants(room.state);

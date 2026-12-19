@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Invariant 2: no two exclusive leases held by different agents overlap.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { overlaps } from "../../src/index.js";
 import { PATTERNS, runWalk, walkArb } from "../arb.js";
@@ -8,8 +8,8 @@ import { checkExclusiveLeases } from "../check.js";
 import { numRuns, Room } from "../helpers.js";
 
 describe("inv2: exclusive leases of different agents never overlap", () => {
-  it("holds after every step of every walk, at every clock value", () => {
-    fc.assert(
+  it("holds after every step of every walk, at every clock value", async () => {
+    await fc.assert(
       fc.property(walkArb(), ({ universe, syms }) => {
         runWalk(universe, syms, (room) => checkExclusiveLeases(room.state, room.now));
       }),
@@ -17,8 +17,8 @@ describe("inv2: exclusive leases of different agents never overlap", () => {
     );
   });
 
-  it("a second agent's overlapping exclusive acquire is refused while the first is live", () => {
-    fc.assert(
+  it("a second agent's overlapping exclusive acquire is refused while the first is live", async () => {
+    await fc.assert(
       fc.property(
         fc.constantFrom(...PATTERNS),
         fc.constantFrom(...PATTERNS),

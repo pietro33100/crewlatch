@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Invariant 8: a disconnected agent's claims and leases are released after
 // abandon_grace_min, and never before.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { RoomState } from "../../src/index.js";
 import { runWalk, walkArb } from "../arb.js";
@@ -21,8 +21,8 @@ const holdings = (s: RoomState, agent: string, now: number) => ({
 });
 
 describe("inv8: abandonment after the grace period, never before", () => {
-  it("ticks before the deadline release nothing; the first tick at or after it releases everything", () => {
-    fc.assert(
+  it("ticks before the deadline release nothing; the first tick at or after it releases everything", async () => {
+    await fc.assert(
       fc.property(
         fc.integer({ min: 1, max: 90 }),
         fc.array(fc.integer({ min: 0, max: 200 }), { minLength: 1, maxLength: 8 }),
@@ -86,8 +86,8 @@ describe("inv8: abandonment after the grace period, never before", () => {
     );
   });
 
-  it("in every walk, abandonment events happen only to offline agents past their deadline", () => {
-    fc.assert(
+  it("in every walk, abandonment events happen only to offline agents past their deadline", async () => {
+    await fc.assert(
       fc.property(walkArb(), ({ universe, syms }) => {
         runWalk(universe, syms, (room, w) => {
           if (w.step === null) return;

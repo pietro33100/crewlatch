@@ -2,8 +2,8 @@
 // fast-check generators: symbolic command walks over a small universe, so that
 // claims, leases and the slot collide often. Symbols (task index, lease index)
 // are resolved against the live state when the walk runs.
-import fc from "fast-check";
-import type { Actor, RoomState } from "../src/index.js";
+import * as fc from "fast-check";
+import { type Actor, CommandSchemas, type RoomState } from "../src/index.js";
 import {
   AGENT_MEMBER,
   AGENTS,
@@ -43,6 +43,9 @@ export const CONTRACTS = ["UserRecord", "AuthToken"] as const;
 export interface Universe {
   caseInsensitive: boolean;
   approve: boolean;
+  /** Short grace and slot TTLs, so abandonment and slot expiry happen inside a walk. */
+  grace: number;
+  slotTtl: number;
   tasks: Array<Record<string, unknown>>;
 }
 
@@ -66,6 +69,8 @@ export const universeArb: fc.Arbitrary<Universe> = fc
   .record({
     caseInsensitive: fc.boolean(),
     approve: fc.boolean(),
+    grace: fc.integer({ min: 1, max: 20 }),
+    slotTtl: fc.integer({ min: 1, max: 10 }),
     n: fc.integer({ min: 3, max: 8 }),
     seeds: fc.array(
       fc.record({
@@ -77,9 +82,11 @@ export const universeArb: fc.Arbitrary<Universe> = fc
       { minLength: 8, maxLength: 8 },
     ),
   })
-  .map(({ caseInsensitive, approve, n, seeds }) => ({
+  .map(({ caseInsensitive, approve, grace, slotTtl, n, seeds }) => ({
     caseInsensitive,
     approve,
+    grace,
+    slotTtl,
     tasks: seeds.slice(0, n).map((s, i) =>
       task(`t${i}`, {
         // Dependencies only point backwards, so the graph is acyclic.
@@ -102,15 +109,22 @@ export type Sym =
   | {
       k: "update";
       agent: string;
+      owner: boolean;
       task: number;
       action: "progress" | "blocked" | "unblocked" | "release" | "submit";
     }
   | { k: "acquire"; agent: string; patterns: number[]; mode: "exclusive" | "shared"; min: number }
-  | { k: "renew"; agent: string; lease: number }
-  | { k: "release_lease"; agent: string; lease: number }
-  | { k: "merged"; agent: string; task: number; files: number[] }
-  | { k: "bounce"; agent: string; task: number; reason: "conflict" | "tests" | "other" }
-  | { k: "slot_renew"; agent: string; task: number }
+  | { k: "renew"; agent: string; owner: boolean; lease: number }
+  | { k: "release_lease"; agent: string; owner: boolean; lease: number }
+  | { k: "merged"; agent: string; owner: boolean; task: number; files: number[] }
+  | {
+      k: "bounce";
+      agent: string;
+      owner: boolean;
+      task: number;
+      reason: "conflict" | "tests" | "other";
+    }
+  | { k: "slot_renew"; agent: string; owner: boolean; task: number }
   | { k: "reorder"; member: string; seed: number }
   | { k: "cancel"; member: string; task: number }
   | { k: "approve"; member: string; tasks: number[] }
@@ -128,9 +142,16 @@ export type Sym =
   | { k: "resume"; member: string }
   | { k: "revoke"; member: string; target: string }
   | { k: "impostor"; agent: string; claimsMember: string; task: number }
+  | { k: "garbage"; agent: string; type: string; payload: unknown }
   | { k: "retry"; back: number; mutate: boolean };
 
 const taskIdx = fc.nat({ max: 7 });
+/**
+ * Owner-aware symbols act as the task's claimant, the slot holder's claimant or
+ * the lease holder 80% of the time, so walks reach queues, merges and bounces;
+ * the rest come from a random agent and exercise the refusals.
+ */
+const mostly = fc.integer({ min: 0, max: 4 }).map((n) => n > 0);
 
 export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
   fc.oneof(
@@ -155,7 +176,8 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
       arbitrary: fc
         .record({
           agent: agentArb,
-          task: fc.option(taskIdx, { nil: null }),
+          // A third of claims go through the scheduler.
+          task: fc.option(taskIdx, { nil: null, freq: 2 }),
           recent: fc.array(fc.nat({ max: FILES.length - 1 }), { maxLength: 3 }),
         })
         .map((r): Sym => ({ k: "claim", ...r })),
@@ -165,6 +187,7 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
       arbitrary: fc
         .record({
           agent: agentArb,
+          owner: mostly,
           task: taskIdx,
           action: fc.constantFrom(
             "progress" as const,
@@ -193,13 +216,13 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
     {
       weight: 3,
       arbitrary: fc
-        .record({ agent: agentArb, lease: fc.nat({ max: 20 }) })
+        .record({ agent: agentArb, owner: mostly, lease: fc.nat({ max: 20 }) })
         .map((r): Sym => ({ k: "renew", ...r })),
     },
     {
       weight: 3,
       arbitrary: fc
-        .record({ agent: agentArb, lease: fc.nat({ max: 20 }) })
+        .record({ agent: agentArb, owner: mostly, lease: fc.nat({ max: 20 }) })
         .map((r): Sym => ({ k: "release_lease", ...r })),
     },
     {
@@ -207,6 +230,7 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
       arbitrary: fc
         .record({
           agent: agentArb,
+          owner: mostly,
           task: taskIdx,
           files: fc.uniqueArray(fc.nat({ max: FILES.length - 1 }), { maxLength: 3 }),
         })
@@ -217,6 +241,7 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
       arbitrary: fc
         .record({
           agent: agentArb,
+          owner: mostly,
           task: taskIdx,
           reason: fc.constantFrom("conflict" as const, "tests" as const, "other" as const),
         })
@@ -225,7 +250,7 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
     {
       weight: 1,
       arbitrary: fc
-        .record({ agent: agentArb, task: taskIdx })
+        .record({ agent: agentArb, owner: mostly, task: taskIdx })
         .map((r): Sym => ({ k: "slot_renew", ...r })),
     },
     {
@@ -274,7 +299,7 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
         .map((r): Sym => ({ k: "subscribe", ...r })),
     },
     { weight: 1, arbitrary: memberArb.map((member): Sym => ({ k: "pause", member })) },
-    { weight: 1, arbitrary: memberArb.map((member): Sym => ({ k: "resume", member })) },
+    { weight: 2, arbitrary: memberArb.map((member): Sym => ({ k: "resume", member })) },
     {
       weight: opts.revoke === false ? 0 : 1,
       arbitrary: fc
@@ -288,6 +313,17 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
         .map((r): Sym => ({ k: "impostor", ...r })),
     },
     {
+      // Any command type (or an unknown one) with arbitrary JSON: schema refusals.
+      weight: 1,
+      arbitrary: fc
+        .record({
+          agent: agentArb,
+          type: fc.constantFrom(...Object.keys(CommandSchemas), "bogus"),
+          payload: fc.oneof(fc.jsonValue({ maxDepth: 2 }), fc.constant({})),
+        })
+        .map((r): Sym => ({ k: "garbage", ...r })),
+    },
+    {
       weight: 3,
       arbitrary: fc
         .record({ back: fc.nat({ max: 10 }), mutate: fc.boolean() })
@@ -298,7 +334,8 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
 export const walkArb = (opts: { maxSteps?: number; revoke?: boolean } = {}) =>
   fc.record({
     universe: universeArb,
-    syms: fc.array(symArb(opts), { minLength: 1, maxLength: opts.maxSteps ?? 60 }),
+    // size "max": lengths spread over the whole range, not fast-check's small default.
+    syms: fc.array(symArb(opts), { minLength: 1, maxLength: opts.maxSteps ?? 60, size: "max" }),
   });
 
 export interface WalkStep {
@@ -313,7 +350,12 @@ const leaseIds = (s: RoomState): string[] => Object.keys(s.leases).sort();
 const taskId = (u: Universe, i: number): string => `t${i % u.tasks.length}`;
 
 export const setupRoom = (u: Universe): Room => {
-  const room = new Room({ case_insensitive: u.caseInsensitive, shared_paths: ["package.json"] });
+  const room = new Room({
+    case_insensitive: u.caseInsensitive,
+    shared_paths: ["package.json"],
+    abandon_grace_min: u.grace,
+    slot_ttl_min: u.slotTtl,
+  });
   room.tasks(u.tasks, u.approve);
   return room;
 };
@@ -366,6 +408,13 @@ const exec = (
     const ids = leaseIds(room.state);
     return ids.length === 0 ? "L0" : (ids[i % ids.length] as string);
   };
+  // The acting agent for owner-aware symbols: the real holder when there is one.
+  const claimantOr = (owner: boolean, id: string, agent: string): string =>
+    (owner ? room.state.tasks[id]?.claimant : null) ?? agent;
+  const slotTask = (owner: boolean, i: number, queueToo = false): string =>
+    (owner
+      ? (room.state.slot.holder ?? (queueToo ? room.state.slot.queue[0] : undefined))
+      : null) ?? t(i);
   switch (sym.k) {
     case "advance":
       room.advance(sym.ms);
@@ -391,9 +440,20 @@ const exec = (
         recent_paths: sym.recent.map((i) => FILES[i]),
       });
       return;
-    case "update":
-      room.as(sym.agent, "task_update", { id: t(sym.task), action: sym.action, note: "n" });
+    case "update": {
+      const active = Object.values(room.state.tasks)
+        .filter((x) => x.claimant !== null && x.status !== "merged")
+        .map((x) => x.id)
+        .sort();
+      const id =
+        sym.owner && active.length > 0 ? (active[sym.task % active.length] as string) : t(sym.task);
+      room.as(claimantOr(sym.owner, id, sym.agent), "task_update", {
+        id,
+        action: sym.action,
+        note: "n",
+      });
       return;
+    }
     case "acquire":
       room.as(sym.agent, "lease_acquire", {
         patterns: sym.patterns.map((i) => PATTERNS[i]),
@@ -402,24 +462,35 @@ const exec = (
       });
       return;
     case "renew":
-      room.as(sym.agent, "lease_renew", { lease_ids: [lease(sym.lease)] });
+    case "release_lease": {
+      const id = lease(sym.lease);
+      const holder = sym.owner ? room.state.leases[id]?.holder : undefined;
+      const type = sym.k === "renew" ? "lease_renew" : "lease_release";
+      room.as(holder ?? sym.agent, type, { lease_ids: [id] });
       return;
-    case "release_lease":
-      room.as(sym.agent, "lease_release", { lease_ids: [lease(sym.lease)] });
-      return;
-    case "merged":
-      room.as(sym.agent, "slot_report_merged", {
-        task_id: t(sym.task),
+    }
+    case "merged": {
+      const id = slotTask(sym.owner, sym.task);
+      room.as(claimantOr(sym.owner, id, sym.agent), "slot_report_merged", {
+        task_id: id,
         sha: "0123abc",
         files: sym.files.map((i) => FILES[i]),
       });
       return;
-    case "bounce":
-      room.as(sym.agent, "slot_bounce", { task_id: t(sym.task), reason: sym.reason });
+    }
+    case "bounce": {
+      const id = slotTask(sym.owner, sym.task, true);
+      room.as(claimantOr(sym.owner, id, sym.agent), "slot_bounce", {
+        task_id: id,
+        reason: sym.reason,
+      });
       return;
-    case "slot_renew":
-      room.as(sym.agent, "slot_renew", { task_id: t(sym.task) });
+    }
+    case "slot_renew": {
+      const id = slotTask(sym.owner, sym.task);
+      room.as(claimantOr(sym.owner, id, sym.agent), "slot_renew", { task_id: id });
       return;
+    }
     case "reorder": {
       const q = [...room.state.slot.queue];
       // Deterministic shuffle from the seed.
@@ -480,15 +551,21 @@ const exec = (
         id: t(sym.task),
       });
       return;
+    case "garbage":
+      room.as(sym.agent, sym.type, sym.payload);
+      return;
     case "retry": {
       if (skipRetries) return;
       const candidates = room.steps.length - firstWalkStep;
       if (candidates <= 0) return;
       const idx = room.steps.length - 1 - (sym.back % candidates);
       const prev = room.steps[idx] as Step;
-      // Retries beyond the 24 h idempotency window are new commands; skip them,
-      // so runs with and without retries stay comparable.
-      if (room.now - prev.now >= 24 * HOUR) return;
+      // The store keeps an id for 24 h after its first run. Retries beyond that
+      // are new commands; skip them, so runs with and without retries compare.
+      const key = (s: Step) =>
+        `${s.actor.kind === "system" ? "system" : s.actor.member_id}|${s.cmd.id}`;
+      const first = room.steps.find((s) => key(s) === key(prev)) as Step;
+      if (room.now - first.now >= 24 * HOUR) return;
       setOriginal(idx);
       const payload = sym.mutate
         ? { ...(prev.cmd.payload as Record<string, unknown>), __mutated: true }

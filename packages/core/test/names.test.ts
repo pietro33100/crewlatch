@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { agentName } from "../src/index.js";
 import { numRuns } from "./helpers.js";
@@ -11,8 +11,8 @@ describe("agentName", () => {
     expect(agentName("agent-123", new Set())).toBe(n);
   });
 
-  it("never returns a taken name", () => {
-    fc.assert(
+  it("never returns a taken name", async () => {
+    await fc.assert(
       fc.property(
         fc.array(fc.string({ minLength: 1, maxLength: 12 }), { maxLength: 60 }),
         (ids) => {

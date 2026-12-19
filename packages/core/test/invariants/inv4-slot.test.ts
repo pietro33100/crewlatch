@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Invariant 4: the merge slot has at most one holder, and the queue is FIFO
 // unless an admin reorders it.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { runWalk, walkArb } from "../arb.js";
 import { checkSlot, FifoModel } from "../check.js";
@@ -14,8 +14,8 @@ const isAdminActor = (room: Room, step: number): boolean => {
 };
 
 describe("inv4: one slot holder, FIFO queue", () => {
-  it("every walk matches a FIFO model, and reorders come only from admins", () => {
-    fc.assert(
+  it("every walk matches a FIFO model, and reorders come only from admins", async () => {
+    await fc.assert(
       fc.property(walkArb(), ({ universe, syms }) => {
         const model = new FifoModel();
         let seen = 0;
@@ -32,8 +32,8 @@ describe("inv4: one slot holder, FIFO queue", () => {
     );
   });
 
-  it("submissions are granted in submission order", () => {
-    fc.assert(
+  it("submissions are granted in submission order", async () => {
+    await fc.assert(
       fc.property(fc.shuffledSubarray([...AGENTS], { minLength: 2, maxLength: 4 }), (order) => {
         const room = new Room();
         room.tasks(order.map((_, i) => task(`t${i}`)));

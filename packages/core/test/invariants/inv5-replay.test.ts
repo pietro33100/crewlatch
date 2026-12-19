@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Invariant 5: accepted commands produce events with strictly increasing seq,
 // and replaying the log from empty reproduces the state.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runWalk, walkArb } from "../arb.js";
 import { checkReplay, checkSeq } from "../check.js";
@@ -15,8 +15,8 @@ describe("inv5: seq and replay", () => {
     Room.freeze = false;
   });
 
-  it("seq is contiguous; accepted non-tick commands emit events, rejected ones none; inputs are never mutated", () => {
-    fc.assert(
+  it("seq is contiguous; accepted non-tick commands emit events, rejected ones none; inputs are never mutated", async () => {
+    await fc.assert(
       fc.property(walkArb(), ({ universe, syms }) => {
         let seq = -1;
         runWalk(universe, syms, (room, w) => {
@@ -38,8 +38,8 @@ describe("inv5: seq and replay", () => {
     );
   });
 
-  it("replay from empty, and from a JSON snapshot plus tail, equals the live state", () => {
-    fc.assert(
+  it("replay from empty, and from a JSON snapshot plus tail, equals the live state", async () => {
+    await fc.assert(
       fc.property(walkArb(), fc.nat(), ({ universe, syms }, cut) => {
         const { room } = runWalk(universe, syms);
         checkReplay(room, cut % (room.log.length + 1));

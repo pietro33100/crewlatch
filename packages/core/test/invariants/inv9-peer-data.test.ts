@@ -3,7 +3,7 @@
 // anything or execute anything. In core terms: peer-authored text is inert
 // data, privileged state changes only through privileged actors, and the
 // engine has no way to execute anything (see purity.test.ts).
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { RoomState } from "../../src/index.js";
 import { peerTextArb, runWalk, walkArb } from "../arb.js";
@@ -29,8 +29,8 @@ const ADMIN_ONLY = new Set([
 ]);
 
 describe("inv9: peer text is data", () => {
-  it("only admins and the system change roles, revocation, settings or pause", () => {
-    fc.assert(
+  it("only admins and the system change roles, revocation, settings or pause", async () => {
+    await fc.assert(
       fc.property(walkArb(), ({ universe, syms }) => {
         runWalk(universe, syms, (room, w) => {
           if (w.step === null) return;
@@ -50,8 +50,8 @@ describe("inv9: peer text is data", () => {
     );
   });
 
-  it("an agent id presented by a member that doesn't own it is unauthorized and changes nothing", () => {
-    fc.assert(
+  it("an agent id presented by a member that doesn't own it is unauthorized and changes nothing", async () => {
+    await fc.assert(
       fc.property(walkArb({ maxSteps: 30 }), ({ universe, syms }) => {
         runWalk(universe, syms, (room, w) => {
           if (w.sym.k !== "impostor" || w.step === null) return;
@@ -67,8 +67,8 @@ describe("inv9: peer text is data", () => {
     );
   });
 
-  it("a message changes nothing but the message ring and seq, whatever its text", () => {
-    fc.assert(
+  it("a message changes nothing but the message ring and seq, whatever its text", async () => {
+    await fc.assert(
       fc.property(peerTextArb, fc.boolean(), (text, human) => {
         const room = new Room();
         room.tasks([task("t0")]);

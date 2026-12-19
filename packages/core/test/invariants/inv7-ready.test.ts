@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Invariant 7: a task becomes ready only when every depends_on is merged.
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { runWalk, walkArb } from "../arb.js";
 import { checkReady } from "../check.js";
@@ -13,8 +13,8 @@ const merge = (room: Room, agent: string, id: string) => {
 };
 
 describe("inv7: ready only when all dependencies are merged", () => {
-  it("holds in every state of every walk, and every task_ready event is justified", () => {
-    fc.assert(
+  it("holds in every state of every walk, and every task_ready event is justified", async () => {
+    await fc.assert(
       fc.property(walkArb(), ({ universe, syms }) => {
         runWalk(universe, syms, (room, w) => {
           checkReady(room.state);
