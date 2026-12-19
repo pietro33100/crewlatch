@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+// Invariant checkers (spec §6), shared by the walk-based property tests.
+import { expect } from "vitest";
+import { checkEdit, overlaps, type RoomEvent, type RoomState, replay } from "../src/index.js";
+import type { Room } from "./helpers.js";
+
+const ACTIVE = new Set(["claimed", "blocked", "queued", "merging"]);
+
+/** Inv 1: every active task has exactly one claimant; inactive ones have none (merged keeps its author). */
+export const checkClaimants = (s: RoomState): void => {
+  for (const t of Object.values(s.tasks)) {
+    if (ACTIVE.has(t.status)) {
+      expect(t.claimant, `task ${t.id} is ${t.status}`).not.toBeNull();
+      expect(s.agents[t.claimant as string], `claimant of ${t.id}`).toBeDefined();
+    } else if (t.status !== "merged") {
+      expect(t.claimant, `task ${t.id} is ${t.status}`).toBeNull();
+    }
+  }
+};
+
+/** Inv 2: no two unexpired exclusive leases held by different agents overlap. */
+export const checkExclusiveLeases = (s: RoomState, now: number): void => {
+  const live = Object.values(s.leases).filter((l) => l.mode === "exclusive" && l.expires_at > now);
+  const ci = s.settings.case_insensitive;
+  for (let i = 0; i < live.length; i++) {
+    for (let j = i + 1; j < live.length; j++) {
+      const a = live[i];
+      const b = live[j];
+      if (a === undefined || b === undefined || a.holder === b.holder) continue;
+      for (const p of a.patterns) {
+        for (const q of b.patterns) {
+          expect(
+            overlaps(p, q, { caseInsensitive: ci }),
+            `${a.id}(${a.holder}) ${p} vs ${b.id}(${b.holder}) ${q}`,
+          ).toBe(false);
+        }
+      }
+    }
+  }
+};
+
+/** Inv 3 (read side): whatever checkEdit reports as blocking is an unexpired exclusive lease. */
+export const checkExpiredNeverBlocks = (s: RoomState, now: number, agents: string[]): void => {
+  for (const l of Object.values(s.leases)) {
+    for (const p of l.patterns) {
+      const path = p.endsWith("/**") ? `${p.slice(0, -3)}/f.ts` : p;
+      for (const a of agents) {
+        const r = checkEdit(s, a, path, now);
+        if (r.kind === "blocked") {
+          expect(r.lease.expires_at, `blocking lease ${r.lease.id} must be live`).toBeGreaterThan(
+            now,
+          );
+          expect(r.lease.mode).toBe("exclusive");
+          expect(r.lease.holder).not.toBe(a);
+        }
+      }
+    }
+  }
+};
+
+/** Inv 4: at most one holder, consistent with task statuses; queue holds only queued tasks. */
+export const checkSlot = (s: RoomState): void => {
+  const merging = Object.values(s.tasks).filter((t) => t.status === "merging");
+  expect(merging.length).toBeLessThanOrEqual(1);
+  if (s.slot.holder === null) {
+    expect(merging.length).toBe(0);
+  } else {
+    expect(merging.map((t) => t.id)).toEqual([s.slot.holder]);
+    expect(s.slot.queue).not.toContain(s.slot.holder);
+  }
+  expect(new Set(s.slot.queue).size).toBe(s.slot.queue.length);
+  for (const id of s.slot.queue) expect(s.tasks[id]?.status).toBe("queued");
+  const queued = Object.values(s.tasks).filter((t) => t.status === "queued").length;
+  expect(queued).toBe(s.slot.queue.length);
+};
+
+/** Inv 4 (FIFO): a model queue built from events must match the state's queue. */
+export class FifoModel {
+  q: string[] = [];
+  apply(events: RoomEvent[], byAdmin: boolean): void {
+    for (const e of events) {
+      switch (e.type) {
+        case "task_queued":
+          this.q.push(e.payload.id);
+          break;
+        case "slot_granted":
+          expect(this.q[0], "slot must go to the head of the queue").toBe(e.payload.task_id);
+          this.q.shift();
+          break;
+        case "slot_reordered":
+          expect(byAdmin, "only an admin reorders").toBe(true);
+          this.q = [...e.payload.queue];
+          break;
+        case "task_bounced":
+        case "task_cancelled":
+        case "task_released":
+          this.q = this.q.filter((id) => id !== e.payload.id);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+}
+
+/** Inv 5: contiguous seq, replay from empty and from a JSON snapshot reproduce state. */
+export const checkSeq = (prevSeq: number, events: RoomEvent[]): number => {
+  let seq = prevSeq;
+  for (const e of events) {
+    expect(e.seq).toBe(seq + 1);
+    seq = e.seq;
+  }
+  return seq;
+};
+
+export const checkReplay = (room: Room, cut: number): void => {
+  expect(replay(room.log)).toEqual(room.state);
+  // Snapshot at an arbitrary cut, through JSON, then replay the tail.
+  const k = Math.min(cut, room.log.length);
+  const snapshot = JSON.parse(JSON.stringify(replay(room.log.slice(0, k)))) as RoomState;
+  expect(replay(room.log.slice(k), snapshot)).toEqual(room.state);
+};
+
+/** Inv 7: a ready task has every dependency merged. */
+export const checkReady = (s: RoomState): void => {
+  for (const t of Object.values(s.tasks)) {
+    if (t.status !== "ready") continue;
+    for (const d of t.depends_on) {
+      expect(s.tasks[d]?.status, `${t.id} is ready but dep ${d} isn't merged`).toBe("merged");
+    }
+  }
+};
+
+export const checkAll = (room: Room, agents: string[]): void => {
+  const s = room.state;
+  checkClaimants(s);
+  checkExclusiveLeases(s, room.now);
+  checkExpiredNeverBlocks(s, room.now, agents);
+  checkSlot(s);
+  checkReady(s);
+};
