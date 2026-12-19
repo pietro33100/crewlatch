@@ -1,2 +1,65 @@
 // SPDX-License-Identifier: Apache-2.0
-export const CORE_VERSION = "0.0.0";
+// @crewlatch/core: the pure room engine. No I/O, no clock, no randomness.
+export { type ApplyResult, apply, type Command, type Context, type Outcome } from "./apply.js";
+export type { Actor, Audience } from "./authz.js";
+export { canonicalJson } from "./canon.js";
+export { CoreError, type CoreErrorInfo, ERROR_CODES, type ErrorCode } from "./errors.js";
+export {
+  beginDraft,
+  type EventPayloads,
+  type EventType,
+  foldEvent,
+  type RoomEvent,
+  reduceEvent,
+} from "./events.js";
+export {
+  type ExecuteResult,
+  emptyIdem,
+  execute,
+  type IdemEntry,
+  type IdemStore,
+} from "./idempotency.js";
+export { exclusiveConflict, splitShared } from "./leasing.js";
+export { LIMITS, MINUTE_MS } from "./limits.js";
+export { agentName } from "./names.js";
+export {
+  covers,
+  type MatchOptions,
+  normalizePath,
+  overlaps,
+  type ParseResult,
+  parsePattern,
+  within,
+} from "./patterns.js";
+export { checkEdit, type EditCheck, leasesOf, nextDeadline } from "./queries.js";
+export { replay } from "./replay.js";
+export { pickTask, rankTasks } from "./scheduler.js";
+export {
+  CommandSchemas,
+  type CommandType,
+  type CrewlatchJson,
+  CrewlatchJsonSchema,
+  PatternSchema,
+  type Payload,
+  type RoomSettings,
+  type RoomSettingsInput,
+  RoomSettingsSchema,
+  type TaskSpec,
+  type TaskSpecInput,
+  TaskSpecSchema,
+} from "./schemas.js";
+export {
+  type Agent,
+  type AgentStatus,
+  type Contract,
+  emptyState,
+  type Lease,
+  type LeaseMode,
+  type Member,
+  type Message,
+  type MessageType,
+  type RoomState,
+  type Slot,
+  type Task,
+  type TaskStatus,
+} from "./state.js";
