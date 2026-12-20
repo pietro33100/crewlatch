@@ -47,3 +47,22 @@
 ## Install
 - (local) pnpm 12 refuses the build scripts of `esbuild` and `workerd` (ERR_PNPM_IGNORED_BUILDS). Both postinstalls only re-check the binary that their platform package already ships, and `wrangler --version` and `workerd --version` work without them. `pnpm-workspace.yaml` therefore sets both to `false` under `allowBuilds`.
 - Sizes (`npm view`): wrangler is 9.3 MB unpacked, and `@cloudflare/workerd-<platform>` is 112–155 MB. This is why the published CLI won't carry workerd (Phase 2 plan, Q1).
+
+## Found while building (Phase 2, all local)
+- **Rows written (local, `test/workerd/cost.test.ts` and a probe).** `cursor.rowsWritten` after `toArray()`:
+  - an insert into a rowid table keyed by `INTEGER PRIMARY KEY`: 1; into a rowid table keyed by `TEXT PRIMARY KEY`: **2** (the row and the automatic index entry); into a `WITHOUT ROWID` table: 1;
+  - an upsert that updates, and a delete: 1 each; a `SELECT`: 0.
+  - So core's text-keyed tables are `WITHOUT ROWID` (ADR 0010).
+- **SQLite details (local).** `SELECT … FROM sqlite_master` works under `sql.exec`, and so does DDL inside `transactionSync`: the relay creates a room's tables in its first commit.
+- **Frame sizes (local).** workerd delivered a 1,048,577-byte text frame to `webSocketMessage`, so the relay's own 1 MiB check is what refuses it (R5 gives the runtime's limit as 32 MiB).
+- **Auto-response (local, production `Room`).** Sending the exact `PING` text gets `PONG`, and `getWebSocketAutoResponseTimestamp(ws)` then returns a `Date` no earlier than the test's start. (That the reply doesn't wake a hibernated object is from the docs; it can't be observed locally.)
+- **Test helpers (local).**
+  - `runDurableObjectAlarm(stub)` runs an armed alarm at once, whatever time it was armed for, so tests drive deadlines with the manual clock.
+  - `abortAllDurableObjects()` drops the clients' sockets (they see a close) and keeps storage.
+  - `evictDurableObject(stub, {webSockets: "hibernate"})` keeps them connected, and their attachments survive.
+  - RPC methods on the Durable Object (`create`, `join`) are callable from the Worker and from tests.
+- **wrangler dev (local, 4.176.0).**
+  - `--local` "Run[s] locally with remote bindings disabled". With `--ip 127.0.0.1`, `lsof` shows every listener on 127.0.0.1: the relay port, the inspector on 9229, and five ephemeral internal ports (node and workerd).
+  - The startup banner runs an npm update check (`fetchLatestNpmVersion`); `WRANGLER_HIDE_BANNER=true` skips both, and `WRANGLER_SEND_METRICS=false` keeps metrics off.
+  - When it detects an AI agent, the banner also prints a recommendation to install another CLI. The scripts hide the banner; nothing here acts on it.
+- **Latency (local, `bench/latency.ts`, macOS, 50 agents + 1 CLI, 200 rounds):** command → ack p50 8.9 ms, p99 14.7 ms; command → each agent's `evt` p50 7.4 ms, p99 13.8 ms; to the last agent p50 9.5 ms, p99 15.3 ms. Production adds the network round trip.

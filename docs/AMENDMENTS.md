@@ -118,3 +118,14 @@ Each item's decision is recorded under its heading.
   Under ADR 0007, those files can't be named in `touches` or leased. When the edit gate's auto-lease (Phase 3) tries `lease_acquire{patterns:[path]}`, it gets `bad_request`. `*` and `?` are different: they can't appear in Windows file names, so refusing them costs nothing.
 - **Proposal:** keep refusing `*`, `?` and a leading `!`, which is the usual negation prefix. Treat `[ ] { }` as literal characters in exact paths and in `dir/**` prefixes. Matching stays literal everywhere except the trailing `/**`, so nothing new is interpreted. This is a two-line change in `patterns.ts` plus its tests.
 - **Downside:** someone who writes `src/{a,b}.ts` meaning a glob gets a literal path that matches nothing, instead of an error. The planner (Phase 5) writes plain prefixes, which limits this.
+
+## A15. Frame size (§7 protocol, ADR 0005)
+- **Decision (2026-12-20): approved with a change.** Until a connection has completed a successful `hello`, inbound frames are capped at **16 KiB**; a larger one gets `err{code:"too_large"}` and the connection closes with 1009. The 1 MiB limit applies only to authenticated connections. A test covers both limits. Implemented in Phase 2 (`packages/relay-cloudflare`, ADR 0010) with tests on Node and on workerd.
+- **Spec:** "message size" is one of the relay's limits; ADR 0005 fixed every frame at ≤ 16 KiB.
+- **Evidence (Phase 2 plan):** a valid `task_import` of 500 tasks, which core accepts, is far over 16 KiB, and so is a snapshot of a busy room. Splitting commands across frames would break their atomicity.
+- **As approved:**
+  - inbound, before `hello` succeeds: ≤ 16,384 UTF-8 bytes, else `too_large` and close 1009 (a failed `hello` leaves this cap in place);
+  - inbound, after `hello`: ≤ 1,048,576 bytes, else `too_large` with no idempotency row, and the socket stays open;
+  - binary frames: `bad_request`, close 1003;
+  - outbound frames over 1 MiB (large snapshots) are sent as ordered `part` frames `{v, kind:"part", id, n, of, data}`, reassembled by the client;
+  - core's per-field limits (500 tasks, 1,000-character summaries, …) still bound everything.
