@@ -9,7 +9,8 @@
     "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json",
     "types": "wrangler types --env-interface Env",
     "dev": "node scripts/dev.ts",
-    "bench": "node bench/latency.ts"
+    "bench": "node bench/latency.ts",
+    "smoke": "node scripts/smoke.ts"
   },
   "dependencies": {
     "@crewlatch/core": "workspace:*"

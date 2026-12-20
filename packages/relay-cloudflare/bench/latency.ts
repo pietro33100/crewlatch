@@ -13,62 +13,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { performance } from "node:perf_hooks";
+import { Client } from "../scripts/client.ts";
 import { devSecret, startDev } from "../scripts/wrangler.ts";
 
 const AGENTS = Number(process.env.BENCH_AGENTS ?? 50);
 const ROUNDS = Number(process.env.BENCH_ROUNDS ?? 200);
 const PACE_MS = 60;
-
-type Frame = { kind: string; id?: string; type?: string; seq?: number; [k: string]: unknown };
-
-let nextId = 0;
-
-class Client {
-  private ws: WebSocket;
-  private replies = new Map<string, (f: Frame) => void>();
-  onEvt: (f: Frame, at: number) => void = () => {};
-  welcome: Promise<Frame>;
-
-  constructor(url: string, token: string, agent: boolean) {
-    this.ws = new WebSocket(url);
-    this.welcome = new Promise((resolve, reject) => {
-      this.ws.addEventListener("open", () => {
-        this.ws.send(
-          JSON.stringify({
-            v: 1,
-            kind: "hello",
-            token,
-            ...(agent ? { agent: { machine_label: "bench" } } : {}),
-          }),
-        );
-      });
-      this.ws.addEventListener("message", (e) => {
-        const at = performance.now();
-        const f = JSON.parse(String(e.data)) as Frame;
-        if (f.kind === "welcome") resolve(f);
-        else if (f.kind === "evt") this.onEvt(f, at);
-        else if (f.id !== undefined) this.replies.get(f.id)?.(f);
-        else reject(new Error(`refused: ${String(e.data)}`));
-      });
-      this.ws.addEventListener("error", () => reject(new Error("socket error")));
-    });
-  }
-
-  cmd(type: string, payload: unknown): Promise<Frame> {
-    // Ids must be unique per member, not per connection: idempotency is keyed
-    // by (member, id), and every client here shares the admin's token.
-    nextId += 1;
-    const id = `b${nextId}`;
-    const reply = new Promise<Frame>((resolve) => this.replies.set(id, resolve));
-    this.ws.send(JSON.stringify({ v: 1, kind: "cmd", id, type, payload }));
-    return reply;
-  }
-
-  close(): void {
-    this.ws.close(1000, "bench done");
-  }
-}
 
 const pct = (xs: number[], p: number): number => {
   const s = [...xs].sort((a, b) => a - b);
@@ -91,11 +41,11 @@ const main = async () => {
     const room = (await res.json()) as { room_id: string; token: string };
     progress(`relay up at ${relay.url}; room created (${res.status})`);
     const ws = `${relay.url.replace("http", "ws")}/v1/rooms/${room.room_id}/ws`;
-    const admin = new Client(ws, room.token, false);
+    const admin = new Client(ws, { token: room.token });
     await admin.welcome;
     const agents: Client[] = [];
     for (let i = 0; i < AGENTS; i++) {
-      const a = new Client(ws, room.token, true);
+      const a = new Client(ws, { token: room.token, agent: { machine_label: "bench" } });
       await a.welcome;
       agents.push(a);
     }
