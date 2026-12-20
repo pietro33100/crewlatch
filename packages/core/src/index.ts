@@ -88,7 +88,7 @@ export {
   type TaskSpecInput,
   TaskSpecSchema,
 } from "./schemas.js";
-export { SCHEMA, SCHEMA_VERSION, SQL } from "./sql.js";
+export { SCHEMA, SCHEMA_VERSION, SNAPSHOT_PART_UNITS, SQL, splitText } from "./sql.js";
 export {
   type Agent,
   type AgentStatus,

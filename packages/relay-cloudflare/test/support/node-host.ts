@@ -6,12 +6,20 @@ import type { Conn, ConnMeta, Host, Row, SqlValue, Store } from "../../src/engin
 
 export class NodeStore implements Store {
   private written = 0;
+  private read = 0;
   private depth = 0;
+  /** Statements matching this throw, as SQLite does for a value over its size limit. */
+  failOn: RegExp | null = null;
   constructor(readonly db: DatabaseSync = new DatabaseSync(":memory:")) {}
 
   exec(sql: string, ...params: SqlValue[]): Row[] {
+    if (this.failOn?.test(sql)) throw new Error("string or blob too big: SQLITE_TOOBIG");
     const st = this.db.prepare(sql);
-    if (/^\s*(SELECT|WITH)\b/i.test(sql)) return st.all(...(params as SQLInputValue[])) as Row[];
+    if (/^\s*(SELECT|WITH)\b/i.test(sql)) {
+      const rows = st.all(...(params as SQLInputValue[])) as Row[];
+      this.read += rows.length;
+      return rows;
+    }
     const r = st.run(...(params as SQLInputValue[]));
     this.written += Number(r.changes);
     return [];
@@ -35,6 +43,11 @@ export class NodeStore implements Store {
 
   rowsWritten(): number {
     return this.written;
+  }
+
+  /** Rows returned (node:sqlite doesn't count rows scanned; workerd's cursors do). */
+  rowsRead(): number {
+    return this.read;
   }
 }
 
@@ -92,6 +105,8 @@ export class NodeHost implements Host {
   readonly pings = new Map<string, number>();
   /** Set to make the next durable() reject, as a crash between commit and send. */
   failDurable = false;
+  /** While set, hashing waits for it: a test can act while a hello is being checked. */
+  hashGate: Promise<void> | null = null;
   private n = 0;
   private seed: number;
 
@@ -118,6 +133,7 @@ export class NodeHost implements Host {
     return out;
   }
   async sha256(text: string): Promise<string> {
+    if (this.hashGate !== null) await this.hashGate;
     const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
     return Buffer.from(d).toString("hex");
   }

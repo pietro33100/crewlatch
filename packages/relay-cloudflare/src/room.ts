@@ -25,12 +25,14 @@ interface Attachment {
 
 class DoStore implements Store {
   private written = 0;
+  private read = 0;
   constructor(private readonly storage: DurableObjectStorage) {}
 
   exec(sql: string, ...params: SqlValue[]): Row[] {
     const cur = this.storage.sql.exec<Row>(sql, ...params);
     const rows = cur.toArray();
     this.written += cur.rowsWritten;
+    this.read += cur.rowsRead;
     return rows;
   }
 
@@ -40,6 +42,9 @@ class DoStore implements Store {
 
   rowsWritten(): number {
     return this.written;
+  }
+  rowsRead(): number {
+    return this.read;
   }
 }
 

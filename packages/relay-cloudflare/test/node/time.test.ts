@@ -126,14 +126,18 @@ describe("exact boundaries", () => {
 });
 
 describe("alarms", () => {
-  it("arms the earliest of the next deadline and the liveness sweep, without re-arming needlessly", async () => {
+  it("arms the earliest of the next deadline, the hello deadline and the liveness sweep, without re-arming needlessly", async () => {
     const { r, a } = await room();
-    const sweep = r.host.alarms.at(-1);
-    expect(sweep).toBe(T0 + LIMITS_RELAY.sweepMs);
+    // The first socket's hello deadline came first; once it passes, the sweep.
+    const hello = T0 + LIMITS_RELAY.helloMs + 1;
+    expect(r.host.alarms.at(-1)).toBe(hello);
+    r.clock.t = hello;
+    await r.engine.onAlarm();
+    expect(r.host.alarms.at(-1)).toBe(hello + LIMITS_RELAY.sweepMs);
     const calls = r.host.alarms.length;
     await r.ok(a.conn, "lease_acquire", { patterns: ["src/x.ts"], mode: "exclusive", minutes: 1 });
-    expect(r.host.alarms.at(-1)).toBe(T0 + MIN);
-    expect(nextDeadline(r.engine.state)).toBe(T0 + MIN);
+    expect(r.host.alarms.at(-1)).toBe(hello + MIN);
+    expect(nextDeadline(r.engine.state)).toBe(hello + MIN);
     // A later deadline doesn't need a new alarm: the armed one is earlier.
     await r.ok(a.conn, "lease_acquire", { patterns: ["src/y.ts"], mode: "exclusive", minutes: 9 });
     expect(r.host.alarms.length).toBe(calls + 1);

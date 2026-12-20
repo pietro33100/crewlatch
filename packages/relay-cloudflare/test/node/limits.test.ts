@@ -107,14 +107,22 @@ describe("rate limit (20/s, burst 40)", () => {
 });
 
 describe("socket caps", () => {
-  it("admits 32 sockets that haven't said hello, refuses the 33rd", async () => {
+  it("keeps at most 32 sockets that haven't said hello: a 33rd closes the oldest", async () => {
+    // Refusing the 33rd instead would let 32 silent sockets lock a room (review).
     const r = new TestRelay();
     await r.createRoom();
+    const silent = [];
     for (let i = 0; i < LIMITS_RELAY.unauthedSockets; i++) {
       expect(r.engine.admit()).toEqual({ ok: true });
-      await r.open();
+      silent.push(await r.open());
     }
-    expect(r.engine.admit()).toEqual({ ok: false, status: 429, message: "too many connections" });
+    expect(silent.every((s) => s.closed === null)).toBe(true);
+    expect(r.engine.admit()).toEqual({ ok: true });
+    await r.open();
+    expect(silent.map((s) => s.closed?.code ?? null)).toEqual([
+      4408,
+      ...Array(LIMITS_RELAY.unauthedSockets - 1).fill(null),
+    ]);
   });
 
   it("caps the room at 256 sockets", async () => {

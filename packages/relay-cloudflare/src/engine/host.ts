@@ -13,6 +13,8 @@ export interface Store {
   tx<T>(fn: () => T): T;
   /** Rows written so far by this store object, for the cost note. */
   rowsWritten(): number;
+  /** Rows read so far (scanned, where the host can tell), for the cost note. */
+  rowsRead(): number;
 }
 
 /** What the relay remembers about a socket. It survives hibernation (serializeAttachment). */

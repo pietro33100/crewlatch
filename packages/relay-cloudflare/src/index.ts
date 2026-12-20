@@ -24,6 +24,16 @@ const error = (status: number, code: string, message: string): Response =>
   json(status, { code, message });
 const NOT_FOUND = () => error(404, "not_found", "not found");
 
+/** A room call that failed (the object reset, or a bug): fixed text, never the error's. */
+const call = async (fn: () => Promise<{ status: number; body: Record<string, unknown> }>) => {
+  try {
+    const r = await fn();
+    return json(r.status, r.body);
+  } catch {
+    return error(500, "internal", "the relay couldn't handle this request");
+  }
+};
+
 const sha256 = async (text: string): Promise<string> => {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -82,8 +92,7 @@ export default {
       const p = CreateRoomRequestSchema.safeParse(body);
       if (!p.success) return error(400, "bad_request", "invalid create request");
       const roomId = newId((n) => crypto.getRandomValues(new Uint8Array(n)), "r");
-      const r = await env.ROOM.getByName(roomId).create({ ...p.data, room_id: roomId });
-      return json(r.status, r.body);
+      return call(() => env.ROOM.getByName(roomId).create({ ...p.data, room_id: roomId }));
     }
     const m = ROOM_ROUTE.exec(url.pathname);
     if (m === null || !IdSchema.safeParse(m[1]).success) return NOT_FOUND();
@@ -92,8 +101,7 @@ export default {
       if (req.method !== "POST") return NOT_FOUND();
       const body = await readObject(req);
       if (body instanceof Response) return body;
-      const r = await stub.join(body);
-      return json(r.status, r.body);
+      return call(() => stub.join(body));
     }
     if (req.method !== "GET" || req.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
       return error(426, "bad_request", "this route takes a WebSocket upgrade");

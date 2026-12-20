@@ -16,6 +16,7 @@ import {
   type ApplyResult,
   apply,
   CLOSE,
+  type ClientFrame,
   type Command,
   CoreError,
   CreateRoomSchema,
@@ -44,6 +45,7 @@ import {
   type RoomEvent,
   RoomSettingsSchema,
   type RoomState,
+  SNAPSHOT_PART_UNITS,
   settingsHash,
   validCommandId,
 } from "@crewlatch/core";
@@ -60,6 +62,8 @@ export interface EngineOptions {
   retainEvents?: number;
   /** …and none older than this. */
   retainMs?: number;
+  /** UTF-16 units per stored snapshot part (a row is capped at 8 MB (R5)). */
+  snapshotPartUnits?: number;
   /** A resume further behind than this gets a snapshot instead of events. */
   maxWelcomeEvents?: number;
   /**
@@ -115,6 +119,11 @@ const errFrame = (code: ErrorCode, message: string, id?: string): string =>
       : { v: PROTOCOL_VERSION, kind: "err", id, code, message },
   );
 
+const openedAt = (c: Conn): number => {
+  const m = c.meta();
+  return m.phase === "closed" ? 0 : m.opened_at;
+};
+
 const usable = (i: InviteRow, at: number): boolean =>
   !i.revoked && i.uses_left > 0 && i.expires_at > at;
 
@@ -136,6 +145,9 @@ export class RoomEngine {
   /** The last frame from each socket (in memory; pings and attachments cover hibernation). */
   private readonly heard = new Map<string, number>();
   private readonly buckets = new Map<string, RateLimiter>();
+  /** Hellos waiting for their token's hash, per socket, and sockets that closed meanwhile. */
+  private readonly hellos = new Map<string, number>();
+  private readonly closedMidHello = new Set<string>();
 
   constructor(
     private readonly host: Host,
@@ -145,6 +157,7 @@ export class RoomEngine {
       snapshotEvery: opts.snapshotEvery ?? 500,
       retainEvents: opts.retainEvents ?? 10_000,
       retainMs: opts.retainMs ?? 7 * DAY_MS,
+      snapshotPartUnits: opts.snapshotPartUnits ?? SNAPSHOT_PART_UNITS,
       maxWelcomeEvents: opts.maxWelcomeEvents ?? 1_000,
       reconcileOnBoot: opts.reconcileOnBoot ?? true,
     };
@@ -173,6 +186,7 @@ export class RoomEngine {
 
   stats(): {
     rows_written: number;
+    rows_read: number;
     alarms_set: number;
     clock_step_back: number;
     seq: number;
@@ -180,6 +194,7 @@ export class RoomEngine {
   } {
     return {
       rows_written: this.host.store.rowsWritten(),
+      rows_read: this.host.store.rowsRead(),
       alarms_set: this.alarmsSet,
       clock_step_back: this.stepBacks,
       seq: this.s.seq,
@@ -187,12 +202,15 @@ export class RoomEngine {
     };
   }
 
-  /** Whether a new socket may be accepted; checked before the upgrade. */
+  /**
+   * Whether a new socket may be accepted; checked before the upgrade. Sockets
+   * that haven't said hello don't count against a newcomer: onOpen closes the
+   * oldest of them instead, so silent sockets can't lock a room.
+   */
   admit(): Admission {
     if (!this.exists()) return { ok: false, status: 404, message: "no such room" };
-    const conns = this.host.conns();
-    const unauthed = conns.filter((c) => c.meta().phase === "open").length;
-    if (conns.length >= LIMITS_RELAY.sockets || unauthed >= LIMITS_RELAY.unauthedSockets) {
+    const authed = this.host.conns().filter((c) => c.meta().phase === "authed").length;
+    if (authed + LIMITS_RELAY.unauthedSockets >= LIMITS_RELAY.sockets) {
       return { ok: false, status: 429, message: "too many connections" };
     }
     return { ok: true };
@@ -279,6 +297,9 @@ export class RoomEngine {
       const at = this.at(now);
       const inv = this.storage.inviteByHash(codeHash);
       if (inv === undefined || !usable(inv, at)) return INVITE_REFUSED;
+      // A revoked member's invites die with it (they are also marked at revocation).
+      const by = inv.created_by === undefined ? undefined : own(this.s.members, inv.created_by);
+      if (by === undefined || by.revoked) return INVITE_REFUSED;
       const r = this.run(
         SYSTEM,
         "member_join",
@@ -300,6 +321,15 @@ export class RoomEngine {
   async onOpen(conn: Conn): Promise<void> {
     await this.handle((now) => {
       conn.setMeta({ phase: "open", opened_at: now, failures: 0 });
+      const waiting = this.host
+        .conns()
+        .filter((c) => c.id !== conn.id && c.meta().phase === "open")
+        .sort((a, b) => openedAt(a) - openedAt(b) || (a.id < b.id ? -1 : 1));
+      // The oldest silent sockets make way: a client says hello at once.
+      const excess = Math.max(0, waiting.length - (LIMITS_RELAY.unauthedSockets - 1));
+      for (const c of waiting.slice(0, excess)) {
+        this.drop(c, CLOSE.timeout, "timeout", now);
+      }
     });
   }
 
@@ -311,6 +341,7 @@ export class RoomEngine {
   async onClose(conn: Conn, _code: number): Promise<void> {
     await this.handle((now) => {
       const m = conn.meta();
+      if (this.hellos.has(conn.id)) this.closedMidHello.add(conn.id);
       this.forget(conn);
       if (m.phase === "authed" && m.agent_id !== null && !this.hasSocket(m.agent_id, conn)) {
         this.system("agent_disconnect", { agent_id: m.agent_id }, now);
@@ -367,6 +398,8 @@ export class RoomEngine {
       return;
     }
     if (data === PING) {
+      // Hosts without auto-response (Node) see pings here: they count as life.
+      if (m.phase === "authed") this.heard.set(conn.id, now);
       this.out.send(conn, PONG);
       return;
     }
@@ -383,6 +416,20 @@ export class RoomEngine {
       return;
     }
     const f = p.frame;
+    try {
+      await this.client(conn, m, f, now);
+    } catch (e) {
+      // A failed commit was rolled back and its state never adopted, so the
+      // room is unchanged; the client hears so instead of waiting forever.
+      if (this.broken || e instanceof CoreError) throw e;
+      this.host.log("a frame failed; replied internal");
+      const id = f.kind === "cmd" ? f.id : undefined;
+      this.out.send(conn, errFrame("internal", "the relay couldn't handle this frame", id));
+    }
+  }
+
+  private async client(conn: Conn, m: ConnMeta, f: ClientFrame, now: number): Promise<void> {
+    if (m.phase === "closed") return;
     if (m.phase === "open") {
       if (f.kind !== "hello") this.failHello(conn, m, "bad_request", "send hello first");
       else await this.hello(conn, f, now);
@@ -419,8 +466,20 @@ export class RoomEngine {
   }
 
   private async hello(conn: Conn, f: HelloFrame, now: number): Promise<void> {
-    const tokenHash = await this.host.sha256(f.token);
-    // The section.
+    this.hellos.set(conn.id, (this.hellos.get(conn.id) ?? 0) + 1);
+    let tokenHash: string;
+    try {
+      tokenHash = await this.host.sha256(f.token);
+    } finally {
+      const left = (this.hellos.get(conn.id) ?? 1) - 1;
+      if (left === 0) this.hellos.delete(conn.id);
+      else this.hellos.set(conn.id, left);
+    }
+    // The section. A socket that closed while its token was hashed gets no agent.
+    if (this.closedMidHello.has(conn.id)) {
+      if (!this.hellos.has(conn.id)) this.closedMidHello.delete(conn.id);
+      return;
+    }
     const m = conn.meta();
     if (m.phase !== "open") {
       // Another hello on this socket finished first.
@@ -458,6 +517,9 @@ export class RoomEngine {
         this.drop(conn, CLOSE.full, "full", now);
         return;
       }
+      // Before this socket counts as authed: its welcome carries these events.
+      // And before the older socket goes: if the commit fails, nothing changed.
+      this.persist(r, null, now);
       // The agent's older socket is replaced: closed, without an offline blip.
       for (const c of this.authedConns()) {
         if (c.id !== conn.id && (c.meta() as Authed).agent_id === agentId) {
@@ -466,8 +528,6 @@ export class RoomEngine {
           this.out.close(c, CLOSE.replaced, "replaced");
         }
       }
-      // Before this socket counts as authed: its welcome carries these events.
-      this.persist(r, null, now);
       const res = r.outcome.result as { agent_id: string; name: string };
       agent = { id: res.agent_id, name: res.name };
     }
@@ -724,7 +784,18 @@ export class RoomEngine {
   /** Commits, adopts the new state, and fans the events out to every authed socket. */
   private persist(r: ApplyResult, idem: IdemWrite | null, now: number, extra?: () => void): void {
     if (r.events.length === 0 && idem === null && extra === undefined) return;
-    this.storage.commit(r.events, idem, r.state, this.at(now), extra);
+    const revoked = r.events.flatMap((e) =>
+      e.type === "member_revoked" ? [e.payload.member_id] : [],
+    );
+    const writes =
+      revoked.length === 0
+        ? extra
+        : () => {
+            extra?.();
+            // In the same commit: a revoked member's invites must not outlive it.
+            for (const id of revoked) this.storage.revokeInvitesBy(id);
+          };
+    this.storage.commit(r.events, idem, r.state, this.at(now), writes);
     this.s = r.state;
     if (r.events.length === 0) return;
     const conns = this.authedConns();
@@ -804,8 +875,19 @@ export class RoomEngine {
   private rearm(now: number): void {
     let target = nextDeadline(this.s);
     if (target !== null && target <= now) target = now + LIMITS_RELAY.alarmFloorMs;
-    if (this.host.conns().length > 0) {
+    const conns = this.host.conns();
+    if (conns.length > 0) {
       target = Math.min(target ?? Number.POSITIVE_INFINITY, now + LIMITS_RELAY.sweepMs);
+    }
+    for (const c of conns) {
+      // A socket that hasn't said hello is closed just after its 10 s.
+      const m = c.meta();
+      if (m.phase === "open") {
+        target = Math.min(
+          target ?? Number.POSITIVE_INFINITY,
+          m.opened_at + LIMITS_RELAY.helloMs + 1,
+        );
+      }
     }
     if (target === null) return;
     if (this.armedAt !== null && this.armedAt > now && this.armedAt <= target) return;

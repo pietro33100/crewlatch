@@ -130,11 +130,15 @@ describe("snapshot, tail and retention", () => {
     for (let i = 0; i < 25; i++) {
       await r.ok(conn, "settings_update", { settings: { lease_ttl_min: 10 + i } });
     }
-    const [snap] = r.store.exec("SELECT seq, state_json FROM snapshot");
+    const [snap] = r.store.exec("SELECT seq FROM snapshot");
+    const json = r.store
+      .exec("SELECT data FROM snapshot_parts ORDER BY n")
+      .map((p) => String(p.data))
+      .join("");
     expect(Number(snap?.seq)).toBeGreaterThanOrEqual(r.engine.state.seq - 10);
     const fromSnap = replay(
       logEvents(r).filter((e) => e.seq > Number(snap?.seq)),
-      JSON.parse(String(snap?.state_json)) as RoomState,
+      JSON.parse(json) as RoomState,
     );
     expect(plain(fromSnap)).toEqual(plain(r.engine.state));
     r.restart({ keepSockets: true });
