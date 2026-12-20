@@ -241,7 +241,7 @@ This is as spec §9, with these clarifications:
   - 50 agents, 500 tasks and 2,000 leases per room;
   - message text ≤ 500 chars and summary ≤ 1,000;
   - 20 commands per second per connection, with a burst of 40;
-  - 256 sockets per room, at most 32 of them before `hello`; 100 usable invites.
+  - 256 sockets per room, at most 32 of them before `hello` (a newcomer closes the oldest); 100 usable invites.
 
 ## 10. Core engine, tasks and planning (Phases 1 and 5)
 - **State** holds settings, members, agents, tasks, leases, messages (a ring of the last 1,000), contracts, slot, `seq` and `paused`.
@@ -273,13 +273,13 @@ This is as spec §9, with these clarifications:
 ## 11. Storage (ADR 0004)
 Both relays share one schema, kept in `core` as SQL strings (`packages/core/src/sql.ts`):
 - `events(seq INTEGER PRIMARY KEY, at, type, payload_json)`
-- `snapshot(id=1, seq, at, state_json)`, rewritten every 500 events
+- `snapshot(id=1, seq, at, parts)` and `snapshot_parts(n, data)`, rewritten every 500 events; the state's JSON in parts of at most 1.5 MB, since a Durable Object row is capped at 8 MB (R5)
 - `idem(key, canon, outcome_json, at)`: the key is `m:<member>|<cmd id>` (or `system|…`), and `canon` is the SHA-256 of the canonical command
 - `tokens(hash, member_id, created_at)`: members themselves live in room state
 - `invites(id, hash, role, expires_at, uses_left, revoked, created_at, created_by)`
 - `meta(key, value)`: the schema version
 
-Text-keyed tables are `WITHOUT ROWID`, so an insert is one billed row, not two. A room's tables are created by its first commit, so probing an unknown room writes nothing. The snapshot's transaction also prunes events (beyond 10,000 or 7 days), idem rows older than 24 h, and dead invites.
+Text-keyed tables are `WITHOUT ROWID`, so an insert is one billed row, not two. A room's tables are created by its first commit, so probing an unknown room writes nothing. The snapshot's transaction also prunes events (beyond 10,000 or 7 days, by key range) and dead invites. Idem rows older than 24 h are pruned once a day, since that delete scans the table and rows read are billed too.
 
 Rooms boot from the snapshot plus the tail of the log. Events below the snapshot's `seq` may be pruned. So invariant 5, "replay from empty reproduces state", is checked over the full log in core tests and over snapshot-plus-tail in the relays. The DO uses no secondary indexes beyond primary keys, because index rows are billed as rows written (F32).
 

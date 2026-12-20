@@ -9,7 +9,7 @@ Per §15 Q5 this is the spec's Phase 7 relay, built first. It meets the spec's P
 **Built:**
 - **`packages/core` additions** (pure; tests first):
   - `protocol.ts`: zod schemas for the v1 frames (`hello`, `welcome`, `cmd`, `ack`, `err`, `evt`, `part`), the exact ping/pong texts, close codes, frame limits (A15), `chunkFrame`, `settingsHash`, the relay's HTTP bodies and its invite commands;
-  - `sql.ts`: the relay schema shared with Phase 7 (`events`, `snapshot`, `idem`, `tokens`, `invites`, `meta`), text-keyed tables `WITHOUT ROWID`.
+  - `sql.ts`: the relay schema shared with Phase 7 (`events`, `snapshot`, `snapshot_parts`, `idem`, `tokens`, `invites`, `meta`), text-keyed tables `WITHOUT ROWID`, and `splitText` (snapshot parts that never split a surrogate pair).
 - **`packages/relay-cloudflare`** (about 1,600 lines in `src/`; the only runtime dependency is `@crewlatch/core`):
   - `src/engine/`: one room's relay logic, host-neutral, for reuse by the Phase 7 Node relay: storage and boot, sessions, auth and invites, limits, the outbox, alarms, reconcile.
   - `src/room.ts`: the `Room` Durable Object (Hibernation API, SQLite, `ctx.storage.sync()` before any frame that reports a commit).
@@ -20,7 +20,7 @@ Per §15 Q5 this is the spec's Phase 7 relay, built first. It meets the spec's P
 
 **How the relay gets the time:** `Room.now()` returns `Date.now()`, read once per inbound event before any `await`, so production's frozen clock and local workerd's running one behave alike. Core clamps it to the room's last event time, which is persisted, so a host with a clock behind can't revive an expired lease; step-backs are counted. Tests inject a manual clock: on Node through `Host.now`, on workerd through `TestRoom`, which shares the test's isolate, and fire alarms with `runDurableObjectAlarm`. The production `Room` is also tested on the real clock.
 
-**Tests:** 327 in 35 files (core 237 in 22, relay on Node 67 in 8, relay on workerd 23 in 5); about 2,400 lines of relay tests.
+**Tests:** 345 in 36 files (core 239 in 22, relay on Node 80 in 9, relay on workerd 26 in 5).
 - **Acceptance, on workerd:**
   - 50 agents claim one task at once: one ack, 49 `conflict`, everyone sees one `task_claimed`;
   - overlapping exclusive leases race: one winner;
@@ -28,11 +28,13 @@ Per §15 Q5 this is the spec's Phase 7 relay, built first. It meets the spec's P
   - abandonment at the grace period and not 1 ms before;
   - a restart mid-stream: acked work and idem rows survive, retries get the stored outcomes, snapshot plus tail equals live state;
   - an agent whose socket a restart dropped goes offline at the next event; hibernation keeps sockets and identities.
+- **A state over 9 MB** (375 tasks at core's field limits) is stored in parts; commands, a restart and a resume keep working on workerd.
 - **A15 limits**, on Node and workerd: 16,384 bytes before hello reach the parser and 16,385 close 1009; after hello 1,048,576 are accepted and 1,048,577 are refused with the socket kept; a failed hello keeps the 16 KiB cap; a 1.5 MB snapshot arrives as parts and equals live state.
 - **Differential test:** core's random walks run through both `execute()` and the engine's command path, with restarts, snapshots, pruning and clock step-backs; outcomes and states must match after every step. At `FC_NUM_RUNS=2000`: 4,974 restarts, 732 replays, 762 conflicts and 309 step-backs, with snapshots and pruning in every run. This carries core's §6 invariant proofs over to the relay.
-- **Cost test:** rows written and `setAlarm` calls per operation, which fail if they grow.
-- Coverage: core 99.9% lines, the engine 96.35% lines (both have a 90% threshold). Clean at `FC_NUM_RUNS=2000` (28 s for the whole suite).
-- **Teeth check:** ten planted bugs, each caught by the named test and reverted: idem rows not persisted, no reconcile at boot, the clock read twice per event, state booted without `state.clock`, no pre-hello cap, frames sent before `durable()`, no re-arm after a tick, no `evt` to the sender, an agent id reused across members, fan-out in the wrong order.
+- **Cost test:** rows written, rows read and `setAlarm` calls for every operation in the cost note, pinned exactly, plus the snapshot's cost and the reads of a wake from hibernation.
+- Coverage (lines): core 99.9%, the engine 97.15%, the Durable Object adapter 93.5%, the Worker 96.9%, all under 90% thresholds. v8 coverage turned out to reach into workerd (R6 corrected). Clean at `FC_NUM_RUNS=2000`.
+- The workerd test files run one at a time: restarts use `abortAllDurableObjects`, which resets every Durable Object in the runtime, and that made a parallel file flaky about 1 run in 8 (10 clean runs since).
+- **Teeth check** (before the review): ten planted bugs, each caught by the named test and reverted: idem rows not persisted, no reconcile at boot, the clock read twice per event, state booted without `state.clock`, no pre-hello cap, frames sent before `durable()`, no re-arm after a tick, no `evt` to the sender, an agent id reused across members, fan-out in the wrong order.
 - **Smoke test against `wrangler dev`:** create (refused without the secret), join by invite, two agents race for one task (one ack, one conflict), wrangler killed and started again on the same state, both resume from `last_seq` with nothing lost and their agent ids kept, and the winner's retried claim returns the stored outcome. All passed.
 
 **Measured** (macOS, Node 24.18, `wrangler dev --local`, 50 agents + 1 CLI, 200 rounds):
@@ -43,7 +45,24 @@ Per §15 Q5 this is the spec's Phase 7 relay, built first. It meets the spec's P
 | command → each agent's `evt` | 7.4 ms | 13.8 ms | < 200 ms |
 | command → the last agent's `evt` | 9.5 ms | 15.3 ms | |
 
-These are local: production adds the network round trip. Rows written: 2 per state-changing command, 0 per retry, 1 per refusal, 0 rows (plus one `setAlarm`) per idle liveness sweep. A 48-hour, four-agent hackathon at one command per agent per 30 s fits the Workers Free plan; heavy use (one per 10 s) needs Paid, which is $5 with no overage (`docs/cost-cloudflare.md`).
+These are local: production adds the network round trip. Rows written: 2 per state-changing command, 0 per retry, 1 per refusal, 0 rows (plus one `setAlarm`) per idle liveness sweep. Rows read: 1 per command, and 12 plus one per event since the last snapshot each time the room wakes from hibernation. A 48-hour, four-agent hackathon at one command per agent per 30 s fits the Workers Free plan (about half its rows written, under a fifth of its rows read); heavy use (one per 10 s) needs Paid, which is $5 with no overage (`docs/cost-cloudflare.md`). The command rates are assumptions until Phase 3 agents run.
+
+**Review** (a fresh reviewer subagent, against the acceptance criteria): every criterion passed, with two blockers and several smaller problems. Each fix has a regression test written first (`test/node/hardening.test.ts`; 11 of its 13 tests failed before the fixes):
+- **Blocker: a revoked admin's invites kept working.** A revoked admin could rejoin through an admin invite made earlier and revoke the others. Now `member_revoke`'s commit revokes that member's invites, and `join` refuses an invite whose creator is revoked.
+- **Blocker: a snapshot over the 8 MB row limit wedged the room.** Core's limits allow a 14 MB state; once its snapshot fell due, every commit threw `SQLITE_TOOBIG`, forever. Snapshots are now stored in parts of at most 1.5 MB, and a 9 MB room round-trips on workerd.
+- A failed commit left the client waiting forever. It now gets `err internal` with a fixed message (and the Worker a fixed 500), and nothing changes.
+- 32 silent sockets could lock a room for anyone who knows its id. Now a newcomer closes the oldest waiting socket, and the alarm closes a socket exactly at its 10 s hello deadline.
+- A socket closing while its hello was being checked left its agent online forever. Seen on the Node host only; now covered.
+- Pruning scanned whole tables, and `MIN` with `MAX` scanned the log on every resume, all billed as rows read. Pruning now reads by key range, the log floor is a `MIN` lookup, and idem rows are pruned once a day (which also stops refusals piling up without snapshots). Rows read are now measured.
+- The engine's own ping branch didn't count as hearing from a socket (Phase 7 hosts). Also: a reconnect now commits before closing the agent's older socket.
+- Weak tests strengthened:
+  - the unset-secret test really sends a valid bearer;
+  - the restart test checks every in-flight reply against its retry, and the booted state against the pre-restart state;
+  - the abandonment test follows the alarms the room actually arms;
+  - the 100-invite cap is tested;
+  - `SimAgent` rejects a stale snapshot.
+- Doc fixes: R6's coverage note and canary references, the deploy guide's undefined `$SECRET`, close code 1000 (clients send it, the relay doesn't), and "non-core" errors in the alarm (it catches all).
+- **Tests changed to the new behaviour** (not weakened): "refuses the 33rd unauthenticated socket" became "a 33rd closes the oldest"; two alarm tests now expect the hello deadline to come first; two snapshot readers read parts; the cost test was rewritten to pin every row of the note.
 
 **Found and fixed along the way:**
 - A TEXT primary key in a rowid table costs 2 rows written per insert (measured): the text-keyed tables are now `WITHOUT ROWID`, which brought a command from 3 rows to 2.
@@ -134,6 +153,9 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - Room creation needs the relay's create secret and fails closed without one.
   - A15: 16 KiB inbound frames until hello succeeds (larger closes 1009), 1 MiB after (larger is refused, the socket stays open), outbound frames over 1 MiB as parts.
 
+## Needs your decision
+- **Snapshot interval.** ADRs 0003 and 0004 fix a snapshot every 500 events. Each wake from hibernation reads 12 rows plus the events since the snapshot: 262 on average at 500, 62 at 100. Snapshots every 100 would cost about 1.6 more rows written per 100 events (under 1%). Both fit the Free plan for one room; 100 leaves more headroom for rows read. Recommendation: 100.
+
 ## Next
 1. **Push `phase-2` and run CI** (needs your OK). It is the first run of the workerd tests on Windows and Node 26.
 2. Phase 3, the local agent process and the CLI, starting in plan mode. From Phase 2 it inherits:
@@ -148,7 +170,8 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **`gh` lives in `/opt/homebrew/bin`**, which isn't on the PATH of agent shells; call it by full path. Pushes use `gh auth git-credential` as a one-off helper, so the global git config stays unchanged.
 - **`rebase_needed` covers lease overlap only.** Overlap with other agents' branches needs git, and comes in Phase 6.
 - **The clock is clamped only backwards.** A relay clock that jumps forward expires leases, the slot and abandonment early in real time; that is safe for invariant 2 but surprising. Workers have no monotonic clock that survives a move to another host, so a forward jump can't be detected; it shows up later as a counted step-back.
-- **Hello timeout granularity:** the liveness sweep runs every 2 minutes while sockets are open, so a socket that never says hello can live for about 2 min 10 s, not 10 s. At most 32 such sockets per room.
+- **Room state has no byte budget.** Core's per-field limits allow a state of tens of MB (500 full tasks are about 14 MB; 2,000 leases of 50 long patterns could add about 50 MB), against a Durable Object's 128 MB of memory. Storage now copes (snapshot parts), but memory doesn't have a bound. A total-size cap would change the spec's limits, so it is a Phase 8 amendment candidate.
+- **Unauthenticated traffic still costs something.** Anyone who knows a room id (it is in the committed `.crewlatch.json`) can open sockets and send frames. Each costs a billed request, and the runtime accepts messages of up to 32 MiB before the relay's 16 KiB check sees them (unconfirmed whether that can exhaust memory). Cloudflare-level rate limiting is outside Crewlatch.
 - **Untestable locally:** production's frozen clock (the read-once rule is what makes local tests representative) and whether the output gate covers `ws.send` (the relay awaits `storage.sync()` before any frame that reports a commit, so it doesn't rely on it).
 - **The cost figures assume** production counts rows written as local workerd reports them (UNDOCUMENTED), and that auto-answered pings may be billed as incoming messages.
 - **Workerd tests on Windows** have not run yet; CI will run them on the first approved push.

@@ -22,7 +22,7 @@
 - Idempotency: `(member, cmd.id)` is unique for 24 h. A retry with the same type and payload gets the original `ack` or `err`. A retry with the same id and a different payload gets `err{code:"idempotency_conflict"}`, and nothing is applied (ADR 0009).
 - `agent_id` comes from the local `sessions.json` (ADR 0006). The relay re-attaches the connection to that agent **only if the agent belongs to the token's member**. Otherwise it creates a new agent. Claude Code session ids never leave the machine; they change on `/clear` and fork, so they can't be the identity anyway.
 - Liveness: WebSocket close events, plus the ping above. On Cloudflare the runtime answers the ping itself, without waking the room, and the relay's alarm checks when it last did (DESIGN §9, ADR 0010); the DO can't observe RFC 6455 pings. It replaces nothing the spec counts as a chatty application heartbeat: one tiny frame per 30 s per socket, never stored.
-- Close codes (ADR 0010): 1000, 1002 protocol, 1003 binary, 1009 too large, 4401 unauthorized, 4403 revoked, 4408 timeout, 4409 replaced, 4429 full.
+- Close codes (ADR 0010): clients close with 1000; the relay sends 1002 protocol, 1003 binary, 1009 too large, 4401 unauthorized, 4403 revoked, 4408 timeout, 4409 replaced and 4429 full.
 - Every frame is validated with zod on both ends. The schemas live in `core`.
 - Agent-agnostic: nothing in the protocol is specific to Claude Code. `cc_version` is an optional label.
 

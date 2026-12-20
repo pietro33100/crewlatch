@@ -11,7 +11,7 @@
 - **A DO can move hosts (doc).** "the `alarm()` handler may be re-instantiated on another machine" (Alarms). "Cloudflare can also reschedule Workers across physical machines" (security model). Nothing is said about clock values across a move.
 - **UNDOCUMENTED:** whether `Date.now()` is NTP-disciplined, whether an alarm can fire early, and what `setAlarm` does with a past time.
   - The relay re-arms after every tick, and a `tick` with nothing due emits nothing.
-  - (local) A far-future `setAlarm` (2031) is kept, and `runDurableObjectAlarm` fires it (`test/workerd/canary.test.ts`).
+  - (local) A far-future `setAlarm` (2031) is kept, and `runDurableObjectAlarm` fires it. First checked by a canary test in step 1 (since deleted); `test/workerd/time.test.ts` and the acceptance suite rely on it now.
 
 ## Durability and output
 - **Output gates (doc):** "hold outgoing network messages (responses, fetch requests) until pending storage writes complete" (Rules of Durable Objects). **UNDOCUMENTED:** whether `ws.send()` counts.
@@ -37,11 +37,13 @@
 - The plugin: `cloudflareTest({ wrangler: { configPath } })` in a `defineProject`, listed in the root `test.projects` next to plain Node projects.
   - (local) Core (Node), the relay engine (Node) and workerd run in one `vitest run`.
 - **The same isolate:** "The `main` Worker runs in the same isolate/context as tests".
-  - (local) `TestRoom extends Room`, with `now()` reading a test module, sees the value the test sets (canary). That is how tests control the relay's clock.
+  - (local) `TestRoom extends Room`, with `now()` reading a test module, sees the value the test sets (first checked by the step-1 canary, since deleted; now by `test/workerd/time.test.ts`, whose events carry the test clock's time). That is how tests control the relay's clock.
 - **Fake timers:** "Advancing fake time does not trigger Durable Object alarms". Use `runDurableObjectAlarm(stub)`, which runs and removes the alarm and returns a boolean. The relay tests don't fake timers.
 - **Coverage:** "Native code coverage via V8 is not supported" inside workerd.
-  - (local) `vitest run --coverage` with v8 still succeeds with the workerd project in it, and code run in workerd is simply not measured. Engine coverage therefore comes from the Node project.
+  - (local) `vitest run --coverage` with v8 succeeds with the workerd project in it.
+  - **Correction (2026-12-20, found in review):** the step-1 note said code run in workerd isn't measured. It is: `test:cov` reports `src/room.ts` and `src/index.ts` (93.5% and 96.9% lines), which import `cloudflare:workers` and so run only in workerd. With plugin 1.13.0, v8 coverage reaches into workerd despite the docs' sentence. Both files are now under the 90% threshold.
 - `evictDurableObject(stub, { webSockets: "close" | "hibernate" })` defaults to hibernate. `abortAllDurableObjects()` "does not delete persisted data". Storage is isolated per test file, not per test.
+  - `abortAllDurableObjects()` "Resets all Durable Object instances", across test files. (local) With files in parallel, a restart in one file occasionally reset another file's room mid-test (about 1 run in 8: a client's close was never answered). The workerd project runs files one at a time (`fileParallelism: false`); 10 runs since, no failure.
 - (local) `exports.default.fetch(url, { headers: { Upgrade: "websocket" } })` returns a `webSocket` that the test `accept()`s. The upgrade goes through the real Worker routing.
 
 ## Install
@@ -65,4 +67,10 @@
   - `--local` "Run[s] locally with remote bindings disabled". With `--ip 127.0.0.1`, `lsof` shows every listener on 127.0.0.1: the relay port, the inspector on 9229, and five ephemeral internal ports (node and workerd).
   - The startup banner runs an npm update check (`fetchLatestNpmVersion`); `WRANGLER_HIDE_BANNER=true` skips both, and `WRANGLER_SEND_METRICS=false` keeps metrics off.
   - When it detects an AI agent, the banner also prints a recommendation to install another CLI. The scripts hide the banner; nothing here acts on it.
+- **Row size (local).** A 14 MB value makes `sql.exec` throw `string or blob too big: SQLITE_TOOBIG` (found by the review on `wrangler dev`; R5 gives the limit as 8 MB per string or row). Snapshots are now stored in parts of at most 1.5 MB, and a state over 9 MB round-trips on workerd (`test/workerd/limits.test.ts`).
+- **Rows read (local, `cursor.rowsRead`, `test/workerd/cost.test.ts`).**
+  - A primary-key lookup that finds nothing reads 0; one that finds a row reads 1.
+  - Waking from hibernation (the constructor boots) reads 12 rows plus one per event since the snapshot: `sqlite_master`, two `meta` rows, the snapshot row and its part.
+  - A snapshot commit reads about 7 rows plus the events it prunes.
+  - SQLite 3.53 (`node:sqlite`, `EXPLAIN QUERY PLAN`): `SELECT MIN(seq)` alone is a b-tree lookup (`SEARCH`); `MIN(seq), MAX(seq)` together is a full `SCAN`.
 - **Latency (local, `bench/latency.ts`, macOS, 50 agents + 1 CLI, 200 rounds):** command → ack p50 8.9 ms, p99 14.7 ms; command → each agent's `evt` p50 7.4 ms, p99 13.8 ms; to the last agent p50 9.5 ms, p99 15.3 ms. Production adds the network round trip.

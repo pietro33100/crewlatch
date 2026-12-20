@@ -37,7 +37,7 @@ pnpm --filter @crewlatch/relay-cloudflare dev     # the relay on 127.0.0.1:8787 
 pnpm --filter @crewlatch/relay-cloudflare smoke   # end-to-end check against its own wrangler dev
 pnpm --filter @crewlatch/relay-cloudflare bench   # latency p50/p99, 50 agents
 ```
-`pnpm test` runs three vitest projects: `core`, `relay-node` (the relay engine on `node:sqlite`, with coverage) and `relay-workerd` (the Worker and Durable Object on workerd; no v8 coverage there). The dev relay's create secret is in `packages/relay-cloudflare/.dev.vars` (git-ignored, made on first run). Nothing here talks to a Cloudflare account; deploying is in `docs/deploy-cloudflare.md` and needs your OK.
+`pnpm test` runs three vitest projects: `core`, `relay-node` (the relay engine on `node:sqlite`, with coverage) and `relay-workerd` (the Worker and Durable Object on workerd, one test file at a time; v8 coverage works there too). The dev relay's create secret is in `packages/relay-cloudflare/.dev.vars` (git-ignored, made on first run). Nothing here talks to a Cloudflare account; deploying is in `docs/deploy-cloudflare.md` and needs your OK.
 A property-test failure prints a seed and path. Replay it by passing `{ seed, path }` to `fc.assert` in that test.
 fast-check 5's `fc.assert` returns a Promise: always `await` it (Biome's noFloatingPromises enforces this).
 

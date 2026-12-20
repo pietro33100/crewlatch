@@ -31,6 +31,7 @@ All commands run from the repository root.
 5. **Check it:**
    ```sh
    RELAY=https://crewlatch-relay.<your-subdomain>.workers.dev
+   read -rs SECRET    # paste the create secret; it isn't echoed or kept in shell history
    curl -s -X POST "$RELAY/v1/rooms" -d '{"admin_name":"Ada"}'          # 403: no secret
    curl -s -X POST "$RELAY/v1/rooms" -H "Authorization: Bearer $SECRET" \
         -H "Content-Type: application/json" -d '{"admin_name":"Ada"}'   # 201: a room, a token, an invite
