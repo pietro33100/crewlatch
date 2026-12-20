@@ -33,7 +33,11 @@ pnpm typecheck           # tsc --noEmit in every package
 pnpm test                # vitest, all packages
 pnpm test:cov            # with coverage; core must stay >= 90% lines
 FC_NUM_RUNS=2000 pnpm test   # more property-test runs
+pnpm --filter @crewlatch/relay-cloudflare dev     # the relay on 127.0.0.1:8787 (wrangler dev --local)
+pnpm --filter @crewlatch/relay-cloudflare smoke   # end-to-end check against its own wrangler dev
+pnpm --filter @crewlatch/relay-cloudflare bench   # latency p50/p99, 50 agents
 ```
+`pnpm test` runs three vitest projects: `core`, `relay-node` (the relay engine on `node:sqlite`, with coverage) and `relay-workerd` (the Worker and Durable Object on workerd; no v8 coverage there). The dev relay's create secret is in `packages/relay-cloudflare/.dev.vars` (git-ignored, made on first run). Nothing here talks to a Cloudflare account; deploying is in `docs/deploy-cloudflare.md` and needs your OK.
 A property-test failure prints a seed and path. Replay it by passing `{ seed, path }` to `fc.assert` in that test.
 fast-check 5's `fc.assert` returns a Promise: always `await` it (Biome's noFloatingPromises enforces this).
 
@@ -52,13 +56,24 @@ packages/core/       pure room engine (Phase 1; semantics in ADR 0009)
   src/scheduler.ts   claim_task with no id
   src/queries.ts     checkEdit (the gate and guard), nextDeadline (relay alarm)
   src/replay.ts      replay(events, from?)
+  src/protocol.ts    protocol v1 frames, close codes, frame limits (A15), relay HTTP bodies
+  src/sql.ts         the relay schema and statements shared by both relays
   test/              property tests per invariant (test/invariants/) + examples
                      arb.ts = walk generator, check.ts = invariant checkers,
                      walk-coverage.test.ts fails if the walks get shallow
+packages/relay-cloudflare/   Cloudflare relay (Phase 2; ADR 0010)
+  src/engine/        one room's relay logic, host-neutral (Host interface; reused in Phase 7)
+  src/room.ts        the Room Durable Object: Hibernation API + SQLite adapter, now() seam
+  src/index.ts       the Worker: POST /v1/rooms, POST /v1/rooms/:room/join, GET /v1/rooms/:room/ws
+  scripts/           dev (wrangler dev --local), smoke, a minimal client
+  bench/latency.ts   round trip and fan-out against wrangler dev
+  test/node/         engine tests + the differential test against core's walks
+  test/workerd/      acceptance, http, limits, time, cost (@cloudflare/vitest-plugin)
+  test/harness/      SimAgent and RelayTarget, shared with Phase 7's Node relay
 spikes/              Phase 0 throwaway experiments (not product code)
 docs/                spec, design, ADRs, research
 ```
-Planned packages: relay-cloudflare (Phase 2, Cloudflare first per §15 Q5), local and plugin (Phases 3–4), cli, and relay-node (Phase 7).
+Planned packages: local and plugin (Phases 3–4), cli, and relay-node (Phase 7, reusing `relay-cloudflare/src/engine`).
 
 ## Conventions
 - TypeScript strict, ESM, Node ≥ 24.15. CI runs Ubuntu and Windows on Node 24 and 26.

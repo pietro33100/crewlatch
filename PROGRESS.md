@@ -1,7 +1,55 @@
 # Progress
 
 ## Current phase
-**Phase 1: monorepo and core engine. Complete, and CI is green.** The code is in the private GitHub repo `pietro33100/crewlatch`, on branches `phase-0` and `phase-1`; `main` is fast-forwarded to `phase-1`. Phase 2, the Cloudflare relay, has not started. It begins in plan mode in a new session.
+**Phase 2: the Cloudflare Durable Object relay. Built and tested locally, on branch `phase-2` (local only, not pushed).** Phase 1 is complete and its CI is green; `main` is at `phase-1`. Nothing has been deployed and no Cloudflare resources exist.
+
+## Phase 2 (2026-12-20)
+Per §15 Q5 this is the spec's Phase 7 relay, built first. It meets the spec's Phase 2 acceptance criteria on workerd, locally, with no Cloudflare account. ADR 0010 records the design.
+
+**Built:**
+- **`packages/core` additions** (pure; tests first):
+  - `protocol.ts`: zod schemas for the v1 frames (`hello`, `welcome`, `cmd`, `ack`, `err`, `evt`, `part`), the exact ping/pong texts, close codes, frame limits (A15), `chunkFrame`, `settingsHash`, the relay's HTTP bodies and its invite commands;
+  - `sql.ts`: the relay schema shared with Phase 7 (`events`, `snapshot`, `idem`, `tokens`, `invites`, `meta`), text-keyed tables `WITHOUT ROWID`.
+- **`packages/relay-cloudflare`** (about 1,600 lines in `src/`; the only runtime dependency is `@crewlatch/core`):
+  - `src/engine/`: one room's relay logic, host-neutral, for reuse by the Phase 7 Node relay: storage and boot, sessions, auth and invites, limits, the outbox, alarms, reconcile.
+  - `src/room.ts`: the `Room` Durable Object (Hibernation API, SQLite, `ctx.storage.sync()` before any frame that reports a commit).
+  - `src/index.ts`: the Worker: `POST /v1/rooms` (needs `ROOM_CREATE_SECRET`, fails closed), `POST /v1/rooms/:room/join`, `GET /v1/rooms/:room/ws`.
+  - `scripts/dev.ts` (`pnpm --filter @crewlatch/relay-cloudflare dev`), `scripts/smoke.ts` (`… smoke`), `bench/latency.ts` (`… bench`).
+- **Dev dependencies:** wrangler 4.176.0, @cloudflare/vitest-plugin 1.13.0 (workerd 1.20261216.1), fast-check 5.0.1. Justified in ADR 0010.
+- **Docs:** ADR 0010; A15; ADR 0005, DESIGN §9 and §11 updated; `docs/research/R6-relay.md` (verified facts, with versions); `docs/cost-cloudflare.md`; `docs/deploy-cloudflare.md` (a guide, not run).
+
+**How the relay gets the time:** `Room.now()` returns `Date.now()`, read once per inbound event before any `await`, so production's frozen clock and local workerd's running one behave alike. Core clamps it to the room's last event time, which is persisted, so a host with a clock behind can't revive an expired lease; step-backs are counted. Tests inject a manual clock: on Node through `Host.now`, on workerd through `TestRoom`, which shares the test's isolate, and fire alarms with `runDurableObjectAlarm`. The production `Room` is also tested on the real clock.
+
+**Tests:** 327 in 35 files (core 237 in 22, relay on Node 67 in 8, relay on workerd 23 in 5); about 2,400 lines of relay tests.
+- **Acceptance, on workerd:**
+  - 50 agents claim one task at once: one ack, 49 `conflict`, everyone sees one `task_claimed`;
+  - overlapping exclusive leases race: one winner;
+  - resume from `last_seq` with no loss or duplicate, in events mode and in snapshot mode (below the log floor);
+  - abandonment at the grace period and not 1 ms before;
+  - a restart mid-stream: acked work and idem rows survive, retries get the stored outcomes, snapshot plus tail equals live state;
+  - an agent whose socket a restart dropped goes offline at the next event; hibernation keeps sockets and identities.
+- **A15 limits**, on Node and workerd: 16,384 bytes before hello reach the parser and 16,385 close 1009; after hello 1,048,576 are accepted and 1,048,577 are refused with the socket kept; a failed hello keeps the 16 KiB cap; a 1.5 MB snapshot arrives as parts and equals live state.
+- **Differential test:** core's random walks run through both `execute()` and the engine's command path, with restarts, snapshots, pruning and clock step-backs; outcomes and states must match after every step. At `FC_NUM_RUNS=2000`: 4,974 restarts, 732 replays, 762 conflicts and 309 step-backs, with snapshots and pruning in every run. This carries core's §6 invariant proofs over to the relay.
+- **Cost test:** rows written and `setAlarm` calls per operation, which fail if they grow.
+- Coverage: core 99.9% lines, the engine 96.35% lines (both have a 90% threshold). Clean at `FC_NUM_RUNS=2000` (28 s for the whole suite).
+- **Teeth check:** ten planted bugs, each caught by the named test and reverted: idem rows not persisted, no reconcile at boot, the clock read twice per event, state booted without `state.clock`, no pre-hello cap, frames sent before `durable()`, no re-arm after a tick, no `evt` to the sender, an agent id reused across members, fan-out in the wrong order.
+- **Smoke test against `wrangler dev`:** create (refused without the secret), join by invite, two agents race for one task (one ack, one conflict), wrangler killed and started again on the same state, both resume from `last_seq` with nothing lost and their agent ids kept, and the winner's retried claim returns the stored outcome. All passed.
+
+**Measured** (macOS, Node 24.18, `wrangler dev --local`, 50 agents + 1 CLI, 200 rounds):
+
+| | p50 | p99 | §3 budget (p50) |
+|---|---|---|---|
+| command → ack | 8.9 ms | 14.7 ms | < 150 ms |
+| command → each agent's `evt` | 7.4 ms | 13.8 ms | < 200 ms |
+| command → the last agent's `evt` | 9.5 ms | 15.3 ms | |
+
+These are local: production adds the network round trip. Rows written: 2 per state-changing command, 0 per retry, 1 per refusal, 0 rows (plus one `setAlarm`) per idle liveness sweep. A 48-hour, four-agent hackathon at one command per agent per 30 s fits the Workers Free plan; heavy use (one per 10 s) needs Paid, which is $5 with no overage (`docs/cost-cloudflare.md`).
+
+**Found and fixed along the way:**
+- A TEXT primary key in a rowid table costs 2 rows written per insert (measured): the text-keyed tables are now `WITHOUT ROWID`, which brought a command from 3 rows to 2.
+- Command ids collided in the bench because every client shared the admin's token; idempotency is per member, so ids must be unique per member (see Next).
+- wrangler's banner runs an npm update check; the scripts set `WRANGLER_HIDE_BANNER=true` and `WRANGLER_SEND_METRICS=false`.
+- A flaky core property test (the generated input could be a substring of a fixed message) now asserts the message is one of the fixed set, which is stronger.
 
 ## Phase 1 (2026-12-19)
 **Built:**
@@ -67,7 +115,7 @@
 
 Recorded rather than changed: the idempotency key has no agent in it (ADR 0005), so agents of one member must not reuse ids; they send uuid v4. `contract_subscribe` is agent-only (DESIGN §9 corrected), the scheduler's "unblocks" count and the full limits list are now in ADR 0009, and update and bounce notes go up to 1,000 as ADR 0009 says.
 
-## Decisions (2026-12-19)
+## Decisions
 - **§15 answers:**
   - Q1: **Crewlatch**, renamed from AgentRoom (DESIGN §16).
   - Q2: Apache-2.0.
@@ -81,24 +129,30 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **A14 (2026-12-20):** `[ ]` and `( )` are literal in lease patterns, for route files such as `app/[id]`, `[...slug]` and `(group)`. `{ }` are refused, with an error that asks for one pattern per path. `*`, `?` and `!` stay refused. A refused pattern's error now names the parser's reason, from a fixed list.
 - **GitHub (2026-12-20):** a private repo, `pietro33100/crewlatch`. Before the first push, the history was scanned (no secrets, tokens, session ids, logs or home paths), `.gitignore` gained secrets, `.dev.vars`, `.wrangler/` and logs, and every commit's author and committer were rewritten to the GitHub no-reply address. That rewrite changed every commit id, so ids quoted before 2026-12-20 no longer exist. This repo's `user.email` is now the no-reply address.
 
+- **Phase 2 (2026-12-20):**
+  - `crewlatch relay dev` spawns this workspace's pinned wrangler until Phase 7, then runs the Node relay in-process, so the published CLI never carries workerd.
+  - Room creation needs the relay's create secret and fails closed without one.
+  - A15: 16 KiB inbound frames until hello succeeds (larger closes 1009), 1 MiB after (larger is refused, the socket stays open), outbound frames over 1 MiB as parts.
+
 ## Next
-1. Phase 2, the Cloudflare Durable Object relay, starting in plan mode:
-   - framing schemas (ADR 0005);
-   - auth, invites and token hashes (ADR 0004);
-   - the SQLite event log, snapshots and the idempotency table;
-   - alarms at `nextDeadline`;
-   - tests on workerd via `@cloudflare/vitest-plugin`.
-   
-   The plan settles how `crewlatch relay dev` runs workerd locally.
-2. Phase branches stay stacked: `phase-2` starts from `phase-1`, and `main` is fast-forwarded once a phase's CI is green.
+1. **Push `phase-2` and run CI** (needs your OK). It is the first run of the workerd tests on Windows and Node 26.
+2. Phase 3, the local agent process and the CLI, starting in plan mode. From Phase 2 it inherits:
+   - `crewlatch relay dev` = `scripts/wrangler.ts`'s `startDev` (`wrangler dev --local --ip 127.0.0.1`, state in `.wrangler/state`, the secret in `.dev.vars`);
+   - **command ids must be unique per member, not per connection**: a member's agents and its CLI share a token, and idempotency is keyed by (member, id). Use uuid v4;
+   - the client sends the exact `{"v":1,"kind":"ping"}` every 30 s, reassembles `part` frames, and resumes with `last_seq`;
+   - `scripts/client.ts` is a minimal reference client.
+3. Phase branches stay stacked: `phase-3` starts from `phase-2`, and `main` is fast-forwarded once a phase's CI is green.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
 - **`gh` lives in `/opt/homebrew/bin`**, which isn't on the PATH of agent shells; call it by full path. Pushes use `gh auth git-credential` as a one-off helper, so the global git config stays unchanged.
 - **`rebase_needed` covers lease overlap only.** Overlap with other agents' branches needs git, and comes in Phase 6.
-- **The clock is clamped only backwards.** A relay clock that jumps forward expires leases early; that is safe for invariant 2 but surprising. The relay should use a monotonic source.
+- **The clock is clamped only backwards.** A relay clock that jumps forward expires leases, the slot and abandonment early in real time; that is safe for invariant 2 but surprising. Workers have no monotonic clock that survives a move to another host, so a forward jump can't be detected; it shows up later as a counted step-back.
+- **Hello timeout granularity:** the liveness sweep runs every 2 minutes while sockets are open, so a socket that never says hello can live for about 2 min 10 s, not 10 s. At most 32 such sockets per room.
+- **Untestable locally:** production's frozen clock (the read-once rule is what makes local tests representative) and whether the output gate covers `ws.send` (the relay awaits `storage.sync()` before any frame that reports a commit, so it doesn't rely on it).
+- **The cost figures assume** production counts rows written as local workerd reports them (UNDOCUMENTED), and that auto-answered pings may be billed as incoming messages.
+- **Workerd tests on Windows** have not run yet; CI will run them on the first approved push.
 - **The lease index** is a per-process cache of 16 rooms. A relay hosting more rooms in one isolate rebuilds the index when it switches; correct, just slower.
-- **The frame schemas** (`hello`, `welcome`, `ack`, `err`, `evt`) are not in core yet. They come with the relay in Phase 2.
 - Carried over from Phase 0:
   - We rely on two undocumented behaviors: hooks calling the unlisted `_hook`, and `mcp_tool` on in-session `/resume`. Both need contract tests in Phase 3.
   - An interactive session doesn't restart a crashed local process (A11 mitigates this).
