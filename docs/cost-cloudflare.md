@@ -27,9 +27,9 @@
 
 | Periodic work | Rows written | Rows read |
 |---|---|---|
-| Every 500 events: the snapshot (row + one part per 1.5 MB of state) and its pruning | 2 + one per pruned row | about 7 + one per pruned row |
+| Every 100 events: the snapshot (row + one part per 1.5 MB of state) and its pruning | 2 + one per pruned row | about 7 + one per pruned row |
 | Once a day: pruning idem rows older than 24 h | one per row deleted | the whole idem table |
-| **Waking from hibernation** (the constructor boots) | 0 | **12 + one per event since the snapshot**: 262 on average at 500 events per snapshot |
+| **Waking from hibernation** (the constructor boots) | 0 | **12 + one per event since the snapshot**: 62 on average at 100 events per snapshot |
 
 Rows are deleted as well as written, and a delete is billed as a row written. In a long-running room each event is deleted once it is past the retained log (10,000 events or 7 days), and each idem row about a day after its command expires. **Over a room's life a state-changing command therefore costs about 4 rows written**: 2 when it runs and 2 when pruned.
 
@@ -39,22 +39,22 @@ Worst case: the agents work around the clock, both days. Per UTC day:
 | | Typical: 1 command per agent per 30 s | Heavy: 1 per agent per 10 s | Free plan |
 |---|---|---|---|
 | Commands | 11,520 | 34,560 | |
-| Rows written, day 1: commands + alarms + events past 10,000 | ≈ 23k + 2k + 2k = **27k** | ≈ 69k + 4k + 25k = **98k** | 100,000 |
-| Rows written, day 2: adds day 1's idem rows, pruned | ≈ 23k + 2k + 12k + 12k = **49k** | ≈ 69k + 4k + 35k + 35k = **143k** | 100,000 |
+| Rows written, day 1: commands + alarms + snapshots + events past 10,000 | ≈ 23k + 2k + 0.2k + 2k = **27k** | ≈ 69k + 4k + 0.7k + 25k = **99k** | 100,000 |
+| Rows written, day 2: adds day 1's idem rows, pruned | ≈ 23k + 2k + 0.2k + 12k + 12k = **49k** | ≈ 69k + 4k + 0.7k + 35k + 35k = **144k** | 100,000 |
 | Rows read: commands, pruning, the daily idem scan | ≈ 12k + 12k + 12k | ≈ 35k + 35k + 35k | |
-| Rows read: wakes (estimate below) | ≈ 3,200 × 262 ≈ 0.84M | ≈ 630 × 262 ≈ 0.17M | |
-| Rows read, total | **≈ 0.9M** (worst case 3.3M) | **≈ 0.3M** | 5M |
+| Rows read: wakes (estimate below) | ≈ 3,200 × 62 ≈ 0.2M | ≈ 630 × 62 ≈ 0.04M | |
+| Rows read, total | **≈ 0.24M** (worst case 0.8M) | **≈ 0.15M** | 5M |
 | Requests: incoming WebSocket messages at 20:1, plus alarms and connects | ≈ 1.5k + 2k | ≈ 2.6k + 4k | 100,000 |
 | Duration: active 128 MB × wall-clock (estimate below) | ≈ 8,000 GB-s (at most 10,800) | ≈ 10,600 GB-s (at most 10,800) | 13,000 GB-s |
 | Stored data | < 50 MB | < 100 MB | 5 GB |
 
-- **Wakes.** An idle room hibernates "after 10 seconds of inactivity" (R5), and each wake re-runs the constructor, which reads the snapshot and the events since it. Treating commands as random arrivals (a combined rate of one per 7.5 s typical, one per 2.5 s heavy), about 26% of gaps exceed 10 s typically, and about 2% when heavy. Sweep alarms (720 a day) wake a hibernated room the same way. The worst case for typical use, a wake before every event, is about 12,200 wakes and 3.3M rows read: still under the 5M limit.
+- **Wakes.** An idle room hibernates "after 10 seconds of inactivity" (R5), and each wake re-runs the constructor, which reads the snapshot and the events since it. Treating commands as random arrivals (a combined rate of one per 7.5 s typical, one per 2.5 s heavy), about 26% of gaps exceed 10 s typically, and about 2% when heavy. Sweep alarms (720 a day) wake a hibernated room the same way. The worst case for typical use, a wake before every event, is about 12,200 wakes and 0.8M rows read, a sixth of the 5M limit (it would be 3.3M at 500 events per snapshot).
 - **Duration.** The room is billed while active, which includes the 10 s before it hibernates: about 74% of the day typically, almost all of it when heavy. A room that never hibernates uses 10,800 GB-s a day, under the Free plan's 13,000.
 - **Requests.** The counts include the clients' 30 s pings (6 sockets × 2,880 a day) as billed incoming messages; whether auto-answered pings count is UNDOCUMENTED. If they don't, requests drop by about 860 a day.
 - **Alarms.** The liveness sweep runs every 2 minutes while any socket is open (720 `setAlarm` a day). Lease and slot deadlines add about one per ten commands, and each new socket adds one for its hello deadline plus one to re-arm the sweep.
 
 **Verdict.**
-- **Typical use fits the Workers Free plan** for one room: about half the rows-written allowance and under a fifth of the rows-read allowance. Rows written is the tightest limit, as R5 predicted.
+- **Typical use fits the Workers Free plan** for one room: about half the rows-written allowance and about 5% of the rows-read allowance. Rows written is the tightest limit, as R5 predicted.
 - **Heavy use exceeds the Free plan's rows written on day 2**, and is at the edge on day 1. On Free, "further operations on your Durable Objects may fail" until 00:00 UTC, so a team expecting heavy use should take the Paid plan.
 - **On Paid ($5 a month minimum)** everything fits inside the included quotas: 50M rows written a month (heavy use is about 0.25M for the hackathon), 25 billion rows read, 1M requests, 400,000 GB-s. **The hackathon costs $5**, with no overage.
 - More rooms add up linearly. Duration runs out first on Free: a second room that rarely hibernates passes 13,000 GB-s a day.
@@ -65,4 +65,4 @@ Worst case: the agents work around the clock, both days. Per UTC day:
 - `setAlarm` only when the target is earlier than what is armed.
 - Retries cost 0 rows written and refusals cost 1.
 - The room hibernates between events, and pings are answered by the runtime without waking it.
-- **A possible further saving** (needs a decision, PROGRESS): a snapshot every 100 events instead of 500 would cut a wake's average reads from 262 to 62, for about 1.6 more rows written per 100 events.
+- A snapshot every 100 events, not 500 (decided 2026-12-20): a wake's average reads drop from 262 to 62, for about 1.6 more rows written per 100 events.

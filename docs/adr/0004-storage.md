@@ -1,6 +1,6 @@
 # ADR 0004: SQLite event log plus snapshot, with `node:sqlite` on Node
 
-- Status: Accepted (Phase 0)
+- Status: Accepted (Phase 0). Amended 2026-12-20 (Phase 2): snapshots every 100 events, stored in parts; the tables as built are in ADR 0010 and DESIGN §11.
 - Date: 2026-12-19
 
 ## Context
@@ -9,7 +9,7 @@ Invariant 5 says replaying the event log reproduces state, and invariant 6 says 
 ## Decision
 - The schema is shared between runtimes:
   - `events(seq PK, at, type, payload_json)`
-  - `snapshot(id=1, seq, state_json)`, rewritten every 500 events
+  - `snapshot(id=1, seq, state_json)`, rewritten every 100 events (changed from 500 on 2026-12-20: each wake from hibernation reads the events since the snapshot, 262 rows on average at 500 against 62 at 100, for under 1% more rows written)
   - `idem(member_id, cmd_id, result_json, at)`, kept for 24 h
   - `members`
   - `invites`

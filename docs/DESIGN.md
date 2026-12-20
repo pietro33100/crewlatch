@@ -273,7 +273,7 @@ This is as spec §9, with these clarifications:
 ## 11. Storage (ADR 0004)
 Both relays share one schema, kept in `core` as SQL strings (`packages/core/src/sql.ts`):
 - `events(seq INTEGER PRIMARY KEY, at, type, payload_json)`
-- `snapshot(id=1, seq, at, parts)` and `snapshot_parts(n, data)`, rewritten every 500 events; the state's JSON in parts of at most 1.5 MB, since a Durable Object row is capped at 8 MB (R5)
+- `snapshot(id=1, seq, at, parts)` and `snapshot_parts(n, data)`, rewritten every 100 events (ADR 0004); the state's JSON in parts of at most 1.5 MB, since a Durable Object row is capped at 8 MB (R5)
 - `idem(key, canon, outcome_json, at)`: the key is `m:<member>|<cmd id>` (or `system|…`), and `canon` is the SHA-256 of the canonical command
 - `tokens(hash, member_id, created_at)`: members themselves live in room state
 - `invites(id, hash, role, expires_at, uses_left, revoked, created_at, created_by)`

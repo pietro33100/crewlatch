@@ -1,6 +1,6 @@
 # ADR 0003: Two relay runtimes share a pure core and one adapter interface
 
-- Status: Accepted. Build order changed on 2026-12-19 (§15 Q5: Cloudflare first).
+- Status: Accepted. Build order changed on 2026-12-19 (§15 Q5: Cloudflare first). Snapshot interval changed to 100 events on 2026-12-20.
 - Date: 2026-12-19
 
 ## Context
@@ -34,4 +34,4 @@ Spec §3 goal 6: the relay must be self-hostable as Node + SQLite in Docker, and
 ## Consequences
 - The core stays deterministic and property-testable. Runtime code is about 300 lines per host.
 - Cloudflare's single-threaded input gate gives one command at a time for free. Node gets the same through an explicit queue.
-- On Cloudflare, rows-written billing (F32) argues for snapshotting every 500 events and adding no secondary indexes.
+- On Cloudflare, rows-written billing (F32) argues for infrequent snapshots and no secondary indexes. Phase 2 measured rows read too: a wake reads every event since the snapshot, so the interval is 100 events, not 500 (ADR 0004).

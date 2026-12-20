@@ -154,7 +154,8 @@ export class RoomEngine {
     opts: EngineOptions = {},
   ) {
     this.opts = {
-      snapshotEvery: opts.snapshotEvery ?? 500,
+      // ADR 0004: a wake reads every event since the snapshot (rows read are billed).
+      snapshotEvery: opts.snapshotEvery ?? 100,
       retainEvents: opts.retainEvents ?? 10_000,
       retainMs: opts.retainMs ?? 7 * DAY_MS,
       snapshotPartUnits: opts.snapshotPartUnits ?? SNAPSHOT_PART_UNITS,
