@@ -4,7 +4,14 @@ import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineProject } from "vitest/config";
 
 export default defineProject({
-  plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.test.jsonc" } })],
+  plugins: [
+    cloudflareTest({
+      wrangler: { configPath: "./wrangler.test.jsonc" },
+      // The create secret for tests (test/workerd/target.ts). Production sets
+      // it with `wrangler secret put`; nothing here is a real credential.
+      miniflare: { bindings: { ROOM_CREATE_SECRET: "test-create-secret-0123456789" } },
+    }),
+  ],
   resolve: {
     alias: { "@crewlatch/core": fileURLToPath(new URL("../core/src/index.ts", import.meta.url)) },
   },
