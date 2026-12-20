@@ -11,16 +11,20 @@
 // - tokens: SHA-256 of each member token → member. Tokens are never stored.
 // - invites: SHA-256 of each invite code, with expiry, uses and revocation.
 // - meta: small key/value settings of the store itself.
+//
+// Tables keyed by text are WITHOUT ROWID: in a rowid table a TEXT primary key
+// is a second b-tree, and Cloudflare bills its entry as another row written
+// (measured on workerd 1.20261216.1: 2 rows per insert, against 1).
 
 export const SCHEMA_VERSION = 1;
 
 export const SCHEMA: readonly string[] = [
   "CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, type TEXT NOT NULL, payload_json TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS snapshot (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL, at INTEGER NOT NULL, state_json TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS idem (key TEXT PRIMARY KEY, canon TEXT NOT NULL, outcome_json TEXT NOT NULL, at INTEGER NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, member_id TEXT NOT NULL, created_at INTEGER NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS invites (id TEXT PRIMARY KEY, hash TEXT NOT NULL, role TEXT NOT NULL, expires_at INTEGER NOT NULL, uses_left INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, created_by TEXT NOT NULL)",
-  "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS idem (key TEXT PRIMARY KEY, canon TEXT NOT NULL, outcome_json TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID",
+  "CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, member_id TEXT NOT NULL, created_at INTEGER NOT NULL) WITHOUT ROWID",
+  "CREATE TABLE IF NOT EXISTS invites (id TEXT PRIMARY KEY, hash TEXT NOT NULL, role TEXT NOT NULL, expires_at INTEGER NOT NULL, uses_left INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, created_by TEXT NOT NULL) WITHOUT ROWID",
+  "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
 ];
 
 export const SQL = {

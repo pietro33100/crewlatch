@@ -19,6 +19,13 @@ describe("relay SQL", () => {
     }
   });
 
+  it("keys text-keyed tables WITHOUT ROWID: one billed row per insert, not two", () => {
+    for (const s of SCHEMA) {
+      const textKey = /\(\w+ TEXT PRIMARY KEY/.test(s);
+      expect(/WITHOUT ROWID$/.test(s), s).toBe(textKey);
+    }
+  });
+
   it("each DDL statement is one statement, and the schema can run twice", () => {
     const db = new DatabaseSync(":memory:");
     for (let i = 0; i < 2; i++) for (const s of SCHEMA) db.exec(s);
