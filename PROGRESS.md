@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 1: monorepo and core engine. Complete.** It is on branch `phase-1`, created from `phase-0`, with local commits only and nothing pushed; `main` is untouched. Phase 2, the Cloudflare relay, has not started. It begins in plan mode when you say go.
+**Phase 1: monorepo and core engine. Complete, and CI is green.** The code is in the private GitHub repo `pietro33100/crewlatch`, on branches `phase-0` and `phase-1`; `main` is fast-forwarded to `phase-1`. Phase 2, the Cloudflare relay, has not started. It begins in plan mode in a new session.
 
 ## Phase 1 (2026-12-19)
 **Built:**
@@ -11,8 +11,8 @@
   - Biome 2.6.11 for lint and format;
   - vitest 5.1.2 with v8 coverage, and core's threshold at 90% lines;
   - Apache-2.0 `LICENSE`, SPDX headers and `CLAUDE.md`.
-- **CI:** `.github/workflows/ci.yml` runs Ubuntu and `windows-latest` on Node 24 and 26. Its actions are pinned to SHAs. It hasn't run, because there is no remote.
-- **`packages/core`:** a pure engine of about 2,700 lines in `src/`. The only runtime dependency is zod 4.6.7, justified in commit `8b1f137`. It includes:
+- **CI:** `.github/workflows/ci.yml` runs Ubuntu and `windows-latest` on Node 24 and 26, with actions pinned to SHAs. Its first run (2026-12-20) passed on all four jobs: lint, typecheck, and 214 tests at `FC_NUM_RUNS=500` with 99.89% line coverage.
+- **`packages/core`:** a pure engine of about 2,700 lines in `src/`. The only runtime dependency is zod 4.6.7, justified in commit `702c0bb`. It includes:
   - lease patterns (ADR 0007, A9) and the zod schemas;
   - JSON-plain state, events and `foldEvent`/`reduceEvent` as the only writer, plus `replay`;
   - `apply`, with authorization per the DESIGN §9 table;
@@ -24,9 +24,9 @@
   - ADR 0009 records every semantic choice core makes.
   - ADR 0005 and DESIGN §9 now include `idempotency_conflict`.
   - DESIGN §5's gate order is corrected.
-  - Amendment A14 is proposed.
+  - Amendment A14 is approved and implemented (see Decisions).
 
-**Tests:** 188 tests in 20 files; about 3,500 lines in `test/`.
+**Tests:** 214 tests in 20 files; about 3,600 lines in `test/`.
 - One property file per §6 invariant, each with random walks over a small universe in which collisions are common:
   - 3 members and 4 agents;
   - a DAG of 3–8 tasks;
@@ -78,11 +78,11 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - Q7: `hack/main`.
 - **Amendments:** A1–A13 are approved, with A10 committed-only and A13 at 30 min.
 - **Plan review:** a retry with the same id and a different payload gets `idempotency_conflict` (ADR 0009).
-- **A14** (brackets and braces in patterns) is **pending**. Core follows ADR 0007 until you answer.
+- **A14 (2026-12-20):** `[ ]` and `( )` are literal in lease patterns, for route files such as `app/[id]`, `[...slug]` and `(group)`. `{ }` are refused, with an error that asks for one pattern per path. `*`, `?` and `!` stay refused. A refused pattern's error now names the parser's reason, from a fixed list.
+- **GitHub (2026-12-20):** a private repo, `pietro33100/crewlatch`. Before the first push, the history was scanned (no secrets, tokens, session ids, logs or home paths), `.gitignore` gained secrets, `.dev.vars`, `.wrangler/` and logs, and every commit's author and committer were rewritten to the GitHub no-reply address. That rewrite changed every commit id, so ids quoted before 2026-12-20 no longer exist. This repo's `user.email` is now the no-reply address.
 
 ## Next
-1. Your answer on A14.
-2. Phase 2, the Cloudflare Durable Object relay, starting in plan mode:
+1. Phase 2, the Cloudflare Durable Object relay, starting in plan mode:
    - framing schemas (ADR 0005);
    - auth, invites and token hashes (ADR 0004);
    - the SQLite event log, snapshots and the idempotency table;
@@ -90,10 +90,11 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
    - tests on workerd via `@cloudflare/vitest-plugin`.
    
    The plan settles how `crewlatch relay dev` runs workerd locally.
-3. CI runs once the repo has a GitHub remote. Creating one, and pushing to it, waits for your go-ahead.
+2. Phase branches stay stacked: `phase-2` starts from `phase-1`, and `main` is fast-forwarded once a phase's CI is green.
 
 ## Known issues and open items
-- **CI has never run.** Only local macOS with Node 24 is verified, so Windows and Node 26 are unchecked until there is a remote.
+- **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
+- **`gh` lives in `/opt/homebrew/bin`**, which isn't on the PATH of agent shells; call it by full path. Pushes use `gh auth git-credential` as a one-off helper, so the global git config stays unchanged.
 - **`rebase_needed` covers lease overlap only.** Overlap with other agents' branches needs git, and comes in Phase 6.
 - **The clock is clamped only backwards.** A relay clock that jumps forward expires leases early; that is safe for invariant 2 but surprising. The relay should use a monotonic source.
 - **The lease index** is a per-process cache of 16 rooms. A relay hosting more rooms in one isolate rebuilds the index when it switches; correct, just slower.
