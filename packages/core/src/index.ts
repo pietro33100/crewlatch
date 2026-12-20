@@ -40,6 +40,32 @@ export {
   parsePattern,
   within,
 } from "./patterns.js";
+export {
+  CLOSE,
+  type ClientFrame,
+  type CmdFrame,
+  CmdFrameSchema,
+  chunkFrame,
+  encodeFrame,
+  FRAME_LIMITS,
+  type FrameParse,
+  fitsFrame,
+  type HelloFrame,
+  HelloFrameSchema,
+  PartAssembler,
+  type PartFrame,
+  PING,
+  PONG,
+  PROTOCOL_VERSION,
+  parseClientFrame,
+  parseServerFrame,
+  RelayCommandSchemas,
+  type RelayCommandType,
+  type ServerFrame,
+  ServerFrameSchema,
+  settingsHash,
+  utf8Length,
+} from "./protocol.js";
 export { checkEdit, type EditCheck, leasesOf, nextDeadline } from "./queries.js";
 export { replay } from "./replay.js";
 export { pickTask, rankTasks } from "./scheduler.js";
@@ -57,6 +83,7 @@ export {
   type TaskSpecInput,
   TaskSpecSchema,
 } from "./schemas.js";
+export { SCHEMA, SCHEMA_VERSION, SQL } from "./sql.js";
 export {
   type Agent,
   type AgentStatus,
