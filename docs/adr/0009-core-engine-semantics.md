@@ -1,6 +1,6 @@
 # ADR 0009: Core engine semantics
 
-- Status: Accepted (Phase 1). The idempotency rule follows your plan review on 2026-12-19. A14, bracket characters in patterns, is proposed and pending.
+- Status: Accepted (Phase 1). The idempotency rule follows your plan review on 2026-12-19. A14 (literal `[ ]` and `( )`, refused braces) was approved on 2026-12-20.
 - Date: 2026-12-19
 
 ## Context
@@ -26,7 +26,7 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
   - Admin commands need `role=admin`, else `forbidden`.
   - Agent commands need an agent, else `bad_request`, and the agent must not be offline, else `conflict`. That rules out commands from an agent whose socket is already closed.
   - `send` is open to any member, with or without an agent.
-- **Errors:** a fixed code, and a message from a fixed template. A message may name ids and names that have already been validated, and never anything else. A schema error names only the schema path, such as `invalid send payload at to`.
+- **Errors:** a fixed code, and a message from a fixed template. A message may name ids and names that have already been validated, and never anything else. A schema error names only the schema path, such as `invalid send payload at to`. A refused path or pattern adds the parser's reason, which comes from a fixed list (`PARSE_REASONS`), such as `invalid lease_acquire payload at patterns.1: braces aren't supported; list each path as its own pattern`.
 - **Results and events are fresh objects.** No result, event or stored outcome shares an object with another, so a relay that edits one can't corrupt the next.
 - **Ids** that are keys of `Object.prototype` (`constructor`, `toString` and so on) are refused. Every record lookup also goes through `Object.hasOwn`.
 

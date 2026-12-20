@@ -22,6 +22,16 @@ describe("parsePattern", () => {
     ["e\u0301.ts", "\u00e9.ts"],
     ["a/b/c/**", "a/b/c/**"],
     [".github/workflows/ci.yml", ".github/workflows/ci.yml"],
+    // A14: brackets and parentheses are literal, for framework route files.
+    ["app/[id]/page.tsx", "app/[id]/page.tsx"],
+    ["app/[...slug]/page.tsx", "app/[...slug]/page.tsx"],
+    ["app/[[...slug]]/page.tsx", "app/[[...slug]]/page.tsx"],
+    ["app/(marketing)/about/page.tsx", "app/(marketing)/about/page.tsx"],
+    ["src/routes/[slug]/+page.svelte", "src/routes/[slug]/+page.svelte"],
+    ["pages/[id].vue", "pages/[id].vue"],
+    ["app/[id]/**", "app/[id]/**"],
+    ["app/(group)/**", "app/(group)/**"],
+    ["src/[ab].ts", "src/[ab].ts"],
   ])("accepts %j as %j", (input, out) => {
     expect(ok(input)).toBe(out);
   });
@@ -43,10 +53,10 @@ describe("parsePattern", () => {
     "**",
     "src/*.ts",
     "src/a?.ts",
-    // ADR 0007 refuses these too; proposed amendment A14 would make them literal.
-    "src/[a].ts",
-    "app/[id]/page.tsx",
     "src/{a,b}.ts",
+    "src/{a}.ts",
+    "src/a}.ts",
+    "app/{x}/**",
     "!src/a.ts",
     "src/a!.ts",
     "src/**/x.ts",
@@ -57,6 +67,17 @@ describe("parsePattern", () => {
   ])("rejects %j", (input) => {
     const r = parsePattern(input);
     expect(r.ok).toBe(false);
+  });
+
+  it.each([
+    ["src/{a,b}.ts", "braces aren't supported; list each path as its own pattern"],
+    ["app/{x}/**", "braces aren't supported; list each path as its own pattern"],
+    ["src/*.ts", "wildcards aren't supported; use an exact path or dir/**"],
+    ["src/**/x.ts", "wildcards aren't supported; use an exact path or dir/**"],
+    ["src/a?.ts", "wildcards aren't supported; use an exact path or dir/**"],
+    ["!src/a.ts", "negation (!) isn't supported"],
+  ])("explains why %j is refused", (input, reason) => {
+    expect(parsePattern(input)).toEqual({ ok: false, reason });
   });
 
   it("normalization is idempotent", async () => {
@@ -74,6 +95,13 @@ describe("overlaps and covers", () => {
   const cs = { caseInsensitive: false };
   const ci = { caseInsensitive: true };
   it.each([
+    // A14: brackets and parentheses match only themselves.
+    ["app/[id]/**", "app/[id]/page.tsx", true],
+    ["app/[id]/**", "app/x/page.tsx", false],
+    ["src/[ab].ts", "src/a.ts", false],
+    ["src/[ab].ts", "src/[ab].ts", true],
+    ["app/(group)/**", "app/(group)/a/page.tsx", true],
+    ["app/(group)/**", "app/a/page.tsx", false],
     ["src/a.ts", "src/a.ts", true],
     ["src/a.ts", "src/b.ts", false],
     ["src/**", "src/a.ts", true],

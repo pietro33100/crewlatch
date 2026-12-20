@@ -16,8 +16,9 @@ import {
 import { numRuns } from "./helpers.js";
 
 // "a" and "A" collide when folding case; "ab" shares a prefix with "a" as text
-// but not as a path segment.
-const ALPHABET = ["a", "A", "b", "ab"];
+// but not as a path segment; "[a]" and "(a)" are literal (A14), so they must
+// never match "a".
+const ALPHABET = ["a", "A", "ab", "[a]", "(a)"];
 
 /** Every path of 1 to `depth` segments. */
 const allPaths = (depth: number): string[] => {

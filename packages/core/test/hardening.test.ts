@@ -230,3 +230,51 @@ describe("the reducer refuses an unknown event", () => {
     expect(() => reduceEvent(emptyState(), bogus)).toThrow(/unknown event type/);
   });
 });
+
+describe("pattern errors explain themselves (A14)", () => {
+  const hint = "braces aren't supported; list each path as its own pattern";
+  it("lease_acquire names the pattern and the reason", () => {
+    const room = new Room();
+    const r = room.as("a1", "lease_acquire", {
+      patterns: ["src/a.ts", "src/{a,b}.ts"],
+      mode: "exclusive",
+    });
+    expect(r.outcome).toEqual({
+      ok: false,
+      error: {
+        code: "bad_request",
+        message: `invalid lease_acquire payload at patterns.1: ${hint}`,
+      },
+    });
+  });
+
+  it("task_import names the touch and the reason", () => {
+    const room = new Room();
+    const r = room.run(memberActor("m1"), "task_import", {
+      tasks: [task("t0", { touches: ["src/{a,b}.ts"] })],
+    });
+    expect(r.outcome.ok ? "" : r.outcome.error.message).toBe(
+      `invalid task_import payload at tasks.0.touches.0: ${hint}`,
+    );
+  });
+
+  it("route files can be leased and checked literally", () => {
+    const room = new Room();
+    room.okAs("a1", "lease_acquire", { patterns: ["app/[id]/**"], mode: "exclusive" });
+    expect(checkEdit(room.state, "a2", "app/[id]/page.tsx", room.now).kind).toBe("blocked");
+    expect(checkEdit(room.state, "a2", "app/x/page.tsx", room.now).kind).toBe("free");
+    expect(
+      code(room.as("a2", "lease_acquire", { patterns: ["app/(g)/page.tsx"], mode: "exclusive" })),
+    ).toBe("ok");
+  });
+
+  it("other issue messages are never passed through", () => {
+    const room = new Room();
+    const r = room.as("a1", "send", {
+      to: "all",
+      type: "heads_up",
+      text: "x".repeat(LIMITS.text + 1),
+    });
+    expect(r.outcome.ok ? "" : r.outcome.error.message).toBe("invalid send payload at text");
+  });
+});

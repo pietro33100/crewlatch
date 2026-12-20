@@ -40,7 +40,7 @@ fast-check 5's `fc.assert` returns a Promise: always `await` it (Biome's noFloat
 ## Layout
 ```
 packages/core/       pure room engine (Phase 1; semantics in ADR 0009)
-  src/patterns.ts    lease pattern parse/normalize/overlap (ADR 0007, A9)
+  src/patterns.ts    lease pattern parse/normalize/overlap (ADR 0007, A9, A14)
   src/schemas.ts     zod: settings, .crewlatch.json, task spec, command payloads
   src/state.ts       RoomState (JSON-plain), emptyState, own() for record lookups
   src/events.ts      event types + foldEvent/reduceEvent: the ONLY writer of state

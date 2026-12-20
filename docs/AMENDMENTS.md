@@ -108,7 +108,7 @@ Each item's decision is recorded under its heading.
 - **Question:** keep 10 (the spec default), or use 30 for hackathons? This is a default value only; rooms can change it.
 
 ## A14. Brackets and braces in lease patterns (§5 lease patterns, ADR 0007)
-- **Decision: pending.** Until you answer, core follows ADR 0007 and refuses `[ ] { } !`.
+- **Decision (2026-12-20): approved with a change.** `[ ]` and `( )` are literal characters, for Next.js and SvelteKit routes such as `app/[id]`, `[...slug]` and `(group)`. `{ }` are **refused**, with an error that suggests separate patterns, because `src/{a,b}.ts` silently read as a literal path would leave both files unprotected. `*`, `?` and `!` stay refused anywhere outside a trailing `/**` (the decision didn't change ADR 0007 for them). Implemented in Phase 1 with tests.
 - **Spec:** "a pattern is either an exact repo-relative path or a directory prefix written `dir/**`. Reject all other glob syntax." ADR 0007 read "glob syntax" as the characters `* ? [ ] { } !`.
 - **Evidence (Phase 1):** brackets are ordinary file name characters in the frameworks hackathon teams use most:
   - Next.js App Router has `app/[id]/page.tsx`, `app/[...slug]/` and `app/[[...slug]]/`;

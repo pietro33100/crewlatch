@@ -3,20 +3,45 @@
 // path or a directory prefix written `dir/**`. Paths are always POSIX,
 // repo-relative and NFC. Comparison folds case when the room says so.
 
-export type ParseResult = { ok: true; value: string } | { ok: false; reason: string };
+/**
+ * Every reason a path or pattern can be refused. They are fixed text, so error
+ * messages may include them without ever echoing input.
+ */
+export const PARSE_REASONS = [
+  "empty path",
+  "path too long",
+  "control characters in path",
+  "absolute path",
+  "drive letter in path",
+  "trailing slash",
+  "parent segment in path",
+  "dot segment in path",
+  "a pattern can't cover the whole repo",
+  "wildcards aren't supported; use an exact path or dir/**",
+  "braces aren't supported; list each path as its own pattern",
+  "negation (!) isn't supported",
+] as const;
+export type ParseReason = (typeof PARSE_REASONS)[number];
+const REASONS: ReadonlySet<string> = new Set(PARSE_REASONS);
+export const isParseReason = (s: string): s is ParseReason => REASONS.has(s);
+
+export type ParseResult = { ok: true; value: string } | { ok: false; reason: ParseReason };
 
 const MAX_LEN = 512;
 /** Cheap guard against huge inputs before any work; the real limit applies after NFC. */
 const MAX_INPUT = MAX_LEN * 4;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
 const CONTROL = /[\u0000-\u001f\u007f]/;
-// Glob characters are refused anywhere but a trailing `/**` (ADR 0007).
-// Proposed amendment A14 would make `[ ] { }` literal, for route files such as
-// `app/[id]/page.tsx`; until it's approved, the ADR's rule applies.
-const GLOB = /[*?[\]{}!]/;
+// Outside a trailing `/**`, these are refused (ADR 0007 as amended by A14).
+// `[ ]` and `( )` are ordinary characters, for route files such as
+// `app/[id]/page.tsx` and `app/(group)/`. Braces are refused rather than taken
+// literally: `src/{a,b}.ts` read as a literal name would protect neither file.
+const WILDCARD = /[*?]/;
+const BRACE = /[{}]/;
+const BANG = /!/;
 const DRIVE = /^[A-Za-z]:/;
 
-const bad = (reason: string): ParseResult => ({ ok: false, reason });
+const bad = (reason: ParseReason): ParseResult => ({ ok: false, reason });
 
 /** Normalizes a repo-relative path: `\` → `/`, no leading `./`, no `//`, NFC. */
 export const normalizePath = (input: string): ParseResult => {
@@ -39,14 +64,16 @@ export const normalizePath = (input: string): ParseResult => {
   return { ok: true, value: s };
 };
 
-/** Parses a lease pattern: an exact path, or `dir/**`. Any other glob syntax is refused. */
+/** Parses a lease pattern: an exact path, or `dir/**`. Wildcards, braces and `!` are refused. */
 export const parsePattern = (input: string): ParseResult => {
   const r = normalizePath(input);
   if (!r.ok) return r;
   const s = r.value;
   if (s === "**") return bad("a pattern can't cover the whole repo");
   const base = s.endsWith("/**") ? s.slice(0, -3) : s;
-  if (GLOB.test(base)) return bad("only exact paths and dir/** are allowed");
+  if (WILDCARD.test(base)) return bad("wildcards aren't supported; use an exact path or dir/**");
+  if (BRACE.test(base)) return bad("braces aren't supported; list each path as its own pattern");
+  if (BANG.test(base)) return bad("negation (!) isn't supported");
   return { ok: true, value: s };
 };
 

@@ -7,6 +7,7 @@ import { type Actor, resolveCaller } from "./authz.js";
 import { COMMANDS } from "./commands/index.js";
 import { CoreError, type CoreErrorInfo, fail } from "./errors.js";
 import type { RoomEvent } from "./events.js";
+import { isParseReason } from "./patterns.js";
 import { CommandSchemas, type CommandType } from "./schemas.js";
 import { effectiveNow, type RoomState } from "./state.js";
 import { Tx } from "./tx.js";
@@ -35,10 +36,13 @@ const SAFE_SEGMENT = /^(?:[a-z_]{1,40}|\d{1,6})$/;
 
 /** A fixed-template description of the first schema issue: schema keys only, never input. */
 const describe = (type: CommandType, error: z.ZodError): string => {
-  const path = (error.issues[0]?.path ?? [])
+  const issue = error.issues[0];
+  const path = (issue?.path ?? [])
     .map((seg) => (typeof seg === "number" || SAFE_SEGMENT.test(String(seg)) ? String(seg) : "?"))
     .join(".");
-  return path === "" ? `invalid ${type} payload` : `invalid ${type} payload at ${path}`;
+  const at = path === "" ? `invalid ${type} payload` : `invalid ${type} payload at ${path}`;
+  // Only the path parser's fixed reasons are passed on; no other issue text is.
+  return issue?.code === "custom" && isParseReason(issue.message) ? `${at}: ${issue.message}` : at;
 };
 
 const isCommandType = (t: unknown): t is CommandType =>

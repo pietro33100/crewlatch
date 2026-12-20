@@ -30,9 +30,12 @@ export { LIMITS, MINUTE_MS } from "./limits.js";
 export { agentName } from "./names.js";
 export {
   covers,
+  isParseReason,
   type MatchOptions,
   normalizePath,
   overlaps,
+  PARSE_REASONS,
+  type ParseReason,
   type ParseResult,
   parsePattern,
   within,
