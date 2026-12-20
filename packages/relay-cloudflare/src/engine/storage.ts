@@ -63,16 +63,22 @@ const toInvite = (r: Row): InviteRow => {
 
 export class Storage {
   private snapSeq = 0;
+  private ready = false;
   constructor(
     private readonly store: Store,
     private readonly opts: StorageOptions,
   ) {}
 
-  /** Creates the tables if needed and rebuilds the state: snapshot, then the events after it. */
+  /**
+   * Rebuilds the state: the snapshot, then the events after it. A room that
+   * was never created has no tables, and they are made by its first commit,
+   * so a request for an unknown room writes nothing.
+   */
   boot(): RoomState {
-    for (const ddl of SCHEMA) this.store.exec(ddl);
+    this.ready = this.store.exec(SQL.tableExists, "events").length > 0;
+    if (!this.ready) return emptyState();
     const [meta] = this.store.exec(SQL.getMeta, "schema_version");
-    if (meta !== undefined && n(meta.value) !== SCHEMA_VERSION) {
+    if (meta === undefined || n(meta.value) !== SCHEMA_VERSION) {
       throw new Error("unsupported storage schema version");
     }
     const [snap] = this.store.exec(SQL.selectSnapshot);
@@ -86,16 +92,19 @@ export class Storage {
   }
 
   eventsAfter(seq: number, limit: number): RoomEvent[] {
+    if (!this.ready) return [];
     return this.store.exec(SQL.selectEventsAfter, seq, limit).map(toEvent);
   }
 
   /** The retained log's first seq, or null when it's empty. */
   logFloor(): number | null {
+    if (!this.ready) return null;
     const [b] = this.store.exec(SQL.logBounds);
     return b?.lo === null || b?.lo === undefined ? null : n(b.lo);
   }
 
   idem(key: string): { hash: string; entry: IdemEntry } | undefined {
+    if (!this.ready) return undefined;
     const [r] = this.store.exec(SQL.selectIdem, key);
     if (r === undefined) return undefined;
     const hash = String(r.canon);
@@ -107,25 +116,30 @@ export class Storage {
   }
 
   memberOfToken(hash: string): string | null {
+    if (!this.ready) return null;
     const [r] = this.store.exec(SQL.selectToken, hash);
     return r === undefined ? null : String(r.member_id);
   }
 
   inviteByHash(hash: string): InviteRow | undefined {
+    if (!this.ready) return undefined;
     const [r] = this.store.exec(SQL.selectInviteByHash, hash);
     return r === undefined ? undefined : toInvite(r);
   }
 
   inviteById(id: string): InviteRow | undefined {
+    if (!this.ready) return undefined;
     const [r] = this.store.exec(SQL.selectInviteById, id);
     return r === undefined ? undefined : toInvite(r);
   }
 
   invites(): InviteRow[] {
+    if (!this.ready) return [];
     return this.store.exec(SQL.selectInvites).map(toInvite);
   }
 
   usableInvites(now: number): number {
+    if (!this.ready) return 0;
     const [r] = this.store.exec(SQL.countInvites, now);
     return n(r?.n);
   }
@@ -144,6 +158,10 @@ export class Storage {
   ): void {
     const due = state.seq - this.snapSeq >= this.opts.snapshotEvery;
     this.store.tx(() => {
+      if (!this.ready) {
+        for (const ddl of SCHEMA) this.store.exec(ddl);
+        this.store.exec(SQL.setMeta, "schema_version", String(SCHEMA_VERSION));
+      }
       for (const e of events) {
         this.store.exec(SQL.insertEvent, e.seq, e.at, e.type, JSON.stringify(e.payload));
       }
@@ -153,12 +171,9 @@ export class Storage {
       extra();
       if (due) this.snapshot(state, now);
     });
-    // The floor moves only once the transaction has committed.
+    // Only once the transaction has committed.
+    this.ready = true;
     if (due) this.snapSeq = state.seq;
-  }
-
-  markSchema(): void {
-    this.store.exec(SQL.setMeta, "schema_version", String(SCHEMA_VERSION));
   }
 
   // Writes that ride along in a commit's `extra`.

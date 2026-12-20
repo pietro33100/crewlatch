@@ -24,6 +24,8 @@ export const SCHEMA: readonly string[] = [
 ];
 
 export const SQL = {
+  /** Whether a table exists: a read, so probing a room that was never created writes nothing. */
+  tableExists: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
   insertEvent: "INSERT INTO events (seq, at, type, payload_json) VALUES (?, ?, ?, ?)",
   /** Events after a seq, oldest first, at most `limit`. */
   selectEventsAfter:

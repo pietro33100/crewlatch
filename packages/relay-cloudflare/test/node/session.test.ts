@@ -222,9 +222,18 @@ describe("hello and identity", () => {
     ]);
   });
 
-  it("a room that doesn't exist refuses sockets before upgrading", () => {
+  it("a room that doesn't exist refuses sockets before upgrading, and writes nothing", async () => {
     const r = new TestRelay();
     expect(r.engine.admit()).toEqual({ ok: false, status: 404, message: "no such room" });
+    expect(await r.engine.join({ invite: "ABC", name: "Bo" })).toEqual({
+      status: 404,
+      body: { code: "not_found", message: "no such room" },
+    });
+    await r.engine.onAlarm();
+    r.restart();
+    // Probing room names creates no storage: not even the tables.
+    expect(r.store.rowsWritten()).toBe(0);
+    expect(r.store.exec("SELECT name FROM sqlite_master")).toEqual([]);
   });
 });
 

@@ -229,7 +229,6 @@ export class RoomEngine {
         uses: 10,
       };
       this.persist(r, null, now, () => {
-        this.storage.markSchema();
         this.storage.insertToken(tokenHash, memberId, at);
         this.storage.insertInvite({
           id: invite.id,
