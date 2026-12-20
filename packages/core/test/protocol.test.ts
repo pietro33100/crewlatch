@@ -83,10 +83,28 @@ describe("client frames", () => {
   });
 
   it("never echoes frame content in its error messages", async () => {
+    // Every message is one of a fixed set. (Checking that the message doesn't
+    // contain the input was flaky: an input like "cmd" is part of the fixed text.)
+    const FIXED = [
+      "a frame is one JSON object",
+      "unsupported protocol version",
+      "unknown frame kind",
+      "invalid hello frame",
+      "invalid cmd frame",
+    ];
+    const junkArb = fc.string({ minLength: 3, maxLength: 60 });
     await fc.assert(
-      fc.property(fc.string({ minLength: 3, maxLength: 60 }), (junk) => {
-        const r = parseClientFrame(JSON.stringify({ v: 1, kind: "cmd", id: junk, type: junk }));
-        if (!r.ok) expect(r.message.includes(junk)).toBe(false);
+      fc.property(junkArb, fc.constantFrom("cmd", "hello", "x"), (junk, kind) => {
+        for (const text of [
+          JSON.stringify({ v: 1, kind, id: junk, type: junk }),
+          JSON.stringify({ v: 1, kind, token: junk, agent: { machine_label: junk } }),
+          JSON.stringify({ v: 1, kind: junk }),
+          JSON.stringify({ v: junk, kind }),
+          junk,
+        ]) {
+          const r = parseClientFrame(text);
+          if (!r.ok) expect(FIXED).toContain(r.message);
+        }
       }),
       { numRuns: numRuns() },
     );
