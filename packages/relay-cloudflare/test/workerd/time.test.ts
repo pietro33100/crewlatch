@@ -49,7 +49,7 @@ describe("TestRoom: the manual clock", () => {
     R.clock.advance(6 * MIN);
     await b.ok("lease_acquire", { patterns: ["src/x.ts"], mode: "exclusive", minutes: 30 });
     const { live: before } = await R.state(c.room_id);
-    await R.restart();
+    await R.restart(c.room_id);
     await a.until(() => a.closed !== null);
     R.clock.advance(-10 * MIN);
     await a.connect();

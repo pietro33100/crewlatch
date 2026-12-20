@@ -34,8 +34,8 @@ export interface RelayTarget {
   join(roomId: string, code: string, name: string): Promise<HttpResult>;
   /** A socket to the room's WebSocket route, or the HTTP refusal. */
   open(roomId: string): Promise<ClientSocket | HttpResult>;
-  /** Drops every room's in-memory state and sockets; storage stays (a deploy or crash). */
-  restart(): Promise<void>;
+  /** Resets this room as a deploy or crash would: sockets dropped, memory lost, storage kept. */
+  restart(roomId: string): Promise<void>;
   /** Evicts the room; its sockets hibernate and stay connected. */
   hibernate(roomId: string): Promise<void>;
   /** Runs the room's alarm now, if one is armed. */

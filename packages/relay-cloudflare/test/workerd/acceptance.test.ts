@@ -172,7 +172,7 @@ describe("restart and hibernation", () => {
     const inflight = [1, 2, 3].map((i) =>
       admin.cmd("settings_update", update(i), `inflight-${i}`).catch(() => null),
     );
-    await R.restart();
+    await R.restart(c.room_id);
     const replies = await Promise.all(inflight);
     await a.until(() => a.closed !== null);
     await admin.until(() => admin.closed !== null);
@@ -208,7 +208,7 @@ describe("restart and hibernation", () => {
     const { c, admin, tokens } = await setup(1);
     const a = new SimAgent(R, c.room_id, tokens[0] as string);
     await a.connect();
-    await R.restart();
+    await R.restart(c.room_id);
     await a.until(() => a.closed !== null);
     await admin.until(() => admin.closed !== null);
     expect(await R.fireAlarm(c.room_id)).toBe(true);

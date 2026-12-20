@@ -3,12 +3,7 @@
 // (exports.default.fetch), rooms are TestRoom (the manual clock), and the
 // plugin's helpers stand in for restarts, hibernation and alarms.
 
-import {
-  abortAllDurableObjects,
-  evictDurableObject,
-  runDurableObjectAlarm,
-  runInDurableObject,
-} from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { emptyState, type RoomEvent, type RoomState, replay } from "@crewlatch/core";
 import type { ClientSocket, Created, HttpResult, RelayTarget } from "../harness/target.js";
@@ -91,7 +86,12 @@ export const workerd: RelayTarget = {
     }
     return wrap(res.webSocket);
   },
-  restart: () => abortAllDurableObjects(),
+  // Only this room: ctx.abort() resets the object as a crash would (sockets
+  // dropped with no close delivered, memory gone, storage kept). Other test
+  // files' rooms, running in parallel, are untouched.
+  restart: async (roomId) => {
+    await runInDurableObject(stub(roomId), (_i, s) => s.abort("test restart")).catch(() => {});
+  },
   hibernate: (roomId) => evictDurableObject(stub(roomId), { webSockets: "hibernate" }),
   fireAlarm: (roomId) => runDurableObjectAlarm(stub(roomId)),
   alarm: (roomId) => runInDurableObject(stub(roomId), (_i, s) => s.storage.getAlarm()),

@@ -128,7 +128,7 @@ describe("outgoing frames over 1 MiB", () => {
     expect(JSON.stringify(live).length).toBeGreaterThan(9_000_000);
     R.clock.advance(100);
     await admin.ok("settings_update", { settings: { lease_ttl_min: 42 } });
-    await R.restart();
+    await R.restart(c.room_id);
     await admin.until(() => admin.closed !== null);
     const w = await admin.connect();
     expect(w.mode).toBe("events");

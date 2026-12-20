@@ -19,9 +19,5 @@ export default defineProject({
     name: "relay-workerd",
     include: ["test/workerd/**/*.test.ts"],
     testTimeout: 60_000,
-    // One file at a time: restarts use abortAllDurableObjects, which resets
-    // every Durable Object in the runtime, so a restart in one file could
-    // reset another file's room mid-test (a flake seen about 1 run in 8).
-    fileParallelism: false,
   },
 });
