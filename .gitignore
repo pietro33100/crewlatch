@@ -5,3 +5,19 @@ spikes/.work/
 dist/
 coverage/
 *.tsbuildinfo
+
+# Secrets and per-user local state: never commit these.
+# (Crewlatch credentials live under .git/, so they can't be committed at all.)
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+.wrangler/
+*.pem
+*.key
+.claude/settings.local.json
+
+# Logs and debug output.
+*.log
+npm-debug.log*
+pnpm-debug.log*
