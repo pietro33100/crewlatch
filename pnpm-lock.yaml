@@ -220,6 +220,9 @@ importers:
       '@cloudflare/vitest-plugin':
         specifier: 1.13.0
         version: 1.13.0(@types/node@24.19.5)(vitest@5.1.2)
+      fast-check:
+        specifier: 5.0.1
+        version: 5.0.1
       wrangler:
         specifier: 4.176.0
         version: 4.176.0(@types/node@24.19.5)(vitest@5.1.2)
