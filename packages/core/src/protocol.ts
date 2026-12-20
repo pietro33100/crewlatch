@@ -26,18 +26,14 @@ export const CLOSE = {
   unsupported: 1003,
   /** A frame over the pre-hello cap (A15). */
   tooLarge: 1009,
-  /** A malformed frame before hello, or a second hello. */
-  badFrame: 4400,
   unauthorized: 4401,
   /** The member was revoked. */
   revoked: 4403,
-  /** The room doesn't exist. */
-  noRoom: 4404,
   /** No hello in time, or no sign of life for too long. */
   timeout: 4408,
   /** The same agent connected again on another socket. */
   replaced: 4409,
-  /** Too many sockets, or too many agents. */
+  /** The room can't take another agent (agent_connect refused; too many sockets is HTTP 429). */
   full: 4429,
 } as const;
 
