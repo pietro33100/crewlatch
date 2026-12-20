@@ -132,10 +132,26 @@ describe("abandonment timing", () => {
     const offAt = R.clock.now();
     a.close();
     await admin.until(() => admin.types().includes("agent_offline"));
-    R.clock.set(offAt + 10 * MIN - 1);
+    const deadline = offAt + 10 * MIN;
+    // Follow the alarms the room arms (hello deadline, sweeps): one lands exactly on the deadline.
+    for (let i = 0; ; i++) {
+      expect(i).toBeLessThan(20);
+      const armed = await R.alarm(c.room_id);
+      if (armed === null) throw new Error("no alarm armed before the deadline");
+      if (armed >= deadline) {
+        expect(armed).toBe(deadline);
+        break;
+      }
+      R.clock.set(armed);
+      expect(await R.fireAlarm(c.room_id)).toBe(true);
+      expect((await R.state(c.room_id)).live.tasks.t1?.status).toBe("claimed");
+    }
+    // An early wake 1 ms before changes nothing; the one on time releases the task.
+    R.clock.set(deadline - 1);
     expect(await R.fireAlarm(c.room_id)).toBe(true);
     expect((await R.state(c.room_id)).live.tasks.t1?.status).toBe("claimed");
-    R.clock.set(offAt + 10 * MIN);
+    expect(await R.alarm(c.room_id)).toBe(deadline);
+    R.clock.set(deadline);
     expect(await R.fireAlarm(c.room_id)).toBe(true);
     const { live } = await R.state(c.room_id);
     expect(live.tasks.t1).toMatchObject({ status: "ready", claimant: null });
@@ -150,20 +166,35 @@ describe("restart and hibernation", () => {
     await a.connect();
     const claim = await a.cmd("claim_task", { id: "t1" }, "claim-once");
     expect(claim.kind).toBe("ack");
+    const pre = (await R.state(c.room_id)).live;
     // Commands in flight while the object resets: some may land, none may half-land.
+    const update = (i: number) => ({ settings: { lease_ttl_min: 20 + i } });
     const inflight = [1, 2, 3].map((i) =>
-      admin.cmd("settings_update", { settings: { lease_ttl_min: 20 + i } }).catch(() => null),
+      admin.cmd("settings_update", update(i), `inflight-${i}`).catch(() => null),
     );
     await R.restart();
-    await Promise.all(inflight);
+    const replies = await Promise.all(inflight);
     await a.until(() => a.closed !== null);
     await admin.until(() => admin.closed !== null);
-    const before = await R.state(c.room_id);
-    expect(before.stored).toEqual(before.live);
+    // A fresh boot from storage: everything acked before the reset, and only
+    // the in-flight settings beyond it.
+    const booted = (await R.state(c.room_id)).live;
+    const { settings: _s0, seq: seq0, clock: _c0, ...restPre } = pre;
+    const { settings: _s1, seq: seq1, clock: _c1, ...restBooted } = booted;
+    expect(restBooted).toEqual(restPre);
+    expect(seq1 - seq0).toBeLessThanOrEqual(3);
+    expect([pre.settings.lease_ttl_min, 21, 22, 23]).toContain(booted.settings.lease_ttl_min);
     // Reconnect from last_seq: nothing lost, nothing twice.
     await a.connect();
     await admin.connect();
     expect(await a.cmd("claim_task", { id: "t1" }, "claim-once")).toEqual(claim);
+    // A reply that arrived was durable: its retry replays it exactly. One that
+    // didn't arrive either landed (and replays) or didn't (and runs now).
+    for (const [i, r] of replies.entries()) {
+      const again = await admin.cmd("settings_update", update(i + 1), `inflight-${i + 1}`);
+      if (r !== null) expect(again).toEqual(r);
+      else expect(again.kind).toBe("ack");
+    }
     a.assertClean();
     admin.assertClean();
     const { live, stored } = await R.state(c.room_id);

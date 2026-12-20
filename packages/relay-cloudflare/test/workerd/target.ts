@@ -49,9 +49,13 @@ export const stub = (roomId: string) => env.ROOM.getByName(roomId);
 
 /** The state rebuilt from the room's tables: what a restart would boot. */
 const fromStorage = (s: DurableObjectStorage): RoomState => {
-  const [snap] = s.sql.exec("SELECT seq, state_json FROM snapshot").toArray();
-  const from =
-    snap === undefined ? emptyState() : (JSON.parse(String(snap.state_json)) as RoomState);
+  const [snap] = s.sql.exec("SELECT seq FROM snapshot").toArray();
+  const json = s.sql
+    .exec("SELECT data FROM snapshot_parts ORDER BY n")
+    .toArray()
+    .map((p) => String(p.data))
+    .join("");
+  const from = snap === undefined ? emptyState() : (JSON.parse(json) as RoomState);
   const events = s.sql
     .exec("SELECT seq, at, type, payload_json FROM events WHERE seq > ? ORDER BY seq", from.seq)
     .toArray()

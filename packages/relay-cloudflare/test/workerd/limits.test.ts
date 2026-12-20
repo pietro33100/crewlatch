@@ -100,4 +100,44 @@ describe("outgoing frames over 1 MiB", () => {
     expect(w.snapshot).toEqual(live);
     late.assertClean();
   });
+
+  it("a state over the 8 MB row limit is stored in parts: commands, restarts and resumes keep working", async () => {
+    // Before parts, the first snapshot past a row's limit threw SQLITE_TOOBIG
+    // inside every later commit, and the room never recovered (review).
+    const c = await R.createRoom();
+    const admin = new SimAgent(R, c.room_id, c.token, { machineLabel: null });
+    await admin.connect();
+    const text = (n: number, k: number) => `${k}`.padEnd(n, "é");
+    const path = (k: number, j: number) => `src/${k}/${j}/${"p".repeat(480)}.ts`;
+    for (let b = 0; b < 15; b++) {
+      const tasks = Array.from({ length: 25 }, (_, i) => {
+        const k = b * 25 + i;
+        return {
+          id: `t${k}`,
+          title: text(200, k),
+          goal: text(1000, k),
+          done_when: text(1000, k),
+          notes: text(1000, k),
+          touches: Array.from({ length: 50 }, (_, j) => path(k, j)),
+        };
+      });
+      R.clock.advance(100);
+      await admin.ok("task_import", { tasks });
+    }
+    const { live } = await R.state(c.room_id);
+    expect(JSON.stringify(live).length).toBeGreaterThan(9_000_000);
+    R.clock.advance(100);
+    await admin.ok("settings_update", { settings: { lease_ttl_min: 42 } });
+    await R.restart();
+    await admin.until(() => admin.closed !== null);
+    const w = await admin.connect();
+    expect(w.mode).toBe("events");
+    R.clock.advance(100);
+    await admin.ok("settings_update", { settings: { lease_ttl_min: 43 } });
+    const after = await R.state(c.room_id);
+    expect(after.stored).toEqual(after.live);
+    expect(Object.keys(after.live.tasks).length).toBe(375);
+    expect(after.live.settings.lease_ttl_min).toBe(43);
+    admin.assertClean();
+  }, 120_000);
 });

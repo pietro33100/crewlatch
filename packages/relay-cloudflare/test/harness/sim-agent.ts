@@ -99,7 +99,12 @@ export class SimAgent {
   async until(cond: () => boolean, ms = 10_000): Promise<void> {
     const deadline = Date.now() + ms;
     while (!cond()) {
-      if (Date.now() > deadline) throw new Error("timed out waiting");
+      if (Date.now() > deadline) {
+        const seen = this.events.slice(-5).map((e) => `${e.seq}:${e.type}`);
+        throw new Error(
+          `timed out waiting (last_seq ${this.lastSeq}, closed ${JSON.stringify(this.closed)}, last events ${seen.join(" ")}, problems ${this.problems.length})`,
+        );
+      }
       await new Promise<void>((resolve) => {
         this.waiters.push(resolve);
         setTimeout(resolve, 50);
@@ -143,6 +148,10 @@ export class SimAgent {
         for (const e of f.events ?? []) this.apply({ v: 1, kind: "evt", ...e });
         if (this.lastSeq !== f.seq) this.problems.push(`welcome seq ${f.seq} != ${this.lastSeq}`);
       } else {
+        // A snapshot from before what this agent has already seen would lose events.
+        if (this.lastSeq !== null && f.seq < this.lastSeq) {
+          this.problems.push(`snapshot at ${f.seq} after ${this.lastSeq}`);
+        }
         this.lastSeq = f.seq;
       }
       this.agentId = f.agent?.id ?? this.agentId;

@@ -26,6 +26,11 @@ describe("TestRoom: the manual clock", () => {
     await a.ok("lease_acquire", { patterns: ["src/x.ts"], mode: "exclusive", minutes: 1 });
     // Events go out before their ack, so this one has arrived.
     expect(a.events.find((e) => e.type === "lease_acquired")?.at).toBe(T0 + 5_000);
+    // The socket's hello deadline (opened at T0 + 123) comes first, then the lease's.
+    const hello = T0 + 123 + 10_001;
+    expect(await R.alarm(c.room_id)).toBe(hello);
+    R.clock.set(hello);
+    expect(await R.fireAlarm(c.room_id)).toBe(true);
     expect(await R.alarm(c.room_id)).toBe(T0 + 5_000 + MIN);
   });
 
@@ -70,7 +75,9 @@ describe("the production Room: the real clock", () => {
     if (ws === null) throw new Error("no socket");
     ws.accept();
     const frames: string[] = [];
-    ws.addEventListener("message", (e: MessageEvent) => frames.push(String(e.data)));
+    ws.addEventListener("message", (e: MessageEvent) => {
+      frames.push(String(e.data));
+    });
     ws.send(JSON.stringify({ v: 1, kind: "hello", token: created.body.token }));
     for (let i = 0; i < 100 && frames.length === 0; i++)
       await new Promise((r) => setTimeout(r, 20));

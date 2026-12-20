@@ -32,21 +32,51 @@ describe("POST /v1/rooms", () => {
   });
 
   it("refuses every create when the relay has no secret set", async () => {
-    const req = new Request("http://relay.test/v1/rooms", {
-      method: "POST",
-      headers: { Authorization: "Bearer ", "Content-Type": "application/json" },
-      body: JSON.stringify({ admin_name: "Ada" }),
-    });
+    // A well-formed bearer, even the configured one: only the missing secret refuses it.
+    const req = (token: string) =>
+      new Request("http://relay.test/v1/rooms", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ admin_name: "Ada" }),
+      }) as IncomingRequest;
     const { ROOM_CREATE_SECRET: _unset, ...noSecret } = env;
-    const res = await worker.fetch(req as IncomingRequest, noSecret);
-    expect({ status: res.status, body: await res.json() }).toEqual(refusedCreate);
-    const empty = { ...env, ROOM_CREATE_SECRET: "" } as Env;
-    const req2 = new Request(req.url, {
-      method: "POST",
-      headers: { Authorization: "Bearer x" },
-      body: "{}",
-    });
-    expect((await worker.fetch(req2 as IncomingRequest, empty)).status).toBe(403);
+    for (const e of [noSecret, { ...env, ROOM_CREATE_SECRET: "" } as Env]) {
+      for (const token of [SECRET, "x", "undefined"]) {
+        const res = await worker.fetch(req(token), e);
+        expect({ status: res.status, body: await res.json() }).toEqual(refusedCreate);
+      }
+    }
+    // The same request passes when the secret is set: the refusal above is the unset secret's.
+    expect((await worker.fetch(req(SECRET), env)).status).toBe(201);
+  });
+
+  it("answers a failed room call with a fixed internal error", async () => {
+    const failing = {
+      ...env,
+      ROOM: {
+        getByName: () => ({
+          create: () => Promise.reject(new Error("peer text that must not be echoed")),
+          join: () => Promise.reject(new Error("peer text that must not be echoed")),
+        }),
+      },
+    } as unknown as Env;
+    const call = (path: string, auth: Record<string, string>, body: unknown) =>
+      new Request(`http://relay.test${path}`, {
+        method: "POST",
+        headers: { ...auth, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }) as IncomingRequest;
+    const internal = {
+      status: 500,
+      body: { code: "internal", message: "the relay couldn't handle this request" },
+    };
+    for (const req of [
+      call("/v1/rooms", { Authorization: `Bearer ${SECRET}` }, { admin_name: "Ada" }),
+      call("/v1/rooms/r_aaaaaaaaaaaaaaaa/join", {}, { invite: "x", name: "Bo" }),
+    ]) {
+      const res = await worker.fetch(req, failing);
+      expect({ status: res.status, body: await res.json() }).toEqual(internal);
+    }
   });
 
   it("checks the body: one JSON object, at most 16 KiB, valid fields", async () => {

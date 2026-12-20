@@ -14,9 +14,11 @@ export default defineConfig({
       reporter: ["text-summary", "text"],
       thresholds: {
         "packages/core/src/**/*.ts": { lines: 90 },
-        // The engine runs on Node in the relay-node project. v8 can't see into
-        // workerd, so the Durable Object adapter and the Worker aren't measured.
+        // The engine is measured on Node (relay-node) and on workerd; the
+        // Durable Object adapter and the Worker, which import cloudflare:workers,
+        // only on workerd (plugin 1.13 reports v8 coverage from there).
         "packages/relay-cloudflare/src/engine/**/*.ts": { lines: 90 },
+        "packages/relay-cloudflare/src/*.ts": { lines: 90 },
       },
     },
   },
