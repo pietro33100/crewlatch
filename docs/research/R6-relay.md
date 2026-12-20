@@ -43,7 +43,7 @@
   - (local) `vitest run --coverage` with v8 succeeds with the workerd project in it.
   - **Correction (2026-12-20, found in review):** the step-1 note said code run in workerd isn't measured. It is: `test:cov` reports `src/room.ts` and `src/index.ts` (93.5% and 96.9% lines), which import `cloudflare:workers` and so run only in workerd. With plugin 1.13.0, v8 coverage reaches into workerd despite the docs' sentence. Both files are now under the 90% threshold.
 - `evictDurableObject(stub, { webSockets: "close" | "hibernate" })` defaults to hibernate. `abortAllDurableObjects()` "does not delete persisted data". Storage is isolated per test file, not per test.
-  - `abortAllDurableObjects()` "Resets all Durable Object instances", across test files. (local) With files in parallel, a restart in one file occasionally reset another file's room mid-test (about 1 run in 8: a client's close was never answered). The workerd project runs files one at a time (`fileParallelism: false`); 10 runs since, no failure.
+  - `abortAllDurableObjects()` "Resets all Durable Object instances", across test files, so the workerd target now resets only the room under test (`ctx.abort()` through `runInDurableObject`). **Correction:** this was first blamed for a flaky test; it wasn't the cause (see "Close replies").
 - (local) `exports.default.fetch(url, { headers: { Upgrade: "websocket" } })` returns a `webSocket` that the test `accept()`s. The upgrade goes through the real Worker routing.
 
 ## Install
@@ -67,6 +67,7 @@
   - `--local` "Run[s] locally with remote bindings disabled". With `--ip 127.0.0.1`, `lsof` shows every listener on 127.0.0.1: the relay port, the inspector on 9229, and five ephemeral internal ports (node and workerd).
   - The startup banner runs an npm update check (`fetchLatestNpmVersion`); `WRANGLER_HIDE_BANNER=true` skips both, and `WRANGLER_SEND_METRICS=false` keeps metrics off.
   - When it detects an AI agent, the banner also prints a recommendation to install another CLI. The scripts hide the banner; nothing here acts on it.
+- **Close replies (local, workerd 1.20261216.1, compatibility date 2026-12-17).** When a client closes a hibernatable socket and `webSocketClose` doesn't call `ws.close()`, the client's `close` event comes about **10 s** later (10.0 s in 4 of 4 tries), when the runtime gives up waiting; the automatic reply expected from the 2026-04-07 date didn't happen. A test that waited 10 s for that close therefore failed now and then (CI run #5, Windows, Node 24, and about 1 run in 8 locally). `webSocketClose` now answers with `ws.close()`: closes complete in under 1 ms (40 of 40), and `test/workerd/http.test.ts` checks it.
 - **Row size (local).** A 14 MB value makes `sql.exec` throw `string or blob too big: SQLITE_TOOBIG` (found by the review on `wrangler dev`; R5 gives the limit as 8 MB per string or row). Snapshots are now stored in parts of at most 1.5 MB, and a state over 9 MB round-trips on workerd (`test/workerd/limits.test.ts`).
 - **Rows read (local, `cursor.rowsRead`, `test/workerd/cost.test.ts`).**
   - A primary-key lookup that finds nothing reads 0; one that finds a row reads 1.

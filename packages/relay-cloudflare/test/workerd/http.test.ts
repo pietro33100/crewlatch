@@ -18,6 +18,23 @@ const refusedCreate = {
   body: { code: "forbidden", message: "creating a room needs the relay's create secret" },
 };
 
+describe("closing", () => {
+  it("answers a client's close at once, not after the runtime's 10 s timeout", async () => {
+    // Before the room replied, every client close took about 10 s to complete,
+    // which made a test waiting 10 s for it flaky (review of CI run #5).
+    const c = await R.createRoom();
+    for (let i = 0; i < 5; i++) {
+      const a = new SimAgent(R, c.room_id, c.token, { machineLabel: null });
+      await a.connect();
+      const t = Date.now();
+      a.close();
+      await a.until(() => a.closed !== null, 2_000);
+      expect(Date.now() - t).toBeLessThan(1_000);
+      expect(a.closed).toEqual({ code: 1000, reason: "closed" });
+    }
+  });
+});
+
 describe("POST /v1/rooms", () => {
   it("needs the create secret as a bearer token", async () => {
     const body = { admin_name: "Ada" };

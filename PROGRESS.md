@@ -33,7 +33,10 @@ Per §15 Q5 this is the spec's Phase 7 relay, built first. It meets the spec's P
 - **Differential test:** core's random walks run through both `execute()` and the engine's command path, with restarts, snapshots, pruning and clock step-backs; outcomes and states must match after every step. At `FC_NUM_RUNS=2000`: 4,974 restarts, 732 replays, 762 conflicts and 309 step-backs, with snapshots and pruning in every run. This carries core's §6 invariant proofs over to the relay.
 - **Cost test:** rows written, rows read and `setAlarm` calls for every operation in the cost note, pinned exactly, plus the snapshot's cost and the reads of a wake from hibernation.
 - Coverage (lines): core 99.9%, the engine 97.15%, the Durable Object adapter 93.5%, the Worker 96.9%, all under 90% thresholds. v8 coverage turned out to reach into workerd (R6 corrected). Clean at `FC_NUM_RUNS=2000`.
-- **A flake, fixed:** the workerd target's restart used `abortAllDurableObjects`, which resets every Durable Object in the runtime, so a restart in one file occasionally reset another file's room (about 1 run in 8). It now aborts only the room under test (`ctx.abort()` through `runInDurableObject`), and test files run in parallel again. 10 runs of the workerd suite and 3 coverage runs since, no failure.
+- **A flake, and its real cause:** a resume test failed about 1 run in 8 locally, and once in CI (run #5, `main`, Windows, Node 24).
+  - It was first blamed on `abortAllDurableObjects`, which resets every room in the runtime. The workerd target now resets only the room under test, which is better isolation either way, and test files run in parallel. But the failure came back in CI.
+  - The real cause: the room never answered a client's close frame, so every client-initiated close took about 10 s to complete, and the test waited exactly 10 s. `webSocketClose` now replies, closes complete in under 1 ms, and a test checks it (it fails without the fix).
+  - This was a relay bug too: real clients' closes would have hung for 10 s.
 - **Teeth check** (before the review): ten planted bugs, each caught by the named test and reverted: idem rows not persisted, no reconcile at boot, the clock read twice per event, state booted without `state.clock`, no pre-hello cap, frames sent before `durable()`, no re-arm after a tick, no `evt` to the sender, an agent id reused across members, fan-out in the wrong order.
 - **Smoke test against `wrangler dev`:** create (refused without the secret), join by invite, two agents race for one task (one ack, one conflict), wrangler killed and started again on the same state, both resume from `last_seq` with nothing lost and their agent ids kept, and the winner's retried claim returns the stored outcome. All passed.
 
@@ -153,7 +156,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - Room creation needs the relay's create secret and fails closed without one.
   - A15: 16 KiB inbound frames until hello succeeds (larger closes 1009), 1 MiB after (larger is refused, the socket stays open), outbound frames over 1 MiB as parts.
   - **Snapshot interval: 100 events**, not 500 (ADRs 0003, 0004 and 0010 updated). A wake from hibernation reads 12 rows plus the events since the snapshot: 62 on average instead of 262, for about 1.6 more rows written per 100 events.
-  - Workerd tests restart only their own room, and test files run in parallel.
+  - Workerd tests restart only their own room, and test files run in parallel. The room answers client close frames itself (they took 10 s before).
 
 ## Next
 1. Phase 3, the local agent process and the CLI, starting in plan mode. From Phase 2 it inherits:

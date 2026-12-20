@@ -170,6 +170,14 @@ export class Room extends DurableObject<Env> {
   }
 
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    // Answer the peer's close frame. Without this the client's close waits
+    // about 10 s for the runtime to give up (measured on workerd 1.20261216.1,
+    // despite the 2026-04-07 auto-reply date). 1005 and 1006 can't be sent.
+    try {
+      ws.close(code === 1005 || code === 1006 ? 1000 : code, "closed");
+    } catch {
+      // Already closed (the runtime answered, or the relay closed it first).
+    }
     await this.guard(() => this.engine.onClose(new WsConn(ws), code));
   }
 
