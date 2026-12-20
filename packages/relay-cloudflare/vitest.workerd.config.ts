@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+import { fileURLToPath } from "node:url";
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { defineProject } from "vitest/config";
+
+export default defineProject({
+  plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.test.jsonc" } })],
+  resolve: {
+    alias: { "@crewlatch/core": fileURLToPath(new URL("../core/src/index.ts", import.meta.url)) },
+  },
+  test: {
+    name: "relay-workerd",
+    include: ["test/workerd/**/*.test.ts"],
+    testTimeout: 60_000,
+  },
+});

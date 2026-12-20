@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"],
+    "paths": { "@crewlatch/core": ["../core/src/index.ts"] }
+  },
+  "include": [
+    "src/engine",
+    "test/node",
+    "test/support",
+    "test/harness",
+    "bench",
+    "scripts",
+    "*.config.ts"
+  ]
+}

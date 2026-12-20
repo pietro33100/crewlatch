@@ -1,0 +1,21 @@
+{
+  "name": "@crewlatch/relay-cloudflare",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Crewlatch relay on Cloudflare: one Durable Object per room, wrapping @crewlatch/core.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.worker.json && tsc -p tsconfig.node.json",
+    "types": "wrangler types --env-interface Env",
+    "dev": "node scripts/dev.ts",
+    "bench": "node bench/latency.ts"
+  },
+  "dependencies": {
+    "@crewlatch/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "wrangler": "4.176.0"
+  }
+}

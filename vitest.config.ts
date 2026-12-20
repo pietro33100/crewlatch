@@ -3,7 +3,11 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    projects: ["packages/*"],
+    projects: [
+      "packages/core",
+      "packages/relay-cloudflare/vitest.node.config.ts",
+      "packages/relay-cloudflare/vitest.workerd.config.ts",
+    ],
     coverage: {
       provider: "v8",
       include: ["packages/*/src/**/*.ts"],

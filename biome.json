@@ -13,7 +13,9 @@
       "!**/dist",
       "!**/coverage",
       "!pnpm-lock.yaml",
-      "!**/*.md"
+      "!**/*.md",
+      "!**/worker-configuration.d.ts",
+      "!**/.wrangler"
     ]
   },
   "formatter": {

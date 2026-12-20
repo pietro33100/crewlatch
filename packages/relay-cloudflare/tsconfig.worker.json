@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["ES2024"],
+    "types": ["./worker-configuration.d.ts", "@cloudflare/vitest-plugin/types"],
+    "paths": { "@crewlatch/core": ["../core/src/index.ts"] }
+  },
+  "include": ["src", "test/workerd", "test/harness"]
+}

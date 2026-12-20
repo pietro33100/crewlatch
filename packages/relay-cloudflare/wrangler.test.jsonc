@@ -1,0 +1,21 @@
+// Test-only config: the Worker under test is test/workerd/worker.ts, which adds
+// TestRoom (production Room with a manual clock). ROOM_PROD keeps the real clock.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "crewlatch-relay-test",
+  "main": "test/workerd/worker.ts",
+  "compatibility_date": "2026-12-17",
+  // No usage metrics from this project, whatever the user setting.
+  "send_metrics": false,
+  "alias": { "@crewlatch/core": "../core/src/index.ts" },
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOM", "class_name": "TestRoom" },
+      { "name": "ROOM_PROD", "class_name": "Room" }
+    ]
+  },
+  "exports": {
+    "TestRoom": { "type": "durable-object", "storage": "sqlite" },
+    "Room": { "type": "durable-object", "storage": "sqlite" }
+  }
+}
