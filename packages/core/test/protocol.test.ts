@@ -4,11 +4,13 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   CLOSE,
+  CreateRoomSchema,
   canonicalJson,
   chunkFrame,
   encodeFrame,
   FRAME_LIMITS,
   fitsFrame,
+  JoinRequestSchema,
   PartAssembler,
   PING,
   PONG,
@@ -242,5 +244,37 @@ describe("relay commands", () => {
     expect(RelayCommandSchemas.invite_create.safeParse({ x: 1 }).success).toBe(false);
     expect(RelayCommandSchemas.invite_revoke.safeParse({ invite_id: "i_1" }).success).toBe(true);
     expect(RelayCommandSchemas.invite_list.safeParse({}).success).toBe(true);
+  });
+});
+
+describe("HTTP bodies", () => {
+  it("create needs a room id and an admin name; settings stay for the relay to check", () => {
+    expect(CreateRoomSchema.safeParse({ room_id: "r_1", admin_name: "Ada" }).success).toBe(true);
+    const withSettings = { room_id: "r_1", admin_name: "Ada", settings: { lease_ttl_min: 5 } };
+    expect(CreateRoomSchema.safeParse(withSettings).success).toBe(true);
+    for (const bad of [
+      null,
+      {},
+      { room_id: "r_1" },
+      { room_id: "../x", admin_name: "Ada" },
+      { room_id: "r_1", admin_name: "/home/x" },
+      { room_id: "r_1", admin_name: "Ada", extra: 1 },
+      { room_id: "r_1", admin_name: "Ada", settings: [] },
+    ]) {
+      expect(CreateRoomSchema.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it("join needs an invite code of at most 64 characters and a name", () => {
+    expect(JoinRequestSchema.safeParse({ invite: "abcd-efgh", name: "Bo" }).success).toBe(true);
+    for (const bad of [
+      { invite: "", name: "Bo" },
+      { invite: "x".repeat(65), name: "Bo" },
+      { invite: 5, name: "Bo" },
+      { invite: "abc", name: "" },
+      { invite: "abc", name: "Bo", role: "admin" },
+    ]) {
+      expect(JoinRequestSchema.safeParse(bad).success).toBe(false);
+    }
   });
 });

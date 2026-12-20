@@ -266,6 +266,23 @@ export const settingsHash = (settings: RoomSettings): string => {
   return h.toString(16).padStart(16, "0");
 };
 
+// ------------------------------------------------------------ HTTP API
+
+/** `POST /v1/rooms` (with the relay's create secret). */
+export const CreateRoomRequestSchema = z.strictObject({
+  admin_name: NameSchema,
+  /** Room settings (RoomSettingsSchema); validated by the relay with its own message. */
+  settings: z.record(z.string(), z.unknown()).optional(),
+});
+/** What the Worker passes the room's Durable Object: the request plus the room id it chose. */
+export const CreateRoomSchema = CreateRoomRequestSchema.extend({ room_id: IdSchema });
+
+/** `POST /v1/rooms/:room/join`. The code is typed by a human: case, spaces and dashes are ignored. */
+export const JoinRequestSchema = z.strictObject({
+  invite: z.string().min(1).max(64),
+  name: NameSchema,
+});
+
 // ------------------------------------------------------- relay commands
 
 /**

@@ -49,9 +49,12 @@ export const SQL = {
     "INSERT INTO invites (id, hash, role, expires_at, uses_left, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
   /** A scan, not an index: a room keeps at most a hundred invites. */
   selectInviteByHash: "SELECT id, role, expires_at, uses_left, revoked FROM invites WHERE hash = ?",
+  selectInviteById: "SELECT id, role, expires_at, uses_left, revoked FROM invites WHERE id = ?",
   selectInvites:
     "SELECT id, role, expires_at, uses_left, revoked, created_at FROM invites ORDER BY created_at, id",
-  countInvites: "SELECT COUNT(*) AS n FROM invites",
+  /** Invites that can still be used at the given time. */
+  countInvites:
+    "SELECT COUNT(*) AS n FROM invites WHERE revoked = 0 AND uses_left > 0 AND expires_at > ?",
   useInvite: "UPDATE invites SET uses_left = uses_left - 1 WHERE id = ? AND uses_left > 0",
   revokeInvite: "UPDATE invites SET revoked = 1 WHERE id = ?",
   /** Drop invites that can never be used again: expired (at or before ?), used up, or revoked. */
