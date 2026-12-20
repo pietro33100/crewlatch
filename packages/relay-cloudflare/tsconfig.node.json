@@ -3,6 +3,8 @@
   "compilerOptions": {
     "noEmit": true,
     "types": ["node"],
+    // scripts/ and bench/ run under Node's type stripping, which needs the .ts extension.
+    "allowImportingTsExtensions": true,
     "paths": { "@crewlatch/core": ["../core/src/index.ts"] }
   },
   "include": [

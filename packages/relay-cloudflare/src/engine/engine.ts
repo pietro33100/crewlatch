@@ -131,6 +131,8 @@ export class RoomEngine {
   private behind = false;
   private broken = false;
   private stepBacks = 0;
+  /** setAlarm calls: each is billed as a row written. */
+  private alarmsSet = 0;
   /** The last frame from each socket (in memory; pings and attachments cover hibernation). */
   private readonly heard = new Map<string, number>();
   private readonly buckets = new Map<string, RateLimiter>();
@@ -169,9 +171,16 @@ export class RoomEngine {
     return this.s.room_id !== null;
   }
 
-  stats(): { rows_written: number; clock_step_back: number; seq: number; sockets: number } {
+  stats(): {
+    rows_written: number;
+    alarms_set: number;
+    clock_step_back: number;
+    seq: number;
+    sockets: number;
+  } {
     return {
       rows_written: this.host.store.rowsWritten(),
+      alarms_set: this.alarmsSet,
       clock_step_back: this.stepBacks,
       seq: this.s.seq,
       sockets: this.host.conns().length,
@@ -805,6 +814,7 @@ export class RoomEngine {
 
   private arm(at: number): void {
     this.armedAt = at;
+    this.alarmsSet += 1;
     this.host.setAlarm(at);
   }
 }
