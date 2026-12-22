@@ -8,6 +8,9 @@ import { directLink, serveLink, workerLink } from "./link.js";
 
 declare const __CREWLATCH_VERSION__: string;
 
+/** Longest time between the two signals of an ordinary end, on a busy machine. */
+const GOODBYE_MS = 1_000;
+
 /** stdout is the MCP channel, so anything said goes to stderr, without details. */
 const log = (line: string): void => {
   process.stderr.write(`crewlatch: ${line}\n`);
@@ -33,6 +36,12 @@ if (!isMainThread && parentPort !== null) {
     // A moment for the worker to close its socket, so the room sees us leave.
     onClosed: () => setTimeout(() => process.exit(0), 50),
   });
-  process.on("SIGINT", front.close);
-  process.on("SIGTERM", front.close);
+  // Claude Code ends a server with SIGINT, and SIGTERM 100 ms later (F18). Any
+  // other signal is someone else's: a SIGINT that nothing follows is ignored,
+  // and a SIGTERM out of the blue is a kill, which the user must hear of (A11).
+  let interrupted = Number.NEGATIVE_INFINITY;
+  process.on("SIGINT", () => {
+    interrupted = performance.now();
+  });
+  process.on("SIGTERM", () => front.close(performance.now() - interrupted < GOODBYE_MS));
 }

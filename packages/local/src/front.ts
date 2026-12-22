@@ -31,7 +31,8 @@ export interface FrontOptions {
 
 export interface Front {
   agent: LocalAgent;
-  close(): void;
+  /** `goodbye` is false when Claude Code didn't ask for it: the waiter then speaks up. */
+  close(goodbye?: boolean): void;
 }
 
 export const startFront = async (o: FrontOptions): Promise<Front> => {
@@ -132,16 +133,16 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
   };
   server.onerror = (e) => log(`mcp: ${e.name}`);
 
-  const close = (): void => {
+  const close = (goodbye = true): void => {
     if (closed) return;
     closed = true;
     agent.close();
     metrics.flush();
     waiting.close();
-    data.removeRun(o.claudePid, process.pid);
+    if (goodbye) data.removeRun(o.claudePid, process.pid);
     o.onClosed?.();
   };
-  server.onclose = close;
+  server.onclose = () => close();
   await server.connect(new StdioServerTransport(o.stdin, o.stdout));
   return { agent, close };
 };

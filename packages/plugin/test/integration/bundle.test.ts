@@ -218,6 +218,59 @@ describe("the command hooks", () => {
     expect(hook("waiter.js", start("s-1"))).toEqual({ code: 2, out: "", err: `${LINES.dead}\n` });
     expect(hook("waiter.js", start("s-1")).code).toBe(0); // said once
   });
+
+  // Windows has no signals: there, every kill is a SIGKILL.
+  describe.skipIf(process.platform === "win32")("when the server is sent a signal", () => {
+    const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const running = async (): Promise<Server> => {
+      room = await makeRoom();
+      join_(room);
+      const s = serve();
+      await s.mcp.initialize();
+      hook("session-start.js", start("s-1"));
+      await s.mcp.hook("prompt", { session: "s-1", cwd: repo });
+      return s;
+    };
+
+    it("says so after a plain kill, though the server left tidily", async () => {
+      const s = await running();
+      s.child.kill("SIGTERM");
+      expect(await s.exited).toBe(0);
+      expect(hook("waiter.js", start("s-1"))).toEqual({
+        code: 2,
+        out: "",
+        err: `${LINES.dead}\n`,
+      });
+    });
+
+    it("stays quiet when Claude Code closes it: SIGINT, then SIGTERM (F18)", async () => {
+      const s = await running();
+      s.child.kill("SIGINT");
+      await pause(100);
+      const t = performance.now();
+      s.child.kill("SIGTERM");
+      expect(await s.exited).toBe(0);
+      expect(performance.now() - t).toBeLessThan(350); // SIGKILL would follow at 400
+      expect(hook("waiter.js", start("s-1"))).toEqual({ code: 0, out: "", err: "" });
+    });
+
+    it("goes on protecting edits after a SIGINT that nothing follows", async () => {
+      const s = await running();
+      const bo = await (room as TestRoom).teammate(["src/held/**"]);
+      await vi.waitFor(async () =>
+        expect(JSON.stringify(await s.mcp.hook("pre_edit", at("src/held/a.ts")))).toContain(
+          bo.name,
+        ),
+      );
+      s.child.kill("SIGINT");
+      await pause(1_200);
+      expect(JSON.stringify(await s.mcp.hook("pre_edit", at("src/held/a.ts")))).toContain(bo.name);
+      expect(hook("waiter.js", start("s-1")).code).toBe(0);
+      s.child.kill("SIGTERM"); // long after: a kill, not a goodbye
+      await s.exited;
+      expect(hook("waiter.js", start("s-1")).code).toBe(2);
+    });
+  });
 });
 
 describe("the crewlatch command", () => {
