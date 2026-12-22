@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 3: the local agent process, the plugin and the CLI. Complete on macOS; not pushed, so CI hasn't run it.** Branch `phase-3`, from `phase-2`. Phase 2 is on `main` and green in CI. Nothing has been deployed. Phase 4 starts in plan mode in a new session.
+**Phase 3: the local agent process, the plugin and the CLI. Complete.** Branch `phase-3`, from `phase-2`, pushed on 2026-12-22. CI runs six jobs on it: the tests on Ubuntu and Windows with Node 24 and 26, and the contract tests on both systems. `main` moves to it once they are green. Nothing has been deployed. Phase 4 starts in plan mode in a new session.
 
 ## Phase 3 (2026-12-22)
 The plugin connects Claude Code to the room: an edit of a file another agent has leased is denied. ADR 0011 records the design.
@@ -11,11 +11,11 @@ The plugin connects Claude Code to the room: an edit of a file another agent has
 - **`packages/plugin`**: manifest, hooks, skill, `/crewlatch:status` and `/crewlatch:join`, the CLI as `bin/crewlatch`, and the bundles.
 - **`packages/cli`**: `relay dev`, `room create`, `invite`, `join`, `doctor`.
 - **The guard against Claude Code changing under us** (three behaviours its docs don't promise: U1, U2, U3): contract tests on the real `claude`, checks at run time that warn within the turn, and `crewlatch doctor`, which probes versions it doesn't know and exits 1 with a banner if one is broken. The probe and the contract tests run against a local stub: no login, no tokens.
-- **CI:** a new job, `contract`, on Ubuntu and Windows with Claude Code pinned to 2.1.355. It has not run yet.
+- **CI:** a new job, `contract`, on Ubuntu and Windows with Claude Code pinned to 2.1.355.
 - **Docs:** ADR 0011, ADRs 0001, 0002, 0006, 0007 and 0008 updated, DESIGN §3–6, §8 and §12, FACTS F39–F51, `docs/demo.md`, and A16 (open).
 
-**Tests:** 668 in 52 files (core 239, local 272, CLI 40, the bundles as real processes 10, relay 107), plus 17 contract tests, of which 16 run on macOS and one only on Windows.
-- Coverage (lines): `packages/local` 95.98%, its client 95.03%, core 100%. `cli/src` is at 87.42%, `cli/src/probe` at 9.45% and `plugin/src` at 0%: those last two run only inside the contract tests and the bundles, which v8 coverage doesn't see.
+**Tests:** 675 in 53 files (core 239, local 275, CLI 44, the bundles as real processes 10, relay 107), plus 19 contract tests, of which one runs only on Windows and six don't run there.
+- Coverage (lines): `packages/local` about 96%, its client 95%, core 100%. `cli/src` is at about 87%, `cli/src/probe` at about 12% and `plugin/src` at 0%: those last two run only inside the contract tests and the bundles, which v8 coverage doesn't see.
 - The push guard is compared with a real bash and a stand-in git, on the integration branch and on a task branch.
 - `pnpm demo --auto` passes: two worktrees and three haiku sessions.
 - **Teeth check:** 27 planted bugs, each caught by a test. Ten of the reviewer's 16 survived at first; the tests were strengthened until none did.
@@ -46,12 +46,19 @@ The plugin connects Claude Code to the room: an edit of a file another agent has
 - Nested `eval` made the push guard slow on hostile input (0.4 s). Nesting is now bounded.
 - The demo failed when Claude worded the warning differently. It now looks for the two facts, not for a phrase.
 
+**Found and fixed by CI**, on its first runs with Phase 3:
+- **An edit made before the first connection went through unchecked.** On busy runners Claude's first edit beat the relay's welcome. The gate now waits up to 600 ms for the first attempt to connect, and not at all once one has failed.
+- **Doctor called every Windows credentials file exposed.** It compared account names from the environment, and took `SYSTEM` and `Administrators` for other people. It now compares account ids, and no token is saved if the folder can't be made private.
+- **On a slow machine, doctor called Claude Code broken.** The launch hook hit its 3 s limit, and the U3 check took its silence for a missing `CLAUDE_PID`. The limit is 10 s now, and a `FAIL` for U3 needs evidence.
+- The push guard's time test limited the sum of 20 hostile inputs to 2 s; Windows took 2.2 s. Each input now has to stay under the hook's own limit.
+
 **Tests changed to new behaviour** (not weakened):
 - Releasing one of two patterns is refused (was: both released).
 - `lease` answers repeat the caller's own patterns, and `claim_task` lists leases after the label.
 - Two `room create` tests were replaced by ones that run the printed steps against a bare origin.
 - Doctor's banner is expected at the top and the bottom.
 - The waiter's tests send a Stop hook for each turn, and accept either of two fixed lines after a crash.
+- Two contract tests answer only once our agent is in the room, as a real model's delay allows. Edits before that are tested in `packages/local`.
 
 ## Phase 2 (2026-12-20)
 Per §15 Q5 this is the spec's Phase 7 relay, built first. It meets the spec's Phase 2 acceptance criteria on workerd, locally, with no Cloudflare account. ADR 0010 records the design.
@@ -216,7 +223,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 
 ## Next
 1. **Decide A16** (`docs/AMENDMENTS.md`): your own ended session, or the original after `/branch`, blocks your next session's edits for up to 30 minutes. Option 3 is recommended.
-2. **Push `phase-3`** (needs an OK). That runs the contract job for the first time, and the plugin on Windows for the first time.
+2. **Fast-forward `main` to `phase-3`** once CI is green on its last commit.
 3. **Phase 4**, starting in plan mode: `send`, `inbox`, `contract`, the digest, PostToolBatch, the waiter's long poll, `doctor --stats`.
 4. Phase branches stay stacked: `phase-4` starts from `phase-3`, and `main` is fast-forwarded once a phase's CI is green.
 
@@ -231,7 +238,8 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **The cost figures assume** production counts rows written as local workerd reports them (UNDOCUMENTED), and that auto-answered pings may be billed as incoming messages.
 - **The lease index** is a per-process cache of 16 rooms. A relay hosting more rooms in one isolate rebuilds the index when it switches; correct, just slower.
 - **From Phase 3:**
-  - **Windows is untested.** Its contract job hasn't run. Windows has no signals, so an ordinary end might look like a crash there. There is no pseudo-terminal we can drive there, so the U2, crash and `/branch` contract tests don't run on it, and doctor will say `NOT CHECKED` for U2.
+  - **Windows is only partly tested.** U1, U3, the lease gate and the end of `claude -p` are checked there in CI. There is no pseudo-terminal we can drive, so the U2, crash and `/branch` contract tests don't run on it, and doctor says `NOT CHECKED` for U2. How an interactive session ends there is unknown (F50).
+  - **The first edit can still go unchecked** if connecting to the room takes longer than the gate can wait (600 ms, on top of the first prompt's 1.5 s). Nothing tells Claude about it yet; Phase 4's delivery could.
   - **Agents can't land work until Phase 6.** The push guard blocks pushes to the integration branch, and `crewlatch merge` doesn't exist yet. A person merges.
   - The push guard doesn't expand variables or aliases, or open scripts. Shell commands can also write files without the gate. Phase 6's git guards are the backstop for both.
   - Until there is a marketplace (Phase 8), sessions start with `--plugin-dir` and a `--settings` line, which `join` prints.

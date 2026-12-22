@@ -1,6 +1,6 @@
 # Facts Crewlatch relies on (Phase 0, 2026-12-19; re-checked 2026-12-22 on 2.1.355)
 
-**Phase 3 re-check (S-f, `spikes/f-token-free-harness`).** F7, F8, F9 and F14 hold on 2.1.355. F17 was wrong and is corrected. F8 and F15 now cover `/branch`, and F7 a crash during a call. New facts: F39–F51.
+**Phase 3 re-check (S-f, `spikes/f-token-free-harness`).** F7, F8, F9 and F14 hold on 2.1.355. F17 was wrong and is corrected. F8 and F15 now cover `/branch`, and F7 a crash during a call. New facts: F39–F51. In CI, U1 and U3 also hold on Ubuntu and Windows, and U2 on Ubuntu.
 
 These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 27. **Crewlatch's minimum Claude Code is 2.1.328**, the first version with `onFailure` on `mcp_tool`. Everything else used is older or unversioned in the docs. CI and contract tests pin 2.1.355. Each fact has a minimum version where the docs state one, and a source: a research sheet (R1–R5, with doc URLs inside) or a spike (S-a … S-e, with measured numbers). **Bold** marks facts that change the spec. Re-verify everything here when Claude Code's minor version moves.
 
