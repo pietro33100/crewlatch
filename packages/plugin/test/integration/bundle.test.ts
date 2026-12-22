@@ -163,8 +163,10 @@ describe("dist/local.js", () => {
     expect(await s.exited).toBe(0);
     expect(performance.now() - t).toBeLessThan(1_000);
     expect(data.readRun(process.pid)).toBeNull();
-    await vi.waitFor(() =>
-      expect(JSON.stringify(bo.client.events.at(-1))).toMatch(/agent_(offline|status)/),
+    // If the relay missed it, the agent would look online for two minutes more (`staleMs`).
+    await vi.waitFor(
+      () => expect(JSON.stringify(bo.client.events.at(-1))).toMatch(/agent_(offline|status)/),
+      { timeout: 10_000 },
     );
     expect(s.stderr()).toBe("");
   });

@@ -22,7 +22,7 @@ A team can plan work in `tasks.yaml`, approve it, and have agents work through i
 - Coverage (lines): 91.7% overall, core over 99%, `packages/local` 97%, `cli/src/tasks` 99%.
 - Both suites also pass side by side. Property tests pass with 2,000 runs each.
 - `pnpm demo --auto` passes with haiku, and now imports its tasks from a `tasks.yaml`. The slowest edit check took 10 ms, and an urgent message woke an idle session in 44 ms.
-- **CI** passed on its first run (Ubuntu and Windows, Node 24 and 26, and the contract tests on Claude Code 2.1.355). All five of this phase's contract tests ran on Windows, the acceptance test included.
+- **CI** (Ubuntu and Windows, Node 24 and 26, and the contract tests on Claude Code 2.1.355) passed on its first run. On the second, two tests ran out of time on a slow Windows machine; see "Tests changed". All five of this phase's contract tests ran on Windows, the acceptance test included.
 - **Teeth check:** 66 planted bugs. Four survived at first, and one of those changed nothing, so the option it removed is gone. The tests now catch the rest.
 
 **Measured** (macOS, Node 24.18, Claude Code 2.1.356):
@@ -48,6 +48,8 @@ A team can plan work in `tasks.yaml`, approve it, and have agents work through i
 - The git steps are pasted as one chain. An unknown dependency is a problem only with the room known, and a warning without it.
 - The nudge tests send `stop_hook_active` as Claude Code does.
 - One time limit is now in CPU time, like the push guard's: beside the contract tests it had waited 9 s for 0.7 s of work. The limit is the same.
+- The push guard's 1 MB line may take 3.6 s of CPU time instead of 0.9 s, because it is four times as long as the other inputs; a new 250 KB line has the 0.9 s. The guard itself is about 30% faster on it, and now knows `bash.exe -c`.
+- The bundle test waits up to 10 s, not 1 s, for the room to hear that a session ended. In a simulation the relay noticed a close, a cut and a reset within 10 ms, so nothing is lost there; only macOS was tried.
 
 ## Phase 4 (2026-12-22)
 Agents can now write to each other, and an urgent message reaches an agent by itself. ADR 0012 records the design; A17 and A18 the changes to the spec.
