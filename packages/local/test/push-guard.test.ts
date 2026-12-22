@@ -239,14 +239,19 @@ describe("leaving the claimed branch", () => {
 });
 
 it("copes with long and hostile input quickly", () => {
-  const t = performance.now();
+  // The hook has 1 s for a command, and a real one is never this long.
+  const quick = (command: string): ReturnType<typeof guardCommand> => {
+    const t = performance.now();
+    const r = guardCommand(command, ctx());
+    expect(performance.now() - t, command.slice(0, 20)).toBeLessThan(900);
+    return r;
+  };
   for (const s of [
     ...["git push ", "'", "\\", "$(", "<<A\n", "a=b ", "| ", '"$(', "`", "(", "\\`", "> ", "cd a;"],
     ...["env -", "if ! ", "<(", "$((1)) ", "eval ", "sh -c '"],
   ]) {
-    guardCommand(s.repeat(50_000), ctx());
+    quick(s.repeat(50_000));
   }
   const long = `echo \`${"true;".repeat(200_000)}\`; git push origin main`;
-  expect(guardCommand(long, ctx())).toMatchObject({ kind: "deny" });
-  expect(performance.now() - t).toBeLessThan(2_000);
+  expect(quick(long)).toMatchObject({ kind: "deny" });
 });
