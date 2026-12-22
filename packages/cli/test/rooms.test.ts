@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Credentials, findRepo } from "../../local/src/repo.js";
-import { TOOLS_RULE } from "../src/files.js";
+import { credentialsArePrivate, onlyFor, parseWhoami, TOOLS_RULE } from "../src/files.js";
 import { asMember, relayUrl } from "../src/relay.js";
 import { Bench, git, RELAY } from "./support/bench.js";
 
@@ -212,6 +212,33 @@ describe("room create", () => {
     b.answers = ["Ada", "the-create-secret", "n"];
     expect(await b.run(["room", "create", "--relay", RELAY])).toBe(0);
     expect(b.asked.map((q) => q.split(" ")[0])).toEqual(["Your", "The", "Let"]);
+  });
+});
+
+describe("who can read the credentials", () => {
+  it("is only this user, by this machine's own account of it", async () => {
+    expect(await b.create()).toBe(0);
+    const repo = findRepo(b.repo);
+    if (repo === null) throw new Error("no repo");
+    b.env = {}; // whatever the environment says, or doesn't
+    expect(credentialsArePrivate(b.io(), repo)).toBe(true);
+  });
+
+  it("reads what Windows' own tools print", () => {
+    const ada = parseWhoami('"pc-1\\ada","S-1-5-21-1-2-3-1001"\r\n');
+    expect(ada).toEqual({ name: "pc-1\\ada", sid: "S-1-5-21-1-2-3-1001" });
+    expect(parseWhoami("ERROR: Access is denied.")).toBeNull();
+    if (ada === null) return;
+    const path = "C:\\a b\\credentials.json";
+    const acl = (...who: string[]): string =>
+      `${path} ${who.map((x) => `${x}:(I)(F)`).join(`\r\n${" ".repeat(path.length + 1)}`)}\r\n\r\nSuccessfully processed 1 files; Failed processing 0 files\r\n`;
+    expect(onlyFor(acl("PC-1\\Ada"), path, ada)).toBe(true);
+    expect(onlyFor(acl("PC-1\\Ada", "BUILTIN\\Users"), path, ada)).toBe(false);
+    expect(onlyFor(acl("PC-1\\Bo"), path, ada)).toBe(false);
+    expect(onlyFor("", path, ada)).toBeNull();
+    const zoe = { name: "pc-1\\zo\x89", sid: "S-1-5-21-1-2-3-1002" };
+    expect(onlyFor(acl("PC-1\\Zo\xd3"), path, zoe)).toBeNull(); // an accent, printed two ways
+    expect(onlyFor(acl("PC-1\\Zo\xd3", "Everyone"), path, zoe)).toBe(false);
   });
 });
 
