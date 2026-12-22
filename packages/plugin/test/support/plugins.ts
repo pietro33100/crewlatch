@@ -23,6 +23,8 @@ export type Break =
   | "no-pid"
   /** As if the server crashed on start. */
   | "dead"
+  /** Nothing is broken, but wakes may follow each other at once. */
+  | "impatient"
   /** Nothing is broken, but the machine is slow: our launch hook takes 4 s. */
   | "slow";
 
@@ -52,6 +54,7 @@ export const brokenPlugin = (how: Break): string => {
   };
   if (how === "u1") edit("hooks/hooks.json", /"_hook"/g, '"_hook_that_is_not_there"');
   if (how === "u2") edit("hooks/hooks.json", "clear|compact|resume", "clear|compact");
+  if (how === "impatient") edit("dist/local.js", /APART_MS = 3e4/, "APART_MS = 0");
   if (how === "u4") edit("dist/waiter.js", "process.exitCode = 2", "process.exitCode = 0");
   if (how === "u4-prompt") edit("hooks/hooks.json", /\$\{prompt\}/, "");
   if (how === "u3") {
