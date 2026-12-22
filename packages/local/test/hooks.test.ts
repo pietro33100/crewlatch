@@ -540,8 +540,11 @@ describe("leases over time", () => {
     await a.hook("stop");
     expect(left()).toBe(180_000);
     w.hub.relay.clock.advance(61_000);
-    vi.advanceTimersByTime(60_000);
-    await w.hub.settle();
+    for (let i = 0; i < 12; i++) {
+      vi.advanceTimersByTime(5_000); // in steps, so that pings get their answers
+      await w.hub.settle();
+    }
+    expect(w.hub.sockets.length).toBe(1); // a reconnect would have renewed it too
     expect(left()).toBe(180_000);
   });
 
