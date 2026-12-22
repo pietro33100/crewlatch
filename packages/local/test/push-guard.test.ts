@@ -239,11 +239,13 @@ describe("leaving the claimed branch", () => {
 });
 
 it("copes with long and hostile input quickly", () => {
-  // The hook has 1 s for a command, and a real one is never this long.
+  // The hook has 1 s for a command, and a real one is never this long. In CPU time: on a
+  // busy machine the clock on the wall says how long we waited for our turn.
   const quick = (command: string): ReturnType<typeof guardCommand> => {
-    const t = performance.now();
+    const t = process.cpuUsage();
     const r = guardCommand(command, ctx());
-    expect(performance.now() - t, command.slice(0, 20)).toBeLessThan(900);
+    const { user, system } = process.cpuUsage(t);
+    expect((user + system) / 1_000, command.slice(0, 20)).toBeLessThan(900);
     return r;
   };
   for (const s of [
