@@ -6,7 +6,8 @@ import { connect } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dataRoot, type Front, startFront } from "../src/front.js";
+import { dataRoot } from "../src/data.js";
+import { type Front, startFront } from "../src/front.js";
 import { directLink } from "../src/link.js";
 import {
   checkFront,
@@ -229,16 +230,31 @@ describe("the Stop waiter (A11, U1, U3)", () => {
     expect(await answer).toBeNull();
   });
 
+  it("doesn't hold up the end of a session, or mistake it for a crash", async () => {
+    const r = await up();
+    sessionStart(stdinOf("s-1"), env());
+    await r.mcp.hook("prompt", { session: "s-1" });
+    r.stdin.end(); // all that `claude -p` does: no SessionEnd reaches us
+
+    await vi.waitFor(() => expect(r.closed).toBe(1));
+    const t = performance.now();
+    expect(await checkFront(stdinOf("s-1"), env())).toBeNull();
+    expect(performance.now() - t).toBeLessThan(100);
+  });
+
   it("speaks up once when the server has died, and again after a reconnect", async () => {
+    sessionStart(stdinOf("s-1"), env());
     const r = await up();
     const run = w.data.readRun(PID);
     r.front.close();
     if (run !== null) w.data.writeRun(PID, run); // as after a crash
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBe(LINES.dead);
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBeNull();
-    const again = await up();
+    const again = await up(); // the user reconnects it, and it crashes again
+    const run2 = w.data.readRun(PID);
     again.front.close();
-    expect(await checkFront(stdinOf("s-1"), env(), 0)).toBe(LINES.missing);
+    if (run2 !== null) w.data.writeRun(PID, run2);
+    expect(await checkFront(stdinOf("s-1"), env(), 0)).toBe(LINES.dead);
   });
 
   it("finds a server filed under another pid by its session, and records U3", async () => {
@@ -248,9 +264,13 @@ describe("the Stop waiter (A11, U1, U3)", () => {
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBeNull();
     expect(w.data.readVerdict("2.1.355", "u3")).toMatchObject({ verdict: "broken" });
     expect(await checkFront(stdinOf("s-9"), env({ claudePid: null }), 0)).toBe(LINES.missing);
+    // A launch note and no server: it never started.
+    sessionStart(stdinOf("s-8"), env({ claudePid: 5 }));
+    expect(await checkFront(stdinOf("s-8"), env({ claudePid: 5 }), 0)).toBe(LINES.missing);
   });
 
   it("gives the server time to start", async () => {
+    sessionStart(stdinOf("s-1"), env());
     const answer = checkFront(stdinOf("s-1"), env(), 3_000);
     const { mcp } = await up();
     await mcp.hook("stop", { session: "s-1" });

@@ -158,6 +158,9 @@ export const checkFront = async (
       line = a === "deaf" ? LINES.deaf : LINES.dead;
       if (a === "deaf") break;
     }
+    // Claude Code closed the server itself: the session is over, or the user
+    // turned the server off. Waiting would hold up the end of every `claude -p`.
+    else if (pid !== null && data.readLaunch(pid)?.closed === true) return null;
     if (Date.now() >= until) break;
     await new Promise((r) => setTimeout(r, 200));
   }

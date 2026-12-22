@@ -12,10 +12,15 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { IdSchema, type RoomState } from "@crewlatch/core";
 import { z } from "zod";
 import { writePrivate } from "./repo.js";
+
+/** Where state lives. Claude Code has always named the directory so far (F17). */
+export const dataRoot = (env: Readonly<Record<string, string | undefined>>): string =>
+  env.CLAUDE_PLUGIN_DATA || join(homedir(), ".crewlatch", "data");
 
 const SessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 export const isSessionId = (s: string): boolean => SessionIdSchema.safeParse(s).success;
@@ -39,6 +44,8 @@ const LaunchSchema = z.object({
   at: z.number(),
   /** Whether the shim gave Claude the room context. */
   shown: z.boolean(),
+  /** Set by the local process when Claude Code closed it in the ordinary way. */
+  closed: z.boolean().optional(),
 });
 export type LaunchFile = z.output<typeof LaunchSchema>;
 
@@ -105,21 +112,27 @@ export class DataDir {
   }
   readRun = (pid: number): RunFile | null => this.read(this.runPath(pid, "json"), RunSchema);
   writeRun = (pid: number, r: RunFile): boolean => this.write(this.runPath(pid, "json"), r);
-  /** Removes this process's files, unless another process has taken the pid over. */
+  /**
+   * An ordinary goodbye: the file goes, unless another process has taken the
+   * pid over, and the launch note says so. A crash leaves the file behind,
+   * which is how the waiter tells the two apart.
+   */
   removeRun(pid: number, own: number): void {
     if (this.readRun(pid)?.pid !== own) return;
     this.remove(this.runPath(pid, "json"));
-    this.remove(this.runPath(pid, "session.json"));
+    const l = this.readLaunch(pid);
+    if (l !== null) this.writeLaunch(pid, { ...l, closed: true });
+  }
+  /** Every local process on file, running or not. */
+  runs(): RunFile[] {
+    return this.runNames()
+      .filter((n) => /^\d+\.json$/.test(n))
+      .flatMap((n) => this.read(join(this.root, "run", n), RunSchema) ?? []);
   }
   /** The running local process that serves a session, whatever pid it filed itself under. */
   findRun(session: string, alive: (pid: number) => boolean): RunFile | null {
     if (session === "") return null;
-    for (const n of this.runNames()) {
-      if (!/^\d+\.json$/.test(n)) continue;
-      const r = this.read(join(this.root, "run", n), RunSchema);
-      if (r !== null && r.session === session && alive(r.pid)) return r;
-    }
-    return null;
+    return this.runs().find((r) => r.session === session && alive(r.pid)) ?? null;
   }
   readLaunch = (pid: number): LaunchFile | null =>
     this.read(this.runPath(pid, "session.json"), LaunchSchema);

@@ -3,13 +3,12 @@
 // `initialize` before doing anything else, never touches the network itself,
 // and keeps running whatever goes wrong, because in an interactive session a
 // crash here switches the edit gate off until the user reconnects it (F7, A11).
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { type CallToolResult, Server } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { LocalAgent, type OpenLink } from "./agent.js";
-import { DataDir } from "./data.js";
+import { DataDir, dataRoot } from "./data.js";
 import { Hooks } from "./hooks.js";
 import { Metrics } from "./metrics.js";
 import { repoKey } from "./repo.js";
@@ -34,10 +33,6 @@ export interface Front {
   agent: LocalAgent;
   close(): void;
 }
-
-/** Where state lives if Claude Code doesn't say, which it always has so far. */
-export const dataRoot = (env: FrontOptions["env"]): string =>
-  env.CLAUDE_PLUGIN_DATA ?? join(homedir(), ".crewlatch", "data");
 
 export const startFront = async (o: FrontOptions): Promise<Front> => {
   const log = o.log ?? (() => {});

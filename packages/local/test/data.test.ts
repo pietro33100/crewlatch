@@ -46,11 +46,13 @@ describe("process files", () => {
   });
 
   it("removes only its own files", () => {
+    const launch = { session: "s-1", source: "startup", at: 1, shown: true };
     data.writeRun(1, run({ pid: 8 }));
+    data.writeLaunch(1, launch);
     data.removeRun(1, 7);
-    expect(data.readRun(1)?.pid).toBe(8);
+    expect([data.readRun(1)?.pid, data.readLaunch(1)]).toEqual([8, launch]);
     data.removeRun(1, 8);
-    expect(data.readRun(1)).toBeNull();
+    expect([data.readRun(1), data.readLaunch(1)]).toEqual([null, { ...launch, closed: true }]);
   });
 
   it("finds a live process by its session, whatever its pid", () => {
