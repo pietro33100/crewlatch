@@ -129,13 +129,15 @@ ${base}- just text
     expect(told(many.join(""))).toEqual([
       `-: there are ${LIMITS.tasks + 1} tasks in it, and a room holds at most ${LIMITS.tasks}`,
     ]);
-    const start = performance.now();
+    // In CPU time: on a busy machine the clock on the wall says how long we waited for our turn.
+    const start = process.cpuUsage();
     for (const text of ["[".repeat(200_000), "- ".repeat(100_000), "- id: [x\n".repeat(20_000)]) {
       const got = told(text);
       expect(got.length).toBeGreaterThan(0);
       expect(got.length).toBeLessThanOrEqual(20);
     }
-    expect(performance.now() - start).toBeLessThan(5_000);
+    const { user, system } = process.cpuUsage(start);
+    expect((user + system) / 1_000).toBeLessThan(5_000);
   });
 
   it("warns when a # may have cut a text short", () => {
