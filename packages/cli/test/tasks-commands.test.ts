@@ -288,6 +288,28 @@ describe("the finish conditions (A10)", () => {
     await aside();
   });
 
+  it("see a file on our own integration branch that was never pushed", async () => {
+    git(b.repo, "switch", "-q", "hack/main");
+    git(b.repo, "add", "tasks.yaml");
+    git(b.repo, "commit", "-q", "-m", "an older plan");
+    git(b.repo, "switch", "-q", "main");
+    writeFileSync(file(), PLAN.replace("pnpm test api", "a newer check"));
+    await b.run(["tasks", "check"]);
+    await aside();
+  });
+
+  it("stop at the first one that fails, with nothing committed", async () => {
+    landed("notes.md", "theirs");
+    git(b.repo, "fetch", "-q", "origin");
+    git(b.repo, "branch", "-q", "-f", "hack/main", "origin/hack/main");
+    writeFileSync(join(b.repo, "notes.md"), "mine, and in the way of switching");
+    const before = git(b.repo, "for-each-ref");
+    await b.run(["tasks", "check"]);
+    expect(follow).toThrow();
+    expect(git(b.repo, "for-each-ref")).toBe(before);
+    expect(git(b.repo, "branch", "--show-current")).toBe("main");
+  });
+
   it("don't lose the file when the branch we're on has it as well", async () => {
     git(b.repo, "add", "tasks.yaml");
     git(b.repo, "commit", "-q", "-m", "a plan on main");
