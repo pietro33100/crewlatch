@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 5: tasks end to end. Complete, waiting for your review.** Branch `phase-5`, from `phase-4`, not pushed yet, so CI (and Windows) hasn't seen it. Phase 6 starts in plan mode in a new session.
+**Phase 5: tasks end to end. Complete, waiting for your review.** Branch `phase-5`, from `phase-4`, pushed; CI is green on Linux and Windows. Phase 6 starts in plan mode in a new session.
 
 ## Phase 5 (2026-12-22)
 A team can plan work in `tasks.yaml`, approve it, and have agents work through it in the right order. ADR 0013 records the design; A19 the changes to the spec.
@@ -22,6 +22,7 @@ A team can plan work in `tasks.yaml`, approve it, and have agents work through i
 - Coverage (lines): 91.7% overall, core over 99%, `packages/local` 97%, `cli/src/tasks` 99%.
 - Both suites also pass side by side. Property tests pass with 2,000 runs each.
 - `pnpm demo --auto` passes with haiku, and now imports its tasks from a `tasks.yaml`. The slowest edit check took 10 ms, and an urgent message woke an idle session in 44 ms.
+- **CI** passed on its first run (Ubuntu and Windows, Node 24 and 26, and the contract tests on Claude Code 2.1.355). All five of this phase's contract tests ran on Windows, the acceptance test included.
 - **Teeth check:** 66 planted bugs. Four survived at first, and one of those changed nothing, so the option it removed is gone. The tests now catch the rest.
 
 **Measured** (macOS, Node 24.18, Claude Code 2.1.356):
@@ -326,9 +327,8 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Phase 4 (2026-12-22, approved with the plan):** A17 (gate limit 5 s, unchecked edits named and counted) and A18 (sending limits, `reply_to`, `say`, no monitor fallback).
 
 ## Next
-1. **Push `phase-5`** once you agree, so that CI runs it on Windows. Then fast-forward `main` to it when CI is green (`main` is at `phase-4` now).
-2. **Phase 6**, starting in plan mode: the git guards and the merge slot. Its plan has to say how a person gets `tasks.yaml` onto the integration branch, because the pre-push guard will block that push too.
-3. Phase branches stay stacked: `phase-6` starts from `phase-5`.
+1. **Phase 6**, starting in plan mode: the git guards and the merge slot. Its plan has to say how a person gets `tasks.yaml` onto the integration branch, because the pre-push guard will block that push too.
+2. Phase branches stay stacked: `phase-6` starts from `phase-5`, and `main` is fast-forwarded once a phase's CI is green. `main` is at `phase-5` now.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
@@ -360,6 +360,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **From Phase 5** (ADR 0013, Consequences):
   - **Until Phase 6 nothing reports a merge outside tests.** Tasks that wait for others stay `todo`, and the nudge stays silent.
   - The guard on personal commands doesn't see scripts or aliases, like the push guard. Its Windows cases are tested as text, not in a real PowerShell.
+  - Four tests of the git that runs at claim time don't run on Windows: a fetch that hangs, a session that ends during one, password helpers, and the repo's own hooks. Ending a git there (`taskkill`) is therefore untested.
   - The nudge can still come in the same conversation after the person has moved on to something else. Its line says to stop if they wanted only that task.
   - If only a password helper such as VS Code's has the login for `origin`, fetching at claim time fails, and Claude is told to fetch by itself.
   - `shared_paths` can only be chosen when a room is made.
