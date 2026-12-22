@@ -20,9 +20,16 @@ const ALLOW = [
   `--allowedTools=${TOOLS}*,Bash(true),Bash(crewlatch say:*),Bash("${PLUGIN}/bin/crewlatch" say:*)`,
 ];
 const texts = (b: Body | undefined): string => JSON.stringify(b?.messages ?? []);
-/** What each request was about: the end of its last message. */
-const asked = (bodies: Body[]): string[] =>
-  bodies.map((b) => JSON.stringify(b.messages?.at(-1) ?? "").slice(-400));
+/**
+ * What a request brings: all that came since Claude last spoke. Not only its
+ * last message, because Claude Code may add notes of its own after a tool
+ * result, for example that a command was slow.
+ */
+const news = (b: Body): string => {
+  const all = (b.messages ?? []) as Array<{ role?: string }>;
+  return JSON.stringify(all.slice(all.findLastIndex((m) => m.role === "assistant") + 1));
+};
+const asked = (bodies: Body[]): string[] => bodies.map(news);
 
 interface Side {
   sb: Sandbox;
@@ -149,7 +156,7 @@ describe.concurrent("messages in the real Claude Code", () => {
       () =>
       async (b) => {
         const all = texts(b);
-        const last = JSON.stringify(b.messages?.at(-1) ?? "");
+        const last = news(b);
         if (last.includes("tool_result")) {
           if (last.includes("Not sent")) refused.push(last);
           return [{ text: "sent" }];
@@ -223,7 +230,7 @@ describe.concurrent("messages in the real Claude Code", () => {
   it.runIf(INTERACTIVE)("speak for the person only when the person says so", async () => {
     const room = await makeRoom();
     const s = await side(room, () => (b) => {
-      const last = JSON.stringify(b.messages?.at(-1) ?? "");
+      const last = news(b);
       // As the command says: on a busy machine the shell may not find it.
       if (last.includes("command not found")) return [run(`"${fullPath(b)}"`)];
       return [last.includes("tool_result") ? { text: "done" } : run("crewlatch")];
