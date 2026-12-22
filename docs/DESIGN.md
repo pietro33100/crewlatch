@@ -69,15 +69,15 @@ Every `mcp_tool` hook uses `server: "plugin:crewlatch:crewlatch"` and `tool: "_h
 
 | Event | Matcher | Type | `input` (substituted) | timeout | Behavior |
 |---|---|---|---|---|---|
-| SessionStart | `startup\|resume\|fork` | command `session-start.js` | stdin | 3 s | Launch context, ≤ 600 chars. Silent if `run/<CLAUDE_PID>.json` names a live local process, which means an in-session resume. Leaves a note of the session and source, which is how a broken U2 is noticed. (A2, ADR 0011) |
-| SessionStart | `clear\|compact\|resume` | mcp_tool | `{event:"session_start", source:"${source}", session:"${session_id}", cwd:"${cwd}"}` | 2 s | Identity rules (§6), then ≤ 600 chars. Skipped by Claude Code at launch (F8). |
+| SessionStart | `startup\|resume\|fork` | command `session-start.js` | stdin | 3 s | Launch context, ≤ 600 chars. Silent if `run/<CLAUDE_PID>.json` names a live local process, which means an in-session `/resume` or `/branch`. Leaves a note of the session and source, which is how a broken U2 is noticed. (A2, ADR 0011) |
+| SessionStart | `clear\|compact\|resume\|fork` | mcp_tool | `{event:"session_start", source:"${source}", session:"${session_id}", cwd:"${cwd}"}` | 2 s | Identity rules (§6), then ≤ 600 chars. Skipped by Claude Code at launch (F8), so `fork` here is `/branch`. |
 | PreToolUse | `Edit\|Write\|NotebookEdit` | mcp_tool | `{event:"pre_edit", path:"${tool_input.file_path}", nb:"${tool_input.notebook_path}", session:"${session_id}", cwd:"${cwd}"}` | **1 s** | Lease gate (§5). Returns `{}` or a deny. |
 | PreToolUse | `Bash\|PowerShell` | mcp_tool | `{event:"pre_bash", cmd:"${tool_input.command}", session:"${session_id}", cwd:"${cwd}"}` | 1 s | Git push guard (§8). Returns `{}`, a deny, or a warning via `additionalContext`. |
 | PostToolBatch (Phase 4) | (none) | mcp_tool | `{event:"post_batch", session:"${session_id}"}` | 1 s | Urgent relevant events, ≤ 300 chars each, or `{}`. (A5) |
-| UserPromptSubmit | (none) | mcp_tool | `{event:"prompt", session:"${session_id}", cwd:"${cwd}"}` | 2 s | Digest ≤ 800 chars (Phase 4), or `{}`. Marks the agent busy. The first prompt after a launch carries room context if the shim had no snapshot. Also fires on every wake (F23). |
+| UserPromptSubmit | (none) | mcp_tool | `{event:"prompt", session:"${session_id}", cwd:"${cwd}"}` | 2 s | Digest ≤ 800 chars (Phase 4), or `{}`. Marks the agent busy. The first prompt after a launch carries room context if the shim had no snapshot; if the relay was too slow for it, a later prompt does. Also fires on every wake (F23). |
 | Stop | (none) | mcp_tool | `{event:"stop", session:"${session_id}"}` | 2 s | Marks the agent idle and renews leases. The nudge for the next task comes in Phase 5, guarded by `stop_hook_active`. |
-| Stop | (none) | command `waiter.js`, `async`+`asyncRewake` | stdin | 20 s | Asks the local process one question: are hooks reaching you? Exits 2 with a fixed line, once, if it is dead, missing or deaf. (A11, ADR 0011) Phase 4 turns it into the long poll for urgent events, with a 14400 s timeout. (A4) |
-| SessionEnd | (none) | mcp_tool | `{event:"session_end", reason:"${reason}", session:"${session_id}"}` | 1 s | Exit reasons send one `agent_offline` frame. `clear` and `resume` follow §6. (A6) |
+| Stop | (none) | command `waiter.js`, `async`+`asyncRewake` | stdin | 20 s | Asks the local process one question: did this turn's own Stop hook reach you? Exits 2 with a fixed line, once, if the process is dead, missing, deaf (no hook ever arrived) or lost (they used to, F51). (A11, ADR 0011) Phase 4 turns it into the long poll for urgent events, with a 14400 s timeout. (A4) |
+| SessionEnd | (none) | mcp_tool | `{event:"session_end", reason:"${reason}", session:"${session_id}"}` | 1 s | `clear` and `resume` follow §6. Exit reasons would send one `agent_offline` frame, but Claude Code skips this hook at exit (F44); there the closing socket marks the agent offline. (A6) |
 
 **Hard rule: `_hook` never returns `permissionDecision: "allow"`** (spec §3: nothing in Crewlatch approves a tool call). Its only outputs are `{}`, `deny` with a reason, and `additionalContext`. A unit test enumerates every `_hook` code path and asserts this.
 
@@ -96,12 +96,14 @@ Fail-open is the default (`onFailure` is unset), as the spec wants. A not-yet-co
 **Robustness (A11).** A crash in an interactive session permanently removes the gate, the tools and wake for that session (F7). So the process is split into two parts:
 - **The front** runs on the main thread. It covers stdio MCP, the cache, the `_hook` dispatcher, the tools and the waiter socket. It has no network I/O and no unbounded work. Every handler is wrapped so that it returns `{}` or a tool error and never throws. `uncaughtException` and `unhandledRejection` are logged to stderr and swallowed.
 - **The worker** is a `worker_thread` holding the relay WebSocket. It talks to the front through messages, and the front restarts it with backoff if it dies.
-- A crash of the front is still possible, for example on out-of-memory. The waiter then finds nothing answering on the socket in a configured repo. It wakes Claude **once per process** with a fixed line: `[crewlatch] the Crewlatch server is not running, so edits aren't lease-checked. Ask your user to reconnect plugin:crewlatch:crewlatch in /mcp.` `/mcp` also shows ✘. Phase 3 acceptance adds "and the user is told within one turn".
+- A crash of the front is still possible, for example on out-of-memory. The waiter then finds nothing answering on the socket in a configured repo, or a replacement that hooks no longer reach (F51). It wakes Claude **once per process** with a fixed line: `[crewlatch] the Crewlatch server is not running, so edits aren't lease-checked. Ask your user to reconnect plugin:crewlatch:crewlatch in /mcp.` `/mcp` also shows ✘. Phase 3 acceptance adds "and the user is told within one turn".
 
 **Lifecycle**
 1. **Start and answer at once.** Answer `initialize` immediately. Load the cache from `CLAUDE_PLUGIN_DATA/repos/<repo-key>/`, where `repo-key` is the sha256 of the absolute git common dir, truncated; it is local only. Only after `oninitialized` (a short probe spawn is possible, R4) write `run/<pid>.json`, with the socket's address, and start the worker. `<pid>` is this process's **parent**: the server doesn't get `CLAUDE_PID` (F17, U3). The worker connects with backoff and `last_seq` resume.
 2. **One process per Claude Code process.** It serves several `session_id`s over its life (`/clear`, in-session `/resume`) and is replaced on launch-time resume or fork (F16). Everything needed to answer a hook within 1 s is cached on disk, which covers `-p` respawns (F7) and resumes.
-3. **Shutdown:** on stdin EOF, SIGINT or SIGTERM, flush synchronously, remove the run file and mark the launch note `closed`, so that the waiter can tell a goodbye from a crash, close and unlink the socket, and exit within 100 ms (F18).
+3. **Shutdown:** on stdin EOF or SIGTERM, flush synchronously, close and unlink the socket, and exit within 100 ms (F18).
+   - Only a **goodbye** also removes the run file and marks the launch note `closed`, so that the waiter can tell it from a crash. A goodbye is stdin EOF, or a SIGTERM within 1 s of a SIGINT, which is how Claude Code does it (F50).
+   - A SIGTERM alone is somebody else's kill, and counts as a crash. A SIGINT alone is ignored.
 
 **MCP surface.**
 - Use the v2 SDK with `connect(new StdioServerTransport())` on revision 2025-11-25 (F28–F29, ADR 0001).
@@ -158,16 +160,18 @@ Folding can over-block, for example `Makefile` against `makefile`, but it never 
    - `strict`: deny with "claim a task or lease it first".
    - `auto-lease`: send `lease_acquire{patterns:[path], mode:exclusive, minutes:lease_ttl_min, auto:true}` and wait ≤ 300 ms. Ack: `{}`. Conflict: deny. Timeout or offline: `{}`, flagged in metrics and with a relay note.
 
+A path that no lease can name (a newline or another control character, or too long) is checked against the folders above it, and never leased by itself.
+
 Steps 1–4 are cache-only. They are `core.checkEdit`, which the pre-commit guard reuses, with a budget of p99 < 30 ms in process. The measured transport overhead is about 4 ms (F5).
 
-**Expiry and renewal.** Every lease has an expiry: `lease_ttl_min` (30) by default, while `claim_task` leases last the task's claim. The front renews all of the agent's leases whose task is still claimed, or that were used in the last TTL, every `lease_ttl_min / 3` while connected (one `lease_renew` frame). Stop also renews (spec §8). A disconnected agent stops renewing, and abandonment releases everything after `abandon_grace_min` (invariant 8). `abandon_grace_min` defaults to **30** (A13).
+**Expiry and renewal.** Every lease has an expiry: `lease_ttl_min` (30) by default, while `claim_task` leases last the task's claim. The front renews all of the agent's leases whose task is still claimed, or that were used in the last TTL, every `lease_ttl_min / 3` while connected (one `lease_renew` frame). Stop also renews (spec §8). A lease asked for with a shorter time than the TTL is not renewed: it ends when its holder said. A disconnected agent stops renewing, and abandonment releases everything after `abandon_grace_min` (invariant 8). `abandon_grace_min` defaults to **30** (A13).
 
 ## 6. Identity (ADR 0006)
 - **Agent:** `CLAUDE_PLUGIN_DATA/repos/<repo-key>/sessions/<session_id>.json` names the session's agent. One file per session: two worktrees share a repo key, and would overwrite each other in a shared file.
   - **Known id** (resume, `--continue`, compaction, reconnect): use its agent.
   - **SessionStart(`clear`)** in a process that already serves an agent: the new id inherits that agent.
   - **SessionStart(`resume`) in-session** to a known id of another agent: the current agent goes offline and that one comes back. To an unknown id: the current agent continues.
-  - **`fork`, or a new process with a new id:** a new agent. Its context says it is a fork and doesn't own the original's claims.
+  - **`fork`, or a new process with a new id:** a new agent. Its context says it is a fork and doesn't own the original's claims. `/branch` does this inside a running process: the original's socket closes, which marks it offline, and the fork connects as a new agent.
   - **Subagents** share `session_id`, so they are the same agent.
 - **`hello` carries `agent_id`** when known. The relay accepts it only if that agent belongs to the token's member. Otherwise it creates a new agent and assigns its adjective-noun name (ADR 0005).
 - **Credentials** live in `$(git rev-parse --git-common-dir)/crewlatch/credentials.json` (0600). That location works for linked worktrees, where `.git` is a file. The file holds `{relay_url, room, member_id, token, machine_label}`. If `.crewlatch.json`'s `relay` or `room` doesn't match it, the local process refuses to connect and the SessionStart shim tells the human. A committer can't redirect your token to another relay.
@@ -193,12 +197,12 @@ Steps 1–4 are cache-only. They are `core.checkEdit`, which the pre-commit guar
 
 ## 8. Git integration
 This is as spec §9, with these clarifications:
-- **The Bash guard (`pre_bash`, for Bash and PowerShell)** tokenizes only on `;`, `&&`, `||`, `|` and newline, and looks for `git … push …`. It denies:
+- **The Bash guard (`pre_bash`, for Bash and PowerShell)** splits the command into simple commands as a shell does, and looks for `git … push …` in each. It reads quotes, comments, heredocs, redirections, subshells, `$(…)`, `sh -c`, `eval`, and wrappers such as `sudo`, `timeout` and `xargs`, and it follows `cd`. A test compares it with a real bash and a stand-in git. It denies:
   - a push whose refspec targets the integration or default branch;
   - any `--force`, `-f`, `--force-with-lease` or `+refspec`;
   - `--mirror`, and `--delete` of those branches.
 
-  A `git checkout` or `switch` away from the claimed branch gets only an `additionalContext` warning, with no permission decision. Other shell constructs aren't parsed; the pre-push git guard is the backstop.
+  A `git checkout` or `switch` away from the claimed branch gets only an `additionalContext` warning, with no permission decision. It doesn't expand variables or aliases, or open scripts; the pre-push git guard (Phase 6) is the backstop.
 - **`crewlatch merge`** is the only path that pushes to the integration branch. It sets a one-time slot token in `CREWLATCH_SLOT_TOKEN`, which the pre-push guard verifies with the relay.
 - **What the merge runs (A10):** `crewlatch merge` reads `.crewlatch.json` and `tasks.yaml` **as committed on `origin/<integration>` before this merge** (`git show`). A task branch therefore can't change its own check.
   - It runs `test_cmd` from that `.crewlatch.json` only, and the task's `done_when` from that `tasks.yaml` only.
@@ -294,7 +298,7 @@ Rooms boot from the snapshot plus the tail of the log. Events below the snapshot
   - Tokens are bound to the relay URL and room in the credentials file (§6).
   - Invite codes are random, expire (default 24 h), allow N uses, and can be revoked.
 - **Validation and limits:** every frame and tool input is validated with zod, and size and rate limits apply, in both the relay and the local process.
-- **What leaves the machine:** repo-relative paths, task metadata, ≤ 500-char text, contract summaries, branch names and shas. An outgoing-frame scrubber rejects anything that looks like an absolute path, `$HOME` or an env dump, and it is unit-tested.
+- **What leaves the machine:** repo-relative paths, task metadata, ≤ 500-char text, contract summaries, branch names and shas. An outgoing-frame scrubber rejects anything that looks like an absolute path, `$HOME` or an env dump, and it is unit-tested. Lists of repo paths are held to the lease path rules instead, so that a folder named `home` or `root` is fine.
 - **Names** (member display names and agent names) are limited to 1–32 chars from `[A-Za-z0-9 ._-]`, because they appear in deny reasons and labels.
 - **Peer content:**
   - It is labelled (§7) and never executed. The merge runs only commands committed to the integration branch (§8, A10).

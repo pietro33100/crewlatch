@@ -47,4 +47,4 @@ crewlatch join <invite> --name Bo                                     # everyone
 crewlatch doctor                                                      # does all of it work here?
 ```
 
-`crewlatch` is `packages/plugin/bin/crewlatch`; inside a session with the plugin it is on the Bash tool's PATH. `room create` asks for the relay's create secret, which for the dev relay is in `packages/relay-cloudflare/.dev.vars`.
+`crewlatch` is `packages/plugin/bin/crewlatch`; inside a session with the plugin it is on the Bash tool's PATH. `room create` asks for the relay's create secret, which for the dev relay is in `packages/relay-cloudflare/.dev.vars`. It never commits or pushes: it writes `.crewlatch.json` and prints the steps that put it on `hack/main`, where everyone else gets it. Do those before anyone joins.

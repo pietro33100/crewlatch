@@ -1,7 +1,57 @@
 # Progress
 
 ## Current phase
-**Phase 2: the Cloudflare Durable Object relay. Complete, and CI is green.** Branch `phase-2` is pushed to `pietro33100/crewlatch`, and `main` is fast-forwarded to it. The CI run on 2026-12-20 passed all four jobs (Ubuntu and Windows, Node 24 and 26), 345 tests each, so the workerd tests run on Windows too. Nothing has been deployed and no Cloudflare resources exist. Phase 3 starts in plan mode in a new session.
+**Phase 3: the local agent process, the plugin and the CLI. Complete on macOS; not pushed, so CI hasn't run it.** Branch `phase-3`, from `phase-2`. Phase 2 is on `main` and green in CI. Nothing has been deployed. Phase 4 starts in plan mode in a new session.
+
+## Phase 3 (2026-12-22)
+The plugin connects Claude Code to the room: an edit of a file another agent has leased is denied. ADR 0011 records the design.
+
+**Built:**
+- **`packages/local`**: the plugin's MCP server and hooks. A front on the main thread, which does no network I/O, and the relay client in a worker thread. The lease gate, automatic leases, the push guard, identity, renewal, four tools (`room_status`, `claim_task`, `task_update`, `lease`), the outgoing scrubber, and the Stop waiter.
+- **`packages/plugin`**: manifest, hooks, skill, `/crewlatch:status` and `/crewlatch:join`, the CLI as `bin/crewlatch`, and the bundles.
+- **`packages/cli`**: `relay dev`, `room create`, `invite`, `join`, `doctor`.
+- **The guard against Claude Code changing under us** (three behaviours its docs don't promise: U1, U2, U3): contract tests on the real `claude`, checks at run time that warn within the turn, and `crewlatch doctor`, which probes versions it doesn't know and exits 1 with a banner if one is broken. The probe and the contract tests run against a local stub: no login, no tokens.
+- **CI:** a new job, `contract`, on Ubuntu and Windows with Claude Code pinned to 2.1.355. It has not run yet.
+- **Docs:** ADR 0011, ADRs 0001, 0002, 0006, 0007 and 0008 updated, DESIGN §3–6, §8 and §12, FACTS F39–F51, `docs/demo.md`, and A16 (open).
+
+**Tests:** 668 in 52 files (core 239, local 272, CLI 40, the bundles as real processes 10, relay 107), plus 17 contract tests, of which 16 run on macOS and one only on Windows.
+- Coverage (lines): `packages/local` 95.98%, its client 95.03%, core 100%. `cli/src` is at 87.42%, `cli/src/probe` at 9.45% and `plugin/src` at 0%: those last two run only inside the contract tests and the bundles, which v8 coverage doesn't see.
+- The push guard is compared with a real bash and a stand-in git, on the integration branch and on a task branch.
+- `pnpm demo --auto` passes: two worktrees and three haiku sessions.
+- **Teeth check:** 27 planted bugs, each caught by a test. Ten of the reviewer's 16 survived at first; the tests were strengthened until none did.
+
+**Measured** (macOS, Node 24.18):
+
+| | Result | Limit |
+|---|---|---|
+| `pre_edit`, 10,000 calls, about 2,000 leases | p50 0.09 ms, p99 0.17 ms | p99 < 30 ms |
+| Slowest edit check in the demo, with an automatic lease from the relay | 9 ms | |
+| 4 tools and the instructions | about 471 tokens | 1,200 |
+| Deny reason in the demo | 149–150 characters | 200 |
+| Added to the context when nothing is wrong | nothing | nothing |
+
+**Review** (a fresh reviewer subagent, against the acceptance criteria): seven of eight passed. All findings are fixed, each with a test that failed first:
+- **Blocker: a killed server was taken for a goodbye**, so nobody was told that edits were no longer checked. Only stdin closing, or SIGTERM right after SIGINT, is a goodbye now; that is how Claude Code does it (F50).
+- `room create`'s printed steps didn't get `.crewlatch.json` to teammates.
+- The scrubber refused repos with folders called `home` or `root`.
+- The push guard missed `$(git push …)`, `sh -c`, redirections and more.
+- After `/branch`, the fork kept acting as the original agent.
+- Some of a teammate's text came before its label.
+- Releasing one of a lease's patterns released all of them.
+- Smaller: dropped notices, file modes and links on settings, a raw invite code in an error, a trace on a closed pipe, a brief lease renewed to 30 min, a file edited right after a release left unleased, a newline in a file name passing the gate.
+
+**Found and fixed after the review**, by running the contract tests under load:
+- **A server that dies while a hook is calling it is started again for that one call, then forgotten** (F51). The waiter saw a live process that had once received a hook, and stayed silent. It now asks for this turn's own Stop hook.
+- The first prompt lost the room context for good if the relay was slow. A later prompt now brings it.
+- Nested `eval` made the push guard slow on hostile input (0.4 s). Nesting is now bounded.
+- The demo failed when Claude worded the warning differently. It now looks for the two facts, not for a phrase.
+
+**Tests changed to new behaviour** (not weakened):
+- Releasing one of two patterns is refused (was: both released).
+- `lease` answers repeat the caller's own patterns, and `claim_task` lists leases after the label.
+- Two `room create` tests were replaced by ones that run the printed steps against a bare origin.
+- Doctor's banner is expected at the top and the bottom.
+- The waiter's tests send a Stop hook for each turn, and accept either of two fixed lines after a crash.
 
 ## Phase 2 (2026-12-20)
 Per §15 Q5 this is the spec's Phase 7 relay, built first. It meets the spec's Phase 2 acceptance criteria on workerd, locally, with no Cloudflare account. ADR 0010 records the design.
@@ -158,13 +208,17 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - **Snapshot interval: 100 events**, not 500 (ADRs 0003, 0004 and 0010 updated). A wake from hibernation reads 12 rows plus the events since the snapshot: 62 on average instead of 262, for about 1.6 more rows written per 100 events.
   - Workerd tests restart only their own room, and test files run in parallel. The room answers client close frames itself (they took 10 s before).
 
+- **Phase 3 (2026-12-22, approved with the plan):**
+  - One identity file per session; paths resolved from the edited file's own git root; the CLI inside the plugin; `PowerShell` beside `Bash` in the guard; the waiter's warnings.
+  - The Stop nudge moved from Phase 3 to Phase 5, because it needs merged tasks.
+  - Contract tests fail without `claude`; they never skip. CI pins the Claude Code version. There is no scheduled run on the newest version.
+  - Tools say `low`, `normal`, `high` and `urgent` instead of the spec's 0–3.
+
 ## Next
-1. Phase 3, the local agent process and the CLI, starting in plan mode. From Phase 2 it inherits:
-   - `crewlatch relay dev` = `scripts/wrangler.ts`'s `startDev` (`wrangler dev --local --ip 127.0.0.1`, state in `.wrangler/state`, the secret in `.dev.vars`);
-   - **command ids must be unique per member, not per connection**: a member's agents and its CLI share a token, and idempotency is keyed by (member, id). Use uuid v4;
-   - the client sends the exact `{"v":1,"kind":"ping"}` every 30 s, reassembles `part` frames, and resumes with `last_seq`;
-   - `scripts/client.ts` is a minimal reference client.
-2. Phase branches stay stacked: `phase-3` starts from `phase-2`, and `main` is fast-forwarded once a phase's CI is green.
+1. **Decide A16** (`docs/AMENDMENTS.md`): your own ended session, or the original after `/branch`, blocks your next session's edits for up to 30 minutes. Option 3 is recommended.
+2. **Push `phase-3`** (needs an OK). That runs the contract job for the first time, and the plugin on Windows for the first time.
+3. **Phase 4**, starting in plan mode: `send`, `inbox`, `contract`, the digest, PostToolBatch, the waiter's long poll, `doctor --stats`.
+4. Phase branches stay stacked: `phase-4` starts from `phase-3`, and `main` is fast-forwarded once a phase's CI is green.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
@@ -176,11 +230,17 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Untestable locally:** production's frozen clock (the read-once rule is what makes local tests representative) and whether the output gate covers `ws.send` (the relay awaits `storage.sync()` before any frame that reports a commit, so it doesn't rely on it).
 - **The cost figures assume** production counts rows written as local workerd reports them (UNDOCUMENTED), and that auto-answered pings may be billed as incoming messages.
 - **The lease index** is a per-process cache of 16 rooms. A relay hosting more rooms in one isolate rebuilds the index when it switches; correct, just slower.
+- **From Phase 3:**
+  - **Windows is untested.** Its contract job hasn't run. Windows has no signals, so an ordinary end might look like a crash there. There is no pseudo-terminal we can drive there, so the U2, crash and `/branch` contract tests don't run on it, and doctor will say `NOT CHECKED` for U2.
+  - **Agents can't land work until Phase 6.** The push guard blocks pushes to the integration branch, and `crewlatch merge` doesn't exist yet. A person merges.
+  - The push guard doesn't expand variables or aliases, or open scripts. Shell commands can also write files without the gate. Phase 6's git guards are the backstop for both.
+  - Until there is a marketplace (Phase 8), sessions start with `--plugin-dir` and a `--settings` line, which `join` prints.
+  - Two `relay dev` on the same state folder fail with `database is locked`.
+  - The probe types into a real terminal session, so it depends on the wording of Claude Code's first-launch dialogs. If that changes, U2 becomes `NOT CHECKED`, not a false pass.
+  - `claude plugin validate` gives one warning: no icon.
 - Carried over from Phase 0:
-  - We rely on two undocumented behaviors: hooks calling the unlisted `_hook`, and `mcp_tool` on in-session `/resume`. Both need contract tests in Phase 3.
-  - An interactive session doesn't restart a crashed local process (A11 mitigates this).
-  - Live Claude Code checks on Windows are unverified.
+  - An interactive session doesn't restart a crashed local process (A11: the user is told within one turn).
   - The asyncRewake waiter is deaf after its `timeout`, so it re-arms at every Stop.
   - The asyncRewake and monitor wakes are untested in `-p` mode.
-  - `additionalContext` on SessionStart(`clear`) is not separately verified.
+  - `additionalContext` on SessionStart(`clear`) is not separately verified in the real Claude Code.
   - The Stop waiter costs about 60 ms of CPU in unconfigured repos.

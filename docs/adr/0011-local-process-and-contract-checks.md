@@ -21,8 +21,9 @@ The lease gate rests on three Claude Code behaviours that its documentation does
 - CI runs them on a pinned version, so a new release can't break the build. Windows has no pseudo-terminal we can drive, so U2 isn't checked there and nothing is recorded for it.
 
 **2. At run time, without anyone asking.**
-- The Stop waiter is a command hook, so it runs even when `mcp_tool` hooks don't. It asks the local process whether it has ever received a hook. If the process is dead, missing or deaf, it wakes Claude once with a fixed line. A process that Claude Code closed in the ordinary way is not a crash: the launch note says `closed`.
-- The SessionStart shim leaves a note of each session change. If the next hook comes from a resumed session whose `session_start` never arrived, the process switches identity from the note, so the gate stays right, and records that U2 failed.
+- The Stop waiter is a command hook, so it runs even when `mcp_tool` hooks don't. It asks the local process whether *this turn's* Stop hook reached it. If the process is dead, missing, deaf or lost, it wakes Claude once with a fixed line. An older hook proves nothing: Claude Code starts a server that dies during a call again, for that call, and then forgets it (F51). "Has any hook ever arrived?" was our first version, and missed exactly that.
+- A process that Claude Code closed in the ordinary way is not a crash: the launch note says `closed`. The process writes that only for a goodbye, meaning stdin EOF or a SIGTERM right after a SIGINT (F50). A SIGTERM alone is a kill, and is reported.
+- The SessionStart shim leaves a note of each session change. If the next hook comes from a resumed or branched session whose `session_start` never arrived, the process switches identity from the note, so the gate stays right, and records that U2 failed.
 - If the waiter finds the server only through its session id, U3 failed. Edits are still checked, so this is recorded for doctor, not announced.
 
 **3. `crewlatch doctor`.** One block for each of U1–U3:
@@ -40,6 +41,9 @@ For a version it doesn't know, doctor runs the probe itself; it is the contract 
 - **The waiter socket has a random name** in a private directory, recorded in the run file. A name made from the pid could be guessed, and squatted on by another user of the machine.
 - **Paths are resolved from the file's own nearest git root**, which must share the session's common dir. Resolving against `cwd`, as DESIGN §5 had it, would have let an edit in a nested worktree past the lease.
 - **Deny reasons name the path being edited, not the holder's pattern.** The pattern is the other side's text, and could be long.
+- **A lease is released whole.** `lease release` with some of a lease's patterns is refused, and says which go together. Core has no partial release, and dropping the rest silently would open files the agent still relies on.
+- **The push guard reads shell syntax**, and is tested against a real bash with a stand-in git. Splitting on `;` and `|`, as DESIGN §8 had it, missed `$(git push …)`, `sh -c`, redirections and `cd`. It is still not a sandbox: variables, aliases and scripts are Phase 6's pre-push guard's job.
+- **`room create` prints the steps that put `.crewlatch.json` on the integration branch**, and refuses if that branch already has a room. The file has to be on a branch teammates pull, or their sessions start without Crewlatch and don't say so.
 - **Command ids are uuid v4**, because idempotency is per member and a member's agents share a token.
 - **The client gives up for good** on close codes 4401, 4403 and 4409. Otherwise two processes on one agent would replace each other forever.
 - **Tools say `low`, `normal`, `high` or `urgent`**, not the spec's 0–3, which reads backwards next to the usual P0–P3.

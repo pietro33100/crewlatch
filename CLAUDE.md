@@ -42,7 +42,7 @@ pnpm demo                # two sessions by hand; --auto runs them with haiku on 
 ```
 `pnpm test` runs six vitest projects: `core`, `local`, `cli`, `plugin` (the built bundles against `wrangler dev`), `relay-node` (the relay engine on `node:sqlite`, with coverage) and `relay-workerd` (the Worker and Durable Object on workerd; v8 coverage works there too). With `--project X --coverage`, the coverage globs match nothing and it reports 0/0 with exit 0: use the unfiltered `pnpm test:cov`.
 
-`pnpm test:contract` needs `claude` on PATH, or `CREWLATCH_CLAUDE=/path/to/claude`, and fails without it. A full pass records the version in `packages/plugin/compat.json`; commit that. The probe and the demo never use your Claude Code settings; only `pnpm demo` uses your login.
+`pnpm test:contract` needs `claude` on PATH, or `CREWLATCH_CLAUDE=/path/to/claude`, and fails without it. Run it beside `pnpm test:cov` now and then: the load has exposed real timing bugs. A full pass records the version in `packages/plugin/compat.json`; commit that. The probe and the demo never use your Claude Code settings; only `pnpm demo` uses your login.
  The dev relay's create secret is in `packages/relay-cloudflare/.dev.vars` (git-ignored, made on first run). Nothing here talks to a Cloudflare account; deploying is in `docs/deploy-cloudflare.md` and needs your OK.
 A property-test failure prints a seed and path. Replay it by passing `{ seed, path }` to `fc.assert` in that test.
 fast-check 5's `fc.assert` returns a Promise: always `await` it (Biome's noFloatingPromises enforces this).
@@ -83,6 +83,7 @@ packages/local/      the plugin's MCP server and command hooks (Phase 3; ADR 001
   src/paths.ts       an edited file → its repo path, from its own nearest git root
   src/push-guard.ts  which `git push` commands to refuse
   src/shim.ts        the SessionStart shim and the Stop waiter's check; wait.ts = their socket
+  src/main.ts        entry point; tells Claude Code's goodbye from a kill (F50)
   src/data.ts        files under CLAUDE_PLUGIN_DATA, one per fact
   src/client/        WebSocket client for protocol v1 (the CLI uses it too)
   test/support/      World (repo + relay engine + agents), McpClient

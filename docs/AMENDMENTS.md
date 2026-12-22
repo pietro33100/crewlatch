@@ -133,9 +133,9 @@ Each item's decision is recorded under its heading.
 ## A16. Your own ended session blocks you (§8 SessionEnd row, §5 leases)
 - **Decision: open.** Proposed 2026-12-22, at the end of Phase 3. Nothing is changed yet.
 - **Spec:** SessionEnd: "Mark the agent offline. Don't release claims; abandonment handles that after the grace period." Under `auto-lease`, "the first edit of an unleased file takes a short exclusive lease".
-- **Evidence (Phase 3 demo):** a session edits `src/farewell.js` without a task, and ends. A minute later the same person opens a new session in the same worktree and asks for another change to that file. It is denied, "leased by jolly-llama (Ada) until 16:14", because a new session is a new agent (ADR 0006). The lease lasts up to `lease_ttl_min` (30) after the last edit. `--resume` avoids it, but people often start afresh.
+- **Evidence (Phase 3 demo):** a session edits `src/farewell.js` without a task, and ends. A minute later the same person opens a new session in the same worktree and asks for another change to that file. It is denied, "leased by jolly-llama (Ada) until 16:14", because a new session is a new agent (ADR 0006). The lease lasts up to `lease_ttl_min` (30) after the last edit. `--resume` avoids it, but people often start afresh. `/branch` is another everyday case: the fork is a new agent, and can't edit the files its original has just edited.
 - **Options:**
   1. Keep it as it is.
-  2. Release automatic leases when a session ends. Others could then edit files in which this person has uncommitted work, and `claude -p` doesn't tell us that it ends in a way that leaves time for it (F44).
+  2. Release automatic leases when a session ends. Others could then edit files in which this person has uncommitted work, and at exit we have only about 0.4 s between the first signal and SIGKILL to do it in (F50).
   3. **Recommended:** when an agent asks for a file held only by an *offline* agent of the *same member*, through an automatic lease with no task, move the lease to the asking agent. Other people stay blocked, tasks and their leases are untouched, and there is still one holder at any time (invariant 2).
 - **Cost of option 3:** one rule in core's `lease_acquire` and `checkEdit`, with property tests.
