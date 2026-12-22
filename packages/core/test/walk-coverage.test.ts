@@ -45,6 +45,7 @@ const MUST_SEE_OUTCOMES = [
   "not_found",
   "paused",
   "idempotency_conflict",
+  "rate_limited",
   "replayed",
 ];
 

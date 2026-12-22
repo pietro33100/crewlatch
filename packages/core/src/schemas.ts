@@ -286,6 +286,8 @@ export const CommandSchemas = {
     priority: z.enum(PRIORITIES).default("normal"),
     refs: RefsSchema.optional(),
     reply_to: z.number().int().positive().optional(),
+    /** The sender's current turn was started by a person, so this isn't an automatic answer. */
+    prompted: z.boolean().default(false),
   }),
 } as const;
 

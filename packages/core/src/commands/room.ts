@@ -6,6 +6,7 @@ import type { Payload } from "../schemas.js";
 import { own, sortedValues } from "../state.js";
 import type { Tx } from "../tx.js";
 import { goOffline } from "./agents.js";
+import { sendSystem } from "./messages.js";
 
 export const roomCreate = (tx: Tx, p: Payload<"room_create">) => {
   if (tx.s.room_id !== null) fail("conflict", "the room already exists");
@@ -64,14 +65,20 @@ export const settingsUpdate = (tx: Tx, p: Payload<"settings_update">) => {
   return { settings: { ...next, shared_paths: [...next.shared_paths] } };
 };
 
+const announce = (tx: Tx, text: string): void => {
+  sendSystem(tx, "all", "system", text, { tasks: [], paths: [], contracts: [] });
+};
+
 export const roomPause = (tx: Tx) => {
   if (tx.s.paused) fail("conflict", "the room is already paused");
   tx.emit("room_paused", {});
+  announce(tx, "the room is paused: no new claims until an admin resumes it.");
   return { paused: true };
 };
 
 export const roomResume = (tx: Tx) => {
   if (!tx.s.paused) fail("conflict", "the room isn't paused");
   tx.emit("room_resumed", {});
+  announce(tx, "the room goes on: tasks can be claimed again.");
   return { paused: false };
 };

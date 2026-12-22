@@ -12,6 +12,7 @@ import { ACTIVE_STATUSES, FINAL_STATUSES, own, type RoomState, type Task } from 
 import type { Tx } from "../tx.js";
 import { grantNext, promoteReady } from "./flow.js";
 import { grantLeases, holderName, releaseTaskLeases, takeOver } from "./leases.js";
+import { sendSystem } from "./messages.js";
 
 const specOf = (t: TaskSpec): Record<string, unknown> =>
   Object.fromEntries(TASK_SPEC_KEYS.map((k) => [k, t[k]]));
@@ -122,13 +123,25 @@ export const taskApprove = (tx: Tx, p: Payload<"task_approve">) => {
   return { approved: p.ids, ready };
 };
 
-export const taskCancel = (tx: Tx, p: Payload<"task_cancel">) => {
+export const taskCancel = (tx: Tx, p: Payload<"task_cancel">, c: Caller) => {
   const t = own(tx.s.tasks, p.id);
   if (t === undefined) fail("not_found", `task ${p.id} doesn't exist`);
   if (FINAL_STATUSES.has(t.status)) fail("conflict", `task ${p.id} is already ${t.status}`);
   releaseTaskLeases(tx, t.id, "cancelled");
   if (t.status === "merging") tx.emit("slot_released", { task_id: t.id, reason: "cancelled" });
+  const worker =
+    t.claimant !== null && t.claimant !== c.agent?.id ? own(tx.s.agents, t.claimant) : undefined;
   tx.emit("task_cancelled", { id: t.id });
+  if (worker !== undefined) {
+    sendSystem(
+      tx,
+      `agent:${worker.name}`,
+      "system",
+      `task ${t.id} was cancelled, and its leases are gone; stop working on it.`,
+      { tasks: [t.id], paths: [], contracts: [] },
+      "urgent",
+    );
+  }
   const next = grantNext(tx);
   return { id: t.id, next };
 };

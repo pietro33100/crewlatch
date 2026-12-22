@@ -170,6 +170,8 @@ export type Sym =
   | { k: "reorder"; member: string; seed: number }
   | { k: "cancel"; member: string; leased: boolean; task: number }
   | { k: "approve"; member: string; tasks: number[] }
+  /** One agent sending faster than it may (A18). */
+  | { k: "chatter"; agent: string; to: number }
   | {
       k: "send";
       agent: string;
@@ -390,6 +392,12 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
           priority: fc.constantFrom("low" as const, "normal" as const, "urgent" as const),
         })
         .map((r): Sym => ({ k: "send", ...r })),
+    },
+    {
+      weight: 1,
+      arbitrary: fc
+        .record({ agent: agentArb, to: fc.nat({ max: 7 }) })
+        .map((r): Sym => ({ k: "chatter", ...r })),
     },
     {
       weight: 2,
@@ -692,6 +700,14 @@ const exec = (
     case "approve":
       room.run(memberActor(sym.member), "task_approve", { ids: sym.tasks.map(t) });
       return;
+    case "chatter": {
+      const names = Object.values(room.state.agents).map((a) => `agent:${a.name}`);
+      const to = ["all", ...names][sym.to % (names.length + 1)] as string;
+      for (let i = 0; i < 4; i++) {
+        room.as(sym.agent, "send", { to, type: "heads_up", text: `chatter ${i}` });
+      }
+      return;
+    }
     case "send": {
       const targets = ["all", "agent:nobody", `task:${t(0)}`, "path:src/a/**", "member:m2"];
       const names = Object.values(room.state.agents).map((a) => `agent:${a.name}`);

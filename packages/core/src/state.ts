@@ -104,6 +104,8 @@ export interface Message {
   priority: Priority;
   thread: number;
   reply_to: number | null;
+  /** Sent by an agent in a turn that a person started (A18). */
+  prompted: boolean;
 }
 
 export interface Contract {

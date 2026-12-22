@@ -27,6 +27,16 @@ export const LIMITS = {
   idsPerCommand: 100,
   dependsOn: 20,
   refs: 10,
+  /** Messages one sender may send in `sendBurstMs`, and in a minute (A18). */
+  sendBurst: 3,
+  sendBurstMs: 10_000,
+  sendPerMinute: 6,
+  /** The same text to the same recipient within this long is a repeat. */
+  sameTextMs: MINUTE_MS,
+  /** Messages between agents, with no person involved, before a thread must wait for one. */
+  exchanges: 6,
+  /** A thread that has been quiet for this long starts afresh. */
+  threadQuietMs: 30 * MINUTE_MS,
   /** How long a command id is remembered for idempotent retries (invariant 6). */
   idempotencyMs: 24 * 60 * MINUTE_MS,
 } as const;

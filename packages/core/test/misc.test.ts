@@ -289,6 +289,7 @@ describe("messages", () => {
     room.tasks([task("t0")]);
     const a2 = room.state.agents.a2?.name as string;
     for (const to of ["all", `agent:${a2}`, "member:m3", "task:t0", "path:src/a/**"]) {
+      room.advance(LIMITS.sendBurstMs); // the rate limit has its own tests (sending.test.ts)
       expect(code(room.as("a1", "send", { to, type: "question", text: "q" })), to).toBe("ok");
     }
     for (const to of ["agent:nobody", "member:ghost", "task:ghost"]) {
@@ -328,7 +329,8 @@ describe("messages", () => {
   it("keeps a bounded ring of messages", () => {
     const room = new Room();
     for (let i = 0; i < LIMITS.messages + 5; i++) {
-      room.run(memberActor("m1"), "send", { to: "all", type: "heads_up", text: `m${i}` });
+      room.advance(LIMITS.sendBurstMs); // slowly enough for the rate limit (A18)
+      room.ok(memberActor("m1"), "send", { to: "all", type: "heads_up", text: `m${i}` });
     }
     expect(room.state.messages).toHaveLength(LIMITS.messages);
     expect(room.state.messages[0]?.text).toBe("m5");

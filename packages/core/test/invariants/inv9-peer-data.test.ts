@@ -76,7 +76,13 @@ describe("inv9: peer text is data", () => {
         const r = room.run(
           human ? memberActor("m2") : { kind: "member", member_id: "m2", agent_id: "a2" },
           "send",
-          { to: "all", type: "question", text: text.slice(0, 500), priority: "urgent" },
+          // Only a person may send an urgent message to everyone (A18).
+          {
+            to: human ? "all" : "member:m1",
+            type: "question",
+            text: text.slice(0, 500),
+            priority: "urgent",
+          },
         );
         expect(r.outcome.ok).toBe(true);
         expect(r.events.map((e) => e.type)).toEqual(["message_sent"]);

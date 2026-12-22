@@ -218,7 +218,7 @@ describe("results and events never share objects", () => {
     const r1 = room.okAs("a1", "send", send);
     const e1 = r1.events[0] as Extract<RoomEvent, { type: "message_sent" }>;
     e1.payload.message.refs.tasks.push("t9");
-    const r2 = room.okAs("a1", "send", send);
+    const r2 = room.okAs("a1", "send", { ...send, text: "hi again" });
     const e2 = r2.events[0] as Extract<RoomEvent, { type: "message_sent" }>;
     expect(e2.payload.message.refs.tasks).toEqual([]);
   });

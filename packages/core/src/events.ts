@@ -140,6 +140,7 @@ const copySpec = (x: TaskSpec): TaskSpec => ({
 
 const copyMessage = (m: Message): Message => ({
   ...m,
+  prompted: m.prompted ?? false, // missing in events from before A18
   from: m.from === null ? null : { ...m.from },
   refs: { tasks: [...m.refs.tasks], paths: [...m.refs.paths], contracts: [...m.refs.contracts] },
 });
