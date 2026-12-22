@@ -2,7 +2,7 @@
 
 **Phase 3 re-check (S-f, `spikes/f-token-free-harness`).** F7, F8, F9 and F14 hold on 2.1.355. F17 was wrong and is corrected. New facts: F39–F42.
 
-These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 27. **Crewlatch's minimum Claude Code is 2.1.328**, the first version with `onFailure` on `mcp_tool`. Everything else used is older or unversioned in the docs. CI and contract tests pin 2.1.353. Each fact has a minimum version where the docs state one, and a source: a research sheet (R1–R5, with doc URLs inside) or a spike (S-a … S-e, with measured numbers). **Bold** marks facts that change the spec. Re-verify everything here when Claude Code's minor version moves.
+These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 27. **Crewlatch's minimum Claude Code is 2.1.328**, the first version with `onFailure` on `mcp_tool`. Everything else used is older or unversioned in the docs. CI and contract tests pin 2.1.355. Each fact has a minimum version where the docs state one, and a source: a research sheet (R1–R5, with doc URLs inside) or a spike (S-a … S-e, with measured numbers). **Bold** marks facts that change the spec. Re-verify everything here when Claude Code's minor version moves.
 
 ## Hooks into the local process
 | # | Fact | Min version | Source |
@@ -15,7 +15,7 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 | F6 | PreToolUse fails open on timeout, a crash, or a server that isn't connected yet. While the server is still connecting, the hook waits up to its own `timeout` (bounded by `MCP_TIMEOUT`, 30 s by default) and then skips. | – | R1, S-a |
 | F7 | **What happens after a server crash depends on the mode.** With `-p`, Claude Code respawns the server on the next hook call (about 60 ms). In an **interactive** session it does **not** restart it: every later `mcp_tool` hook is skipped (fail open), and `/mcp` shows ✘ until the user reconnects. A failed plugin server is skipped for 15 min (R2). | – | S-a (both modes), R2 |
 | F8 | **`mcp_tool` hooks do not run on SessionStart at launch** (`startup`, launch-time `resume` via `--resume` or `--continue`, and `fork`): "no MCP client context". They do run on `compact`, `clear` and **in-session `/resume`**. Command hooks run on every source. | – | R1, S-b, S-e |
-| F9 | A hook may call a tool the server **does not list** in `tools/list`. The call works and the model never sees the tool. This is undocumented behavior, so it needs a contract test. | – | S-d |
+| F9 | A hook may call a tool the server **does not list** in `tools/list`. The call works and the model never sees the tool. This is undocumented behavior, so it has a contract test (U1). | – | S-d, S-f |
 | F10 | `additionalContext` (inside `hookSpecificOutput`) reaches the model on UserPromptSubmit, PostToolUse, PostToolBatch (once per batch) and SessionStart. The cap is 10,000 chars per field. An empty `{}` adds nothing to the request. | – | R1, S-a, S-b |
 | F11 | The edit tools are `Edit` and `Write` (`file_path`, always absolute) and `NotebookEdit` (`notebook_path`, not guaranteed absolute). `MultiEdit` no longer exists. Input validation runs before PreToolUse. | – | R1, S-a |
 | F12 | When several hooks decide, deny wins. Deny holds even under bypassPermissions. A hook can never grant a permission its rules deny. | – | R1 |
@@ -73,3 +73,10 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 - F40: **`defaultEnabled: false` also applies to `--plugin-dir`:** the plugin doesn't load until `enabledPlugins["<name>@inline"]` is `true` in project, local or flag settings (S-f). From a marketplace, install writes an explicit `false` to user settings, and a repo's `enabledPlugins` overrides it.
 - F41: The real `claude` runs against a loopback Messages API stub with a temporary `CLAUDE_CONFIG_DIR` and a dummy `ANTHROPIC_AUTH_TOKEN`, in `-p` and interactive sessions. No login, no tokens (S-f).
 - F42: The PowerShell tool's input matches Bash's, with the command in `command`. The docs tell hooks that inspect shell commands to match `Bash|PowerShell`.
+- F43: The model isn't always told about MCP tools through `tools`. Claude Code names most of them in a system message ("deferred tools", loaded with ToolSearch), so a check that a tool is hidden has to search the whole request.
+- F44: `claude -p` closes the server as soon as the answer is out, and waits for async hooks that are still running. It doesn't call `mcp_tool` hooks on SessionEnd by then: the server sees only its stdin closing. A waiter that kept looking for the server added 3 s to every `-p` run.
+- F45: A plugin's `bin/` is on the PATH of the Bash tool (docs). PowerShell, the executable bit and `.cmd` aren't mentioned. Plugin variables such as `CLAUDE_PLUGIN_ROOT` are not given to Bash tool commands.
+- F46: `engines.claude-code` in `plugin.json` is a semver range, honoured since 2.1.323; versions 2.0.15–2.1.75 reject a manifest that has it (docs).
+- F47: Managed settings are in `/Library/Application Support/ClaudeCode/` (macOS), `/etc/claude-code/` (Linux) or `C:\Program Files\ClaudeCode\` (Windows): `managed-settings.json` and `managed-settings.d/*.json`. MDM, registry and server-managed settings also exist and can't be read from there. `disableAllHooks` counts in any settings file, `allowManagedHooksOnly` only in managed ones (docs).
+- F48: Claude Code from npm (`@anthropic-ai/claude-code@2.1.355`) runs without its postinstall script, and all contract tests pass on it.
+- F49: The trust dialog reads "Trust this folder?" in a plain repo and "Trust this repository?" in a linked worktree. Both open on "No, exit".

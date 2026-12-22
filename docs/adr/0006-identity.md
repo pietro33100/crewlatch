@@ -2,6 +2,7 @@
 
 - Status: Accepted. Amendment A6 was approved on 2026-12-19.
 - Date: 2026-12-19. Measured on Claude Code 2.1.353 (S-e).
+- Updated 2026-12-22 (Phase 3, ADR 0011): one file per session instead of `sessions.json`.
 
 ## Evidence (S-e)
 - `session_id` is unchanged across compaction, `--resume` and `--continue`. It **changes on `/clear`**, where SessionEnd(`reason=clear`) runs just before SessionStart(`clear`), and on `--fork-session` (source `fork`, new process). In-session `/resume X` runs SessionEnd(`reason=resume`) and then SessionStart(`resume`, X) in the same process.
@@ -9,7 +10,7 @@
 - Hooks pass `${session_id}` reliably. Subagent hooks carry `agent_id`/`agent_type` but share the `session_id`.
 
 ## Decision
-- **The agent is one coordination identity.** The local process keeps `CLAUDE_PLUGIN_DATA/<repo-key>/sessions.json` with `{session_id → agent_id, last_seen}`. Rules:
+- **The agent is one coordination identity.** The local process keeps `CLAUDE_PLUGIN_DATA/repos/<repo-key>/sessions/<session_id>.json` with `{agent, seen}`. One file per session, because worktrees share a repo key and their processes would overwrite each other's entries in a shared file. Rules:
   1. A known `session_id` maps to its agent. This covers resume, compaction and reconnects.
   2. An unknown `session_id` arriving through SessionStart(`clear`) **in a process that already served an agent** maps to that same agent. Its claims, leases and branch carry over.
   3. SessionStart(`resume`) in-session to a known `session_id` of **another** agent: the current agent goes offline, keeping its claims for abandonment, and that agent comes back. To an unknown id, the current agent continues.

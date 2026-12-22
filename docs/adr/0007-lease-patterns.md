@@ -26,7 +26,7 @@
   - `P/**` does **not** cover the file `P` itself. It covers only descendants.
 - **Conflicts:** only exclusive vs exclusive, held by different agents and unexpired at `now`, conflict. Shared leases never block anyone.
 - `shared_paths` entries use the same syntax. They are never exclusively leased: such an acquire is accepted as a shared lease, with a note.
-- In the edit gate, the hook's absolute `file_path` is made repo-relative against the git root of `cwd`. Paths outside the repo are not policed.
+- In the edit gate, the hook's absolute `file_path` is made repo-relative against **the file's own nearest git root**, with links resolved, and that root must share the session's git common dir (changed in Phase 3, ADR 0011). Against the root of `cwd`, a file in a nested worktree would have been checked under a path nobody leases. Paths outside the repo are not policed.
 
 ## Consequences
 The rules are simple enough to property-test exhaustively. Every pair over a generated path alphabet is checked against a reference implementation (Phase 1). Users can't write `**/*.ts`. The planner uses directory prefixes instead.
