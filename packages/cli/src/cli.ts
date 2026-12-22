@@ -2,8 +2,9 @@
 // The crewlatch command: reads its arguments and runs one subcommand.
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { type DoctorDeps, doctor } from "./doctor/doctor.js";
+import { stats } from "./doctor/stats.js";
 import { Fail, type Io, Usage } from "./io.js";
-import { invite, join_, relayDev, roomCreate } from "./rooms.js";
+import { invite, join_, relayDev, roomCreate, sayAs } from "./rooms.js";
 
 declare const __CREWLATCH_VERSION__: string | undefined;
 
@@ -17,9 +18,15 @@ const HELP = `crewlatch: several people's Claude Code agents in one repository
       Make an invite code. Admins only.
   crewlatch join <invite code> --name <your name> [--label <label>] [--replace]
       Join the room this repo's .crewlatch.json names.
+  crewlatch say [--to <name>] [--urgent] <message>
+      Send a message as yourself: to everyone, or to one person or agent.
+      --urgent interrupts agents at work and wakes idle ones.
   crewlatch doctor [--probe] [--list-hook | --no-list-hook]
       Check that edits are really being protected. --probe tests Claude Code
       again even if this version is known to work.
+  crewlatch doctor --stats
+      What Crewlatch did and cost in this repo: edits checked, refused and
+      NOT checked, hook times, context added, messages and wakes.
   crewlatch relay dev [--port <n>]
       Run a relay on this machine, for trying things out.
 
@@ -106,9 +113,19 @@ const dispatch = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<numb
     });
     return 0;
   }
+  if (a === "say") {
+    const { values: v, positionals } = parse(argv.slice(1), { to: text, urgent: flag });
+    await sayAs(io, { to: v.to, urgent: v.urgent === true, text: positionals.join(" ") });
+    return 0;
+  }
   if (a === "doctor") {
-    const { values: v, positionals } = parse(argv.slice(1), { probe: flag, "list-hook": flag });
+    const { values: v, positionals } = parse(argv.slice(1), {
+      probe: flag,
+      "list-hook": flag,
+      stats: flag,
+    });
     none(positionals);
+    if (v.stats === true) return stats(io);
     return doctor(io, { probe: v.probe === true, listHook: v["list-hook"] }, deps);
   }
   if (a === "relay" && b === "dev") {

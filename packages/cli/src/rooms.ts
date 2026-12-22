@@ -5,7 +5,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { NameSchema, RoomSettingsSchema } from "@crewlatch/core";
+import { LIMITS, NameSchema, RoomSettingsSchema } from "@crewlatch/core";
 import { clean, safeName } from "../../local/src/render.js";
 import {
   CONFIG_FILE,
@@ -16,6 +16,7 @@ import {
   loadRepo,
   type RepoRoot,
 } from "../../local/src/repo.js";
+import { address } from "../../local/src/talk.js";
 import { allowTools, git, saveCredentials, TOOLS_RULE, toolsAllowed } from "./files.js";
 import { Fail, type Io, Usage } from "./io.js";
 import { asMember, createRoom, InviteSchema, isLoopback, joinRoom, relayUrl } from "./relay.js";
@@ -261,6 +262,32 @@ export const invite = async (
   const as = o.admin ? "as an ADMIN, who can remove others" : "as a member";
   io.out(`It works ${times(i.data.uses)}, for ${hours(o.hours ?? 24)}, ${as}. Send it privately.`);
   io.out(`In their clone, teammates run: crewlatch join <invite code>`);
+};
+
+/** A message from the person themself, not from one of their agents. */
+export const sayAs = async (
+  io: Io,
+  o: { to: string | undefined; urgent: boolean; text: string },
+): Promise<void> => {
+  const text = o.text.trim();
+  if (text === "") throw new Usage("give the message: crewlatch say <message>");
+  if (text.length > LIMITS.text) {
+    throw new Fail(`that's ${text.length} characters, and a message has at most ${LIMITS.text}`);
+  }
+  const { repo, creds } = joinedRepo(io);
+  const r = await asMember(io, creds, repo.root, async (m) => {
+    if (m.state === null) return null;
+    const to = address(m.state, o.to ?? "all");
+    if (to === null) throw new Fail("nobody in the room has that name");
+    if (to === "ambiguous") throw new Fail("more than one person has that name");
+    const priority = o.urgent ? "urgent" : "normal";
+    return m.cmd("send", { to, type: "heads_up", text, priority });
+  });
+  if (!r.ok) throw new Fail(DISCONNECTED[r.why] ?? "the relay closed the connection");
+  if (r.value === null) throw new Fail("the relay gave an answer that isn't Crewlatch's");
+  if (!r.value.ok) throw new Fail(`not sent: ${clean(r.value.message, 200)}`);
+  const who = o.to === undefined || o.to === "all" ? "everyone" : clean(o.to, 80);
+  io.out(`Sent to ${who}${o.urgent ? ", as urgent" : ""}.`);
 };
 
 export const join_ = async (

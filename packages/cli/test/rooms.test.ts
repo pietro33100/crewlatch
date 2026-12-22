@@ -400,6 +400,42 @@ describe("the y/N about tool prompts (A12)", () => {
   });
 });
 
+describe("say", () => {
+  const last = () => b.hub.relay.engine.state.messages.at(-1);
+
+  it("speaks as the person: to everyone, or to someone by name", async () => {
+    await b.create();
+    expect(await b.run(["say", "Demo", "at", "5"])).toBe(0);
+    expect(b.out).toBe("Sent to everyone.\n");
+    const { member_id } = b.credentials();
+    expect(last()).toMatchObject({
+      from: { member_id, agent_id: null },
+      to: "all",
+      text: "Demo at 5",
+      priority: "normal",
+    });
+    expect(await b.run(["say", "--to", "ada", "--urgent", 'it\'s -- "broken"'])).toBe(0);
+    expect(b.out).toBe("Sent to ada, as urgent.\n");
+    expect(last()).toMatchObject({ to: `member:${member_id}`, priority: "urgent" });
+    expect(last()?.text).toBe('it\'s -- "broken"');
+    expect(await b.run(["say", "--urgent", "everyone stop"])).toBe(0); // a person may
+  });
+
+  it("says what's wrong, and sends nothing", async () => {
+    await b.create();
+    expect(await b.run(["say"])).toBe(64);
+    expect(await b.run(["say", "x".repeat(501)])).toBe(1);
+    expect(b.out).toContain("501 characters");
+    expect(await b.run(["say", "--to", "nobody", "hi"])).toBe(1);
+    expect(b.out).toContain("nobody in the room has that name");
+    expect(last()).toBeUndefined();
+    await b.run(["say", "hi"]);
+    expect(await b.run(["say", "hi"])).toBe(1);
+    expect(b.out).toContain("not sent: you sent them the same text");
+    expect(await b.run(["say", "hi"], b.home)).toBe(1);
+  });
+});
+
 describe("the command line", () => {
   it("helps, and says what's wrong with bad usage", async () => {
     expect(await b.run(["--help"])).toBe(0);
