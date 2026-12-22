@@ -10,6 +10,8 @@ These spikes check the Crewlatch design's bets against the real Claude Code (2.1
 | [d](d-hidden-tool/README.md) | Can a tool be callable by hooks but hidden from the model? | Yes: leave it out of `tools/list`. It costs 0 tokens. |
 | [e](e-session-identity/README.md) | Session identity across /clear, compaction, resume | `session_id` changes on `/clear` and fork. There is one server per CC process, and it survives `/clear` and in-session `/resume`. `mcp_tool` is skipped only at launch. |
 | [f](f-token-free-harness/README.md) | Can we check these behaviours without an account? (Phase 3) | Yes: the real `claude` against a loopback API stub, `-p` and interactive. **The server never gets `CLAUDE_PID`; its parent pid is right.** |
+| [g](g-delivery/README.md) | How do messages reach Claude, and what becomes of late answers? (Phase 4) | A wake can be told from a typed prompt. A dropped hook answer is announced to the server. |
+| [h](h-tasks/README.md) | Can our Stop hook keep a turn going, and do hooks see `!` commands? (Phase 5) | Yes, any number of times if tools are used between. No hook runs for `!`. |
 
 Shared harness (`_shared/`):
 - `server.mjs`: a zero-dependency stdio MCP server whose behavior is driven by `logs/control.json`.
