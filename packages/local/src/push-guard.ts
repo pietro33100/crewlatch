@@ -351,6 +351,23 @@ const guardSwitch = (
   return to === from ? null : { kind: "warn", leaving: from };
 };
 
+/** What may stand before the CLI's own file name. */
+const RUNNERS = /^(?:node|npx|pnpx|bunx?|deno|tsx|sh|bash|zsh|dash|cmd|pwsh|powershell)$/;
+const CLI = /(?:^|[/\\])crewlatch(?:\.(?:cmd|js|mjs|ps1))?$|crewlatch.*[/\\]cli\.js$/i;
+
+/**
+ * Whether the line runs `crewlatch say`, which speaks as the person, past the
+ * limits on agents. An agent may not run it by itself.
+ */
+export const speaksForPerson = (line: string): boolean =>
+  splitCommands(line).some((step) => {
+    if (typeof step === "string") return false;
+    const words = unwrap(step);
+    const program = /[^/\\]*$/.exec(words[0] ?? "")?.[0].replace(/\.exe$/i, "") ?? "";
+    const i = words.findIndex((w) => CLI.test(w));
+    return words[i + 1] === "say" && (i === 0 || (i > 0 && RUNNERS.test(program)));
+  });
+
 /** More directory changes than this in one line are not followed. */
 const MAX_DIRS = 100;
 

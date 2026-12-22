@@ -12,7 +12,7 @@ import { EditGate } from "./gate.js";
 import { branchExists, currentBranch, defaultBranches } from "./git.js";
 import type { Metrics } from "./metrics.js";
 import { deny, type HookOutput, nothing, tell } from "./output.js";
-import { type GuardContext, guardCommand } from "./push-guard.js";
+import { type GuardContext, guardCommand, speaksForPerson } from "./push-guard.js";
 import { BUDGET, FORKED, leavingBranch, pushReason, sayReason, tasksOf } from "./render.js";
 import { findRepo } from "./repo.js";
 import { promptedBy, Waker } from "./wake.js";
@@ -42,13 +42,6 @@ const FIRST_CONTEXT_WAIT_MS = 1_500;
 
 /** The person's own command, as typed. */
 const SAYING = /^\s*\/(?:crewlatch:)?say(?:\s|$)/;
-/**
- * `crewlatch say` where a command would be, with or without a path or a runner.
- * It speaks as the person, past the limits on agents, so an agent may not run it by itself.
- */
-const SAY =
-  /(?:^|[\n;&|(]|\b(?:npx|exec|command|env|node|sudo)\s)\s*(?:\w+=\S*\s+)*["']?(?:[^\s"';&|]*[/\\])?crewlatch(?:\.cmd|\.js)?["']?\s+say\b/;
-
 export class Hooks {
   /** The session that has had its wait for the room context. */
   private waitedFor: string | null = null;
@@ -230,7 +223,7 @@ export class Hooks {
 
   private preBash(i: Input<"pre_bash">): HookOutput {
     this.arrive(i.session);
-    if (!this.saying && SAY.test(i.cmd)) return deny(sayReason);
+    if (!this.saying && speaksForPerson(i.cmd)) return deny(sayReason);
     if (!/git/i.test(i.cmd) || this.agent.repo.kind !== "ready") return nothing();
     const { agent } = this;
     const { repo } = this.agent.repo;

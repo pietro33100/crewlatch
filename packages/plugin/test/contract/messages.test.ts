@@ -2,6 +2,8 @@
 // Phase 4 in the real Claude Code: urgent messages arrive in the middle of a
 // turn or wake an idle session, others wait, and two agents can't keep each
 // other busy. The relay is real too; only the model is scripted.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { Sandbox, type Session, sleep, until } from "../../../cli/src/probe/sandbox.js";
 import { type Body, type Script, type Stub, startStub } from "../../../cli/src/probe/stub.js";
@@ -14,8 +16,13 @@ afterAll(removeBrokenPlugins);
 
 const TOOLS = "mcp__plugin_crewlatch_crewlatch__";
 /** As someone would who has let Crewlatch's tools run (A12). */
-const ALLOW = [`--allowedTools=${TOOLS}*,Bash(crewlatch say:*),Bash(true)`];
+const ALLOW = [
+  `--allowedTools=${TOOLS}*,Bash(true),Bash(crewlatch say:*),Bash("${PLUGIN}/bin/crewlatch" say:*)`,
+];
 const texts = (b: Body | undefined): string => JSON.stringify(b?.messages ?? []);
+/** What each request was about: the end of its last message. */
+const asked = (bodies: Body[]): string[] =>
+  bodies.map((b) => JSON.stringify(b.messages?.at(-1) ?? "").slice(-400));
 
 interface Side {
   sb: Sandbox;
@@ -48,10 +55,17 @@ const nameOf = async (s: Side, room: TestRoom, others: string[]): Promise<string
   if (found === undefined) throw new Error("our agent never reached the room");
   return found;
 };
+/** How often our own process says it woke the session. It writes this within a second or so. */
+const wakes = (s: Side): number => {
+  const log = join(s.sb.data.repo(s.sb.key).dir, "metrics.jsonl");
+  return readFileSync(log, "utf8").split('"event":"wake"').length - 1;
+};
 const openSession = async (s: Side): Promise<Session> => {
   const t = s.sb.interactive(ALLOW);
   if (!(await t.open(() => s.sb.data.runs().length > 0))) throw new Error("no prompt");
   if (!(await t.say("hello", () => s.stub.requests.length > 0))) throw new Error("no answer");
+  // On a busy machine "hello" may have been typed twice. Wait until that is over too.
+  for (let n = 0; n !== s.stub.requests.length; await sleep(2_000)) n = s.stub.requests.length;
   return t;
 };
 
@@ -102,7 +116,8 @@ describe.concurrent("messages in the real Claude Code", () => {
           await say("NONCE-NORMAL", "normal");
           await say("NONCE-LOW", "low");
           await sleep(3_000);
-          expect(s.stub.requests.length).toBe(n);
+          expect(asked(s.stub.requests.slice(n))).toEqual([]);
+          expect(wakes(s)).toBe(0);
           const sent = performance.now();
           await say("NONCE-URGENT", "urgent");
           expect(await until(() => at > 0, 10_000, 10)).toBe(true);
@@ -112,6 +127,7 @@ describe.concurrent("messages in the real Claude Code", () => {
           expect(body).toContain(WAKE_LINE);
           expect(body).toContain("NONCE-NORMAL"); // the digest brings the rest along
           expect(body).not.toContain("NONCE-LOW");
+          expect(await until(() => wakes(s) === 1, 5_000)).toBe(true);
         } finally {
           await t.quit();
         }
@@ -179,13 +195,38 @@ describe.concurrent("messages in the real Claude Code", () => {
     }
   });
 
+  /** The full path that our command gives Claude in case the shell doesn't know `crewlatch`. */
+  const fullPath = (b: Body): string => {
+    const m = /`\\"([^`]+\/bin\/crewlatch)\\"`/.exec(texts(b));
+    return m === null ? "no-full-path-given" : JSON.parse(`"${m[1]}"`);
+  };
+  const said = "the demo is at 5";
+  const run = (what: string) => ({
+    tool: "Bash",
+    input: { command: `${what} say '${said}'`, description: "x" },
+  });
+
+  it("speak for the person where the shell doesn't know our command (F62)", async () => {
+    const room = await makeRoom();
+    const s = await side(room, () => (b, n) => [
+      n === 0 ? run(`"${fullPath(b)}"`) : { text: "ok" },
+    ]);
+    try {
+      await s.sb.print(["--allowedTools=Bash", `/crewlatch:say ${said}`]);
+      expect(asked(s.stub.requests).join("\n")).toContain("Sent to everyone.");
+      expect(await room.messages()).toMatchObject([{ text: said, from: { agent_id: null } }]);
+    } finally {
+      await end(room, s);
+    }
+  });
+
   it.runIf(INTERACTIVE)("speak for the person only when the person says so", async () => {
     const room = await makeRoom();
-    const said = "the demo is at 5";
     const s = await side(room, () => (b) => {
       const last = JSON.stringify(b.messages?.at(-1) ?? "");
-      if (last.includes("tool_result")) return [{ text: "done" }];
-      return [{ tool: "Bash", input: { command: `crewlatch say '${said}'`, description: "x" } }];
+      // As the command says: on a busy machine the shell may not find it.
+      if (last.includes("command not found")) return [run(`"${fullPath(b)}"`)];
+      return [last.includes("tool_result") ? { text: "done" } : run("crewlatch")];
     });
     try {
       const t = await openSession(s);
@@ -195,8 +236,9 @@ describe.concurrent("messages in the real Claude Code", () => {
         expect(await room.messages()).toEqual([]);
         const n = s.stub.requests.length;
         await t.say(`/crewlatch:say ${said}`, () => s.stub.requests.length > n);
-        expect(await until(() => s.stub.requests.length > n + 1, 20_000)).toBe(true);
-        expect(texts(s.stub.requests.at(-1))).toContain("Sent to everyone.");
+        const sent = () => asked(s.stub.requests.slice(n)).join("\n");
+        await until(() => sent().includes("Sent to everyone."), 20_000);
+        expect(sent()).toContain("Sent to everyone.");
         expect(await room.messages()).toMatchObject([{ text: said, from: { agent_id: null } }]);
       } finally {
         await t.quit();

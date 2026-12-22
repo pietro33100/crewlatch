@@ -252,12 +252,24 @@ describe("speaking for the person", () => {
       "crewlatch say hi",
       "cd x && crewlatch say --urgent 'hi'",
       '"/p/bin/crewlatch" say hi',
+      '"/Users/a b/plugin/bin/crewlatch" say hi',
+      "'/Users/a b/plugin/bin/crewlatch' say hi",
+      "/Users/a\\ b/plugin/bin/crewlatch say hi",
+      '"C:\\Program Files\\p/bin/crewlatch.cmd" say hi',
       "FOO=1 node ./dist/crewlatch.js say hi",
       "echo hi | crewlatch say",
+      "sh -c 'crewlatch say hi'",
+      "echo $(crewlatch say hi)",
+      "sudo env FOO='a b' crewlatch say hi",
+      "npx crewlatch say hi",
+      "node '/x y/crewlatch/dist/cli.js' say hi",
     ]) {
       expect(await bash(cmd), cmd).toContain("use the send tool");
     }
     expect(await bash("git commit -m 'document crewlatch say'")).toBeNull();
+    expect(await bash("echo crewlatch say")).toBeNull();
+    expect(await bash("grep -rn crewlatch say.md")).toBeNull();
+    expect(await bash("node cli.js say hi")).toBeNull(); // somebody else's
     expect(await bash("crewlatch doctor")).toBeNull();
     await prompt(a, "/crewlatch:say the demo is at 5");
     expect(await bash("crewlatch say 'the demo is at 5'")).toBeNull();
