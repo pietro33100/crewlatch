@@ -2,7 +2,7 @@
 // The point of Phase 3, in the real Claude Code with a real relay: a leased
 // file can't be edited, ordinary work costs no context, and if our server
 // dies the edits go on and Claude is told within one turn (A11).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Sandbox, until } from "../../../cli/src/probe/sandbox.js";
@@ -51,6 +51,15 @@ const write = (w: World, path: string) => ({
   tool: "Write",
   input: { file_path: join(w.sb.proj, path), content: "mine\n" },
 });
+/**
+ * Waits until the n-th session's agent is in the room, as it is by the time a real
+ * model answers. What an edit does before that is covered in local's hooks.test.ts.
+ */
+const inRoom = async (w: World, n: number): Promise<void> => {
+  const dir = join(w.sb.data.repo(w.sb.key).dir, "sessions");
+  const there = (): boolean => existsSync(dir) && readdirSync(dir).length >= n;
+  if (!(await until(there, 20_000))) throw new Error("our agent never reached the room");
+};
 const texts = (b: Body | undefined): string => JSON.stringify(b?.messages ?? []);
 /** Claude has been told. If the kill met a hook call, Claude Code started another server for it. */
 const saysSo = (w: World): boolean => {
@@ -62,7 +71,11 @@ const count = (s: string, part: string): number => s.split(part).length - 1;
 describe.concurrent("in the real Claude Code", () => {
   it("denies an edit of a file a teammate holds, and names them", async () => {
     await world(
-      (w) => (_, n) => (n === 0 ? [write(w, "src/held.ts")] : [{ text: "blocked, so I stopped" }]),
+      (w) => async (_, n) => {
+        if (n > 0) return [{ text: "blocked, so I stopped" }];
+        await inRoom(w, 1);
+        return [write(w, "src/held.ts")];
+      },
       async (w) => {
         const bo = await w.room.teammate(["src/**"]);
         await w.sb.print([...ACCEPT, "edit it"]);
@@ -76,9 +89,14 @@ describe.concurrent("in the real Claude Code", () => {
 
   it("leases free files silently: the hooks add nothing to the conversation", async () => {
     await world(
-      (w) => (_, n) =>
-        n < 3 ? [write(w, ["src/a.ts", "src/b.ts", "src/c.ts"][n] ?? "")] : [{ text: "done" }],
+      (w) => async (_, n) => {
+        // One short session first, so that the next one finds the room's state on file.
+        await inRoom(w, n === 0 ? 1 : 2);
+        const path = ["src/a.ts", "src/b.ts", "src/c.ts"][n - 1];
+        return path === undefined ? [{ text: "done" }] : [write(w, path)];
+      },
       async (w) => {
+        await w.sb.print(["hello"]);
         await w.sb.print([...ACCEPT, "edit three files"]);
         expect(readFileSync(join(w.sb.proj, "src/c.ts"), "utf8")).toBe("mine\n");
         // Who and where we are, once, before the first turn.
