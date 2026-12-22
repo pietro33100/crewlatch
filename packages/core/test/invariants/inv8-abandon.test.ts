@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Invariant 8: a disconnected agent's claims and leases are released after
-// abandon_grace_min, and never before.
+// abandon_grace_min, and never before. The one exception is A16: an automatic
+// lease without a task may pass to another agent of the same member earlier.
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { abandonDeadline, effectiveNow, type RoomState } from "../../src/index.js";
+import { abandonDeadline, effectiveNow, type RoomState, within } from "../../src/index.js";
 import { runWalk, walkArb } from "../arb.js";
+import { givesWay } from "../check.js";
 import { MIN, numRuns, Room, task } from "../helpers.js";
 
 const holdings = (s: RoomState, agent: string, now: number) => ({
@@ -82,6 +84,42 @@ describe("inv8: abandonment after the grace period, never before", () => {
           }
         },
       ),
+      { numRuns: numRuns() },
+    );
+  });
+
+  it("in every walk, only A16 ends an offline agent's lease early, and leaves no gap", async () => {
+    await fc.assert(
+      fc.property(walkArb(), ({ universe, syms }) => {
+        runWalk(universe, syms, (room, w) => {
+          const st = w.step === null ? undefined : room.steps[w.step];
+          if (st === undefined || st.result.replayed) return;
+          const by = st.actor.kind === "member" ? st.actor.agent_id : undefined;
+          const at = effectiveNow(st.before, st.now);
+          for (const e of st.result.events) {
+            if (e.type !== "lease_released") continue;
+            const l = st.before.leases[e.payload.lease_id];
+            if (l === undefined || st.before.agents[l.holder]?.status !== "offline") continue;
+            if (e.payload.reason !== "taken_over") {
+              // Abandoned (see below), ended with its task, or given back by the holder itself.
+              const own = by === l.holder || l.task !== null;
+              expect(own || e.payload.reason === "abandoned", e.payload.reason).toBe(true);
+              continue;
+            }
+            if (by === undefined) throw new Error("only an agent takes a lease over");
+            expect(givesWay(st.before, l, by)).toBe(true);
+            expect(l.expires_at).toBeGreaterThan(at);
+            // Every file of it is now the new agent's, so teammates never saw it free.
+            const o = { caseInsensitive: room.state.settings.case_insensitive };
+            const now = Object.values(room.state.leases).filter(
+              (x) => x.holder === by && x.mode === "exclusive" && x.expires_at > at,
+            );
+            for (const p of l.patterns) {
+              expect(now.some((x) => x.patterns.some((q) => within(p, q, o)))).toBe(true);
+            }
+          }
+        });
+      }),
       { numRuns: numRuns() },
     );
   });

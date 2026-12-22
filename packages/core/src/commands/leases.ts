@@ -4,8 +4,9 @@
 import { type Caller, callerAgent } from "../authz.js";
 import { fail } from "../errors.js";
 import type { LeaseEndReason } from "../events.js";
-import { exclusiveConflict, isLive, splitShared } from "../leasing.js";
+import { exclusiveConflict, isLive, matchOpts, splitShared, yieldingLeases } from "../leasing.js";
 import { LIMITS, MINUTE_MS } from "../limits.js";
+import { within } from "../patterns.js";
 import type { Payload } from "../schemas.js";
 import { ACTIVE_STATUSES, type LeaseMode, own } from "../state.js";
 import type { Tx } from "../tx.js";
@@ -56,6 +57,22 @@ export const grantLeases = (
   return ids;
 };
 
+/**
+ * Ends the leases on `patterns` that give way to `agentId` (A16), who is about
+ * to lease those patterns. Call it once nothing conflicts. A lease moves whole:
+ * its other files go to the agent too, until the time they had, or teammates
+ * could edit what this member hasn't committed yet.
+ */
+export const takeOver = (tx: Tx, agentId: string, patterns: readonly string[]): void => {
+  const o = matchOpts(tx.s);
+  for (const l of yieldingLeases(tx.s, agentId, patterns, tx.now)) {
+    tx.emit("lease_released", { lease_id: l.id, reason: "taken_over" });
+    const exclusive = l.patterns.filter((p) => !patterns.some((q) => within(p, q, o)));
+    if (exclusive.length === 0) continue;
+    grantLeases(tx, agentId, null, { exclusive, shared: [] }, l.expires_at - tx.now, true);
+  }
+};
+
 export const releaseTaskLeases = (tx: Tx, taskId: string, reason: LeaseEndReason): void => {
   for (const id of [...(own(tx.s.tasks, taskId)?.lease_ids ?? [])]) {
     tx.emit("lease_released", { lease_id: id, reason });
@@ -77,6 +94,7 @@ export const leaseAcquire = (tx: Tx, p: Payload<"lease_acquire">, c: Caller) => 
       : splitShared(tx.s.settings, p.patterns);
   const clash = exclusiveConflict(tx.s, agent.id, parts.exclusive, tx.now);
   if (clash !== null) fail("conflict", `those paths are leased by ${holderName(tx, clash.holder)}`);
+  takeOver(tx, agent.id, parts.exclusive);
   const ttl = (p.minutes ?? tx.s.settings.lease_ttl_min) * MINUTE_MS;
   const lease_ids = grantLeases(tx, agent.id, p.task ?? null, parts, ttl, p.auto);
   return { lease_ids, shared: [...parts.shared], expires_at: tx.now + ttl };

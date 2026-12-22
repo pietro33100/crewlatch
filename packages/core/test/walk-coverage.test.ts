@@ -36,6 +36,7 @@ const MUST_SEE_EVENTS = [
   "agent_registered",
   "contract_subscribed",
 ];
+const MUST_SEE_LEASE_ENDS = ["released", "merged", "cancelled", "abandoned", "taken_over"];
 const MUST_SEE_OUTCOMES = [
   "bad_request",
   "unauthorized",
@@ -55,7 +56,10 @@ describe("walk coverage", () => {
         runWalk(universe, syms, (room, w) => {
           const st = w.step === null ? undefined : room.steps[w.step];
           if (st === undefined) return;
-          for (const e of st.result.events) seen.add(e.type);
+          for (const e of st.result.events) {
+            seen.add(e.type);
+            if (e.type === "lease_released") seen.add(`lease:${e.payload.reason}`);
+          }
           if (st.result.replayed) seen.add("replayed");
           else if (!st.result.outcome.ok) seen.add(st.result.outcome.error.code);
         });
@@ -63,6 +67,7 @@ describe("walk coverage", () => {
       { numRuns: 300, seed: 20261219 },
     );
     expect(MUST_SEE_EVENTS.filter((t) => !seen.has(t))).toEqual([]);
+    expect(MUST_SEE_LEASE_ENDS.filter((t) => !seen.has(`lease:${t}`))).toEqual([]);
     expect(MUST_SEE_OUTCOMES.filter((t) => !seen.has(t))).toEqual([]);
   });
 });

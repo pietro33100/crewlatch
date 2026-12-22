@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Read-only queries over room state: the edit check that the local gate and the
 // pre-commit guard share, and the next deadline the relay sets its alarm for.
-import { isLive, matchOpts, overlappingLeases } from "./leasing.js";
+import { givesWay, isLive, matchOpts, overlappingLeases } from "./leasing.js";
 import { MINUTE_MS } from "./limits.js";
 import { covers, normalizePath } from "./patterns.js";
 import type { RoomSettings } from "./schemas.js";
@@ -29,8 +29,8 @@ export type EditCheck =
 
 /**
  * May `agentId` edit `path` now? Order (ADR 0009): shared_paths, then another
- * agent's live exclusive lease (blocked, even if I hold a shared lease too),
- * then a live lease of mine, then free under the room's edit policy.
+ * agent's live exclusive lease (blocked, even if I hold a shared lease too; but
+ * free if it gives way to me, A16), then a live lease of mine, then free under the room's edit policy.
  */
 export const checkEdit = (
   s: RoomState,
@@ -46,7 +46,8 @@ export const checkEdit = (
   const o = matchOpts(s);
   if (s.settings.shared_paths.some((p) => covers(p, path, o))) return { kind: "shared_path", path };
   const leases = overlappingLeases(s, [path], now);
-  const other = leases.find((l) => l.holder !== agentId && l.mode === "exclusive");
+  const others = leases.filter((l) => l.holder !== agentId && l.mode === "exclusive");
+  const other = others.find((l) => !givesWay(s, l, agentId));
   if (other !== undefined) {
     const agent = own(s.agents, other.holder);
     const member = agent === undefined ? undefined : own(s.members, agent.member_id);
@@ -61,6 +62,8 @@ export const checkEdit = (
       },
     };
   }
+  // Left by a session of the same member (A16): free, so that whoever edits it leases it.
+  if (others.length > 0) return { kind: "free", path, policy: s.settings.edit_policy };
   const mine = leases.find((l) => l.holder === agentId);
   if (mine !== undefined) return { kind: "mine", path, lease: mine };
   return { kind: "free", path, policy: s.settings.edit_policy };

@@ -16,7 +16,8 @@ import {
 } from "./state.js";
 
 export type ReleaseReason = "released" | "abandoned";
-export type LeaseEndReason = "released" | "merged" | "cancelled" | "abandoned";
+/** `taken_over`: it passed to another agent of the same member (A16). */
+export type LeaseEndReason = "released" | "merged" | "cancelled" | "abandoned" | "taken_over";
 export type SlotEndReason = "merged" | "bounced" | "expired" | "cancelled" | "abandoned";
 export type BounceReason = "conflict" | "tests" | "other" | "expired";
 

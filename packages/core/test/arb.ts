@@ -3,7 +3,13 @@
 // claims, leases and the slot collide often. Symbols (task index, lease index)
 // are resolved against the live state when the walk runs.
 import * as fc from "fast-check";
-import { type Actor, CommandSchemas, effectiveNow, type RoomState } from "../src/index.js";
+import {
+  type Actor,
+  CommandSchemas,
+  effectiveNow,
+  type Lease,
+  type RoomState,
+} from "../src/index.js";
 import {
   AGENT_MEMBER,
   AGENTS,
@@ -145,7 +151,11 @@ export type Sym =
       mode: "exclusive" | "shared";
       min: number;
       link: boolean;
+      auto: boolean;
     }
+  | { k: "edit"; agent: string; file: number; min: number }
+  | { k: "leave"; lease: number }
+  | { k: "follow"; agent: string; sibling: boolean; lease: number; pattern: number; auto: boolean }
   | { k: "renew"; agent: string; owner: boolean; lease: number }
   | { k: "release_lease"; agent: string; owner: boolean; lease: number }
   | { k: "merged"; agent: string; owner: boolean; task: number; files: number[] }
@@ -158,7 +168,7 @@ export type Sym =
     }
   | { k: "slot_renew"; agent: string; owner: boolean; task: number }
   | { k: "reorder"; member: string; seed: number }
-  | { k: "cancel"; member: string; task: number }
+  | { k: "cancel"; member: string; leased: boolean; task: number }
   | { k: "approve"; member: string; tasks: number[] }
   | {
       k: "send";
@@ -278,8 +288,35 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
           mode: fc.constantFrom("exclusive" as const, "shared" as const),
           min: fc.integer({ min: 1, max: 60 }),
           link: fc.boolean(),
+          auto: fc.boolean(),
         })
         .map((r): Sym => ({ k: "acquire", ...r })),
+    },
+    // What the edit gate does: an automatic lease on one file.
+    {
+      weight: 4,
+      arbitrary: fc
+        .record({
+          agent: agentArb,
+          file: fc.nat({ max: FILES.length - 1 }),
+          min: fc.integer({ min: 1, max: 60 }),
+        })
+        .map((r): Sym => ({ k: "edit", ...r })),
+    },
+    // The holder of a lease goes, and someone asks for what it had: usually the
+    // same member's other agent, who may take it over (A16).
+    { weight: 2, arbitrary: fc.nat({ max: 20 }).map((lease): Sym => ({ k: "leave", lease })) },
+    {
+      weight: 4,
+      arbitrary: fc
+        .record({
+          agent: agentArb,
+          sibling: mostly,
+          lease: fc.nat({ max: 20 }),
+          pattern: fc.nat({ max: 2 }),
+          auto: fc.boolean(),
+        })
+        .map((r): Sym => ({ k: "follow", ...r })),
     },
     {
       weight: 3,
@@ -330,7 +367,7 @@ export const symArb = (opts: { revoke?: boolean } = {}): fc.Arbitrary<Sym> =>
     {
       weight: 1,
       arbitrary: fc
-        .record({ member: memberArb, task: taskIdx })
+        .record({ member: memberArb, leased: mostly, task: taskIdx })
         .map((r): Sym => ({ k: "cancel", ...r })),
     },
     {
@@ -478,8 +515,11 @@ const exec = (
   skipRetries: boolean,
 ): void => {
   const t = (i: number) => taskId(u, i);
-  const lease = (i: number) => {
-    const ids = leaseIds(room.state);
+  /** A lease id; one that fits `prefer`, if there is one. */
+  const lease = (i: number, prefer: (l: Lease) => boolean = () => true) => {
+    const all = leaseIds(room.state);
+    const fit = all.filter((id) => prefer(room.state.leases[id] as Lease));
+    const ids = fit.length > 0 ? fit : all;
     return ids.length === 0 ? "L0" : (ids[i % ids.length] as string);
   };
   // The acting agent for owner-aware symbols: the real holder when there is one.
@@ -563,7 +603,35 @@ const exec = (
         patterns: sym.patterns.map((i) => PATTERNS[i]),
         mode: sym.mode,
         minutes: sym.min,
+        auto: sym.auto,
         ...(sym.link ? { task: mine ?? t(0) } : {}),
+      });
+      return;
+    }
+    case "edit":
+      room.as(sym.agent, "lease_acquire", {
+        patterns: [FILES[sym.file]],
+        mode: "exclusive",
+        minutes: sym.min,
+        auto: true,
+      });
+      return;
+    case "leave": {
+      const l = room.state.leases[lease(sym.lease, (x) => x.auto)];
+      if (l !== undefined) room.disconnect(l.holder);
+      return;
+    }
+    case "follow": {
+      const left = (x: Lease) => x.auto && room.state.agents[x.holder]?.status === "offline";
+      const l = room.state.leases[lease(sym.lease, left)];
+      if (l === undefined) return;
+      const sibling = Object.values(room.state.agents).find(
+        (a) => a.id !== l.holder && a.member_id === room.state.agents[l.holder]?.member_id,
+      );
+      room.as((sym.sibling ? sibling?.id : undefined) ?? sym.agent, "lease_acquire", {
+        patterns: [l.patterns[sym.pattern % l.patterns.length]],
+        mode: "exclusive",
+        auto: sym.auto,
       });
       return;
     }
@@ -609,9 +677,18 @@ const exec = (
       room.run(memberActor(sym.member), "slot_reorder", { queue: q });
       return;
     }
-    case "cancel":
-      room.run(memberActor(sym.member), "task_cancel", { id: t(sym.task) });
+    case "cancel": {
+      const leased = Object.values(room.state.tasks)
+        .filter((x) => x.lease_ids.length > 0)
+        .map((x) => x.id)
+        .sort();
+      const id =
+        sym.leased && leased.length > 0
+          ? (leased[sym.task % leased.length] as string)
+          : t(sym.task);
+      room.run(memberActor(sym.member), "task_cancel", { id });
       return;
+    }
     case "approve":
       room.run(memberActor(sym.member), "task_approve", { ids: sym.tasks.map(t) });
       return;

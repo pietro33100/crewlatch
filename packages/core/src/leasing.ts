@@ -163,12 +163,38 @@ export const overlappingLeases = (
   return [...out].sort(byId);
 };
 
-/** The first (by id) live exclusive lease of another agent that overlaps any of `patterns`. */
+/**
+ * Whether another agent's lease gives way to `agentId` (A16): it was taken
+ * automatically, for no task, by a session of the same member that is now
+ * offline. A new session is a new agent, so without this people would be locked
+ * out of the files they were just editing.
+ */
+export const givesWay = (s: RoomState, l: Lease, agentId: string): boolean => {
+  if (!l.auto || l.task !== null || l.holder === agentId) return false;
+  const asker = own(s.agents, agentId);
+  const holder = own(s.agents, l.holder);
+  return holder?.status === "offline" && holder.member_id === asker?.member_id;
+};
+
+/** The first (by id) live exclusive lease of another agent that keeps `agentId` off any of `patterns`. */
 export const exclusiveConflict = (
   s: RoomState,
   agentId: string,
   patterns: readonly string[],
   now: number,
 ): Lease | null =>
-  overlappingLeases(s, patterns, now, (l) => l.mode === "exclusive" && l.holder !== agentId)[0] ??
-  null;
+  overlappingLeases(
+    s,
+    patterns,
+    now,
+    (l) => l.mode === "exclusive" && l.holder !== agentId && !givesWay(s, l, agentId),
+  )[0] ?? null;
+
+/** The live exclusive leases on `patterns` that give way to `agentId`. */
+export const yieldingLeases = (
+  s: RoomState,
+  agentId: string,
+  patterns: readonly string[],
+  now: number,
+): Lease[] =>
+  overlappingLeases(s, patterns, now, (l) => l.mode === "exclusive" && givesWay(s, l, agentId));

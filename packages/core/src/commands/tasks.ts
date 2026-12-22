@@ -11,7 +11,7 @@ import { type Payload, TASK_SPEC_KEYS, type TaskSpec } from "../schemas.js";
 import { ACTIVE_STATUSES, FINAL_STATUSES, own, type RoomState, type Task } from "../state.js";
 import type { Tx } from "../tx.js";
 import { grantNext, promoteReady } from "./flow.js";
-import { grantLeases, holderName, releaseTaskLeases } from "./leases.js";
+import { grantLeases, holderName, releaseTaskLeases, takeOver } from "./leases.js";
 
 const specOf = (t: TaskSpec): Record<string, unknown> =>
   Object.fromEntries(TASK_SPEC_KEYS.map((k) => [k, t[k]]));
@@ -148,6 +148,7 @@ export const claimTask = (tx: Tx, p: Payload<"claim_task">, c: Caller) => {
   }
   const branch = t.branch ?? `task/${id}`;
   tx.emit("task_claimed", { id, agent_id: agent.id, branch });
+  takeOver(tx, agent.id, parts.exclusive);
   const ttl = tx.s.settings.lease_ttl_min * MINUTE_MS;
   const lease_ids = grantLeases(tx, agent.id, id, parts, ttl, false);
   return { task_id: id, branch, lease_ids };

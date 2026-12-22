@@ -4,6 +4,7 @@ import { expect } from "vitest";
 import {
   checkEdit,
   effectiveNow,
+  type Lease,
   overlaps,
   type RoomEvent,
   type RoomState,
@@ -59,6 +60,7 @@ export const checkExpiredNeverBlocks = (s: RoomState, now: number, agents: strin
           );
           expect(r.lease.mode).toBe("exclusive");
           expect(r.lease.holder).not.toBe(a);
+          expect(givesWay(s, r.lease, a), `${r.lease.id} gives way to ${a}`).toBe(false);
         }
       }
     }
@@ -123,7 +125,14 @@ export const checkSeq = (prevSeq: number, events: RoomEvent[]): number => {
 /** The time core acts at (ADR 0009): the caller's clock, never before the last event. */
 export const nowOf = (room: Room): number => effectiveNow(room.state, room.now);
 
-/** Naive reference for conflicts: any live exclusive lease of another agent overlapping. */
+/** A16, spelled out: an automatic, task-less lease of the same member's offline agent. */
+export const givesWay = (s: RoomState, l: Lease, asker: string): boolean => {
+  const holder = s.agents[l.holder];
+  const sameMember = holder?.member_id === s.agents[asker]?.member_id;
+  return l.auto && l.task === null && holder?.status === "offline" && sameMember;
+};
+
+/** Naive reference for conflicts: any live exclusive lease of another agent overlapping (but A16). */
 export const naiveConflict = (
   s: RoomState,
   agent: string,
@@ -135,6 +144,7 @@ export const naiveConflict = (
       l.mode === "exclusive" &&
       l.holder !== agent &&
       l.expires_at > now &&
+      !givesWay(s, l, agent) &&
       l.patterns.some((q) =>
         patterns.some((p) => overlaps(p, q, { caseInsensitive: s.settings.case_insensitive })),
       ),
