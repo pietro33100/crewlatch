@@ -223,10 +223,15 @@ describe("the command hooks", () => {
 describe("the crewlatch command", () => {
   const crewlatch = (cwd: string, ...args: string[]) => {
     const env = { ...process.env, CREWLATCH_CREATE_SECRET: inject("secret"), HOME: dir };
-    const posix = process.platform !== "win32";
-    const r = posix
-      ? spawnSync(join(PLUGIN, "bin", "crewlatch"), args, { cwd, env, encoding: "utf8" })
-      : spawnSync(process.execPath, [dist("cli.js"), ...args], { cwd, env, encoding: "utf8" });
+    // Through the wrapper people run. A .cmd file needs a shell.
+    const windows = process.platform === "win32";
+    const bin = join(PLUGIN, "bin", windows ? "crewlatch.cmd" : "crewlatch");
+    const r = spawnSync(windows ? `"${bin}"` : bin, args, {
+      cwd,
+      env: { ...env, USERPROFILE: dir },
+      encoding: "utf8",
+      shell: windows,
+    });
     return { code: r.status, out: r.stdout + r.stderr };
   };
 
