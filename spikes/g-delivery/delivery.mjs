@@ -1,6 +1,6 @@
 // Phase 4's questions about Claude Code, one case per run, against the token-free stub.
-// Usage: node spikes/g-delivery/delivery.mjs ids|timeout|wake|cap|clear|turns|esc|pend
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+// Usage: node spikes/g-delivery/delivery.mjs ids|timeout|wake|cap|clear|turns|esc|pend|command
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { count, interactive, ready, runP, sandbox, sleep, until } from '../f-token-free-harness/lib.mjs';
 import { startStub } from '../f-token-free-harness/stub.mjs';
@@ -148,6 +148,20 @@ const cases = {
     go();
     await sleep(2500);
     say('the first turn’s waiter still wakes it:', stub.requests.length - n > 0, JSON.stringify(waits().map((w) => [w.ev, w.how])));
+    await s.quit();
+    await stub.close();
+  },
+  // A plugin command that a person types: what the prompt hook and the model get.
+  async command() {
+    mkdirSync(join(sb.plugin, 'commands'), { recursive: true });
+    writeFileSync(join(sb.plugin, 'commands/say.md'), '---\ndescription: x\ndisable-model-invocation: true\n---\nTell everyone: $ARGUMENTS\n');
+    const stub = await startStub(() => [{ text: 'ok' }]);
+    const s = interactive(sb, stub);
+    await ready(sb, s);
+    s.say('/spike:say hello "all" $HOME');
+    await until(() => tag('stop').length >= 1, 'the turn');
+    say('prompt hook:', JSON.stringify(mcp('prompt').map((h) => h.args.text)));
+    say('model:', JSON.stringify(stub.requests.find((r) => r.main)?.body.messages.at(-1)).slice(0, 600));
     await s.quit();
     await stub.close();
   },

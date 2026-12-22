@@ -14,6 +14,7 @@ node spikes/g-delivery/delivery.mjs clear    # the waiter across /clear
 node spikes/g-delivery/delivery.mjs turns    # two turns, two waiters
 node spikes/g-delivery/delivery.mjs esc      # Esc in the middle of a turn
 node spikes/g-delivery/delivery.mjs pend     # `claude -p` with a waiter that never ends (30 s)
+node spikes/g-delivery/delivery.mjs command  # what the prompt hook gets for a typed plugin command
 ```
 
 ## Measured
@@ -25,6 +26,7 @@ node spikes/g-delivery/delivery.mjs pend     # `claude -p` with a waiter that ne
 | `${agent_id}` | `""` in the main conversation, the subagent's id in a subagent, on all three tool events. PostToolBatch runs for a subagent's batches too |
 | A hook answered after its `timeout` (1 s) | At 1,006 ms the server gets `notifications/cancelled` for that request. The edit goes through, and PostToolUse arrives 4 ms later |
 | UserPromptSubmit's `prompt` on a wake | `<task-notification>\n<summary>Stop hook feedback</summary>…`, containing the waiter's stderr. A typed prompt is just its text. There is no other field that tells them apart |
+| UserPromptSubmit's `prompt` for a typed plugin command | As typed: `/spike:say hello "all" $HOME` |
 | Wake to request | 91 ms, with the prompt hook at 40 ms and its context in that request |
 | Wakes in a row | 8, then the waiter's exit 2 does nothing. Each typed prompt gives 8 more |
 | A second turn | Doesn't end the first turn's waiter: with both waiting, one event started 2 turns |

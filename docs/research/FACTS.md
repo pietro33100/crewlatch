@@ -92,3 +92,6 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 - F57: **Nothing ends an `asyncRewake` hook but its own exit, its `timeout` or the end of Claude Code.** Not a new turn: two waiters mean two turns for one event. Not `/clear`: the old waiter wakes the new session. At the end it gets SIGTERM.
 - F58: `claude -p` waits up to 30 s for a waiter that doesn't exit, after it has closed the server.
 - F59: After Esc there is no Stop hook. `Interrupt` hooks run instead (2.1.335 and later; docs).
+- F60: A plugin command that a person types reaches the prompt hook as it was typed (`/crewlatch:say hello "all" $HOME`), not as its expanded text.
+- F61: `claude purge --yes <path>` deletes a project's transcripts, its entry in `.claude.json` (folder trust included) and its typed prompts, also when the folder is gone, and leaves projects with similar names alone. Up to 5 snapshots in `backups/` may still hold the entry, until they rotate out.
+- F62: **A plugin's `bin/` isn't always on the Bash tool's PATH.** If Claude Code can't take its snapshot of the shell, because `~/.zshrc` ends with an error or takes more than 10 s, the whole session runs without it: `command not found`. `${CLAUDE_PLUGIN_ROOT}` in a command's text is replaced by the full path, which always works.
