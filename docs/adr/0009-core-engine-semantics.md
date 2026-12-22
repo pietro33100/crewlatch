@@ -117,6 +117,8 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
 - **Peers send** `question`, `answer`, `heads_up`, `blocked`, `unblocked` and `done`. `contract_changed`, `rebase_needed` and `system` come only from the room, and their text is a fixed template.
 - **Recipients** must exist: an agent by name, a member or a task. A `path:` recipient must be a valid pattern.
 - **Replies** inherit the parent's thread. The parent must still be in the ring, which keeps the last 1,000 messages.
+- **Sending has limits** (A18), all computed from the messages in room state: 3 in 10 s and 6 a minute per sender, no repeat of a text to the same recipient within 60 s, no `urgent` to `all` from an agent, and 6 messages between agents in a thread without a person. A sender is an agent, or a member writing without one. Without a `reply_to`, a message to an agent continues the two agents' last thread, unless it has been quiet for 30 min.
+- **The room writes** to a task's claimant when someone else cancels it (urgent), and to everyone when it is paused or resumed.
 - Text is stored exactly as sent. Rendering strips control characters (DESIGN §7).
 - **Contracts:**
   - A subscription can come before the first publish; it creates a version-0 placeholder. Subscribers are agents, so `contract_subscribe` needs an agent (DESIGN §9 says "Anyone"; corrected there).

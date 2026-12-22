@@ -10,7 +10,7 @@ Crewlatch lets Claude Code agents on different machines, run by different people
 - `docs/MASTER_PROMPT.md` (the v0.1 spec);
 - `docs/DESIGN.md` (how we build it);
 - `docs/adr/` (decisions);
-- `docs/AMENDMENTS.md` (spec changes: A1–A16, all approved);
+- `docs/AMENDMENTS.md` (spec changes: A1–A18, all approved);
 - `PROGRESS.md` (phase status, next steps, known issues).
 
 Read PROGRESS first in every session.
@@ -39,6 +39,7 @@ pnpm --filter @crewlatch/relay-cloudflare bench   # latency p50/p99, 50 agents
 pnpm --filter @crewlatch/plugin build             # bundles into packages/plugin/dist
 pnpm test:contract       # the real `claude` + the built plugin, against a stub: no tokens
 pnpm demo                # two sessions by hand; --auto runs them with haiku on your login
+pnpm demo --clean        # removes what demos left in your Claude Code config; --dry-run only lists it
 ```
 `pnpm test` runs six vitest projects: `core`, `local`, `cli`, `plugin` (the built bundles against `wrangler dev`), `relay-node` (the relay engine on `node:sqlite`, with coverage) and `relay-workerd` (the Worker and Durable Object on workerd; v8 coverage works there too). With `--project X --coverage`, the coverage globs match nothing and it reports 0/0 with exit 0: use the unfiltered `pnpm test:cov`.
 
@@ -62,6 +63,7 @@ packages/core/       pure room engine (Phase 1; semantics in ADR 0009)
   src/scheduler.ts   claim_task with no id
   src/queries.ts     checkEdit (the gate and guard), nextDeadline (relay alarm)
   src/replay.ts      replay(events, from?)
+  src/sending.ts     who a message reaches, and the limits on sending (A18)
   src/protocol.ts    protocol v1 frames, close codes, frame limits (A15), relay HTTP bodies
   src/sql.ts         the relay schema and statements shared by both relays
   test/              property tests per invariant (test/invariants/) + examples
@@ -79,22 +81,26 @@ packages/relay-cloudflare/   Cloudflare relay (Phase 2; ADR 0010)
 packages/local/      the plugin's MCP server and command hooks (Phase 3; ADR 0011)
   src/front.ts       the MCP server on the main thread; link.ts puts the relay client in a worker
   src/hooks.ts       `_hook`: one handler per event; idempotent, never throws, never `allow`
+  src/gate.ts        the edit gate, and what is said when an edit wasn't checked (A17)
+  src/relevance.ts, mailbox.ts, peer.ts   which messages concern an agent, once each, how shown
+  src/wake.ts        when an idle session is woken (ADR 0012)
+  src/tools.ts, talk.ts   the seven tools; talk.ts = send, inbox, contract
   src/agent.ts       identity, auto-leases, renewal; cache.ts = room state through core's reducer
   src/paths.ts       an edited file → its repo path, from its own nearest git root
-  src/push-guard.ts  which `git push` commands to refuse
-  src/shim.ts        the SessionStart shim and the Stop waiter's check; wait.ts = their socket
+  src/push-guard.ts  which `git push` commands to refuse, and `crewlatch say` by an agent
+  src/shim.ts        the SessionStart shim and the Stop waiter; wait.ts = their socket
   src/main.ts        entry point; tells Claude Code's goodbye from a kill (F50)
   src/data.ts        files under CLAUDE_PLUGIN_DATA, one per fact
   src/client/        WebSocket client for protocol v1 (the CLI uses it too)
   test/support/      World (repo + relay engine + agents), McpClient
-packages/cli/        `crewlatch`: room create, invite, join, relay dev, doctor
-  src/doctor/        the checks; behaviours.ts = U1, U2, U3
+packages/cli/        `crewlatch`: room create, invite, join, say, relay dev, doctor
+  src/doctor/        the checks; behaviours.ts = U1 to U4; stats.ts = `--stats`
   src/probe/         runs the real `claude` in a sandbox against stub.ts, an API stand-in
 packages/plugin/     manifest, .mcp.json, hooks/, skill, commands, bin/crewlatch, compat.json
   scripts/build.ts   bundles local, cli, waiter and session-start into dist/ (git-ignored)
-  demo/              docs/demo.md's script
+  demo/              docs/demo.md's script; clean.ts = `--clean`
   test/integration/  the bundles as real processes, against wrangler dev
-  test/contract/     U1–U3, leases, crash and doctor in the real Claude Code
+  test/contract/     U1–U4, leases, slow gates, messages, crash, doctor, --clean in the real Claude Code
 spikes/              Phase 0 throwaway experiments (not product code)
 docs/                spec, design, ADRs, research
 ```

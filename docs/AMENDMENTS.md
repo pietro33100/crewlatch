@@ -144,3 +144,33 @@ Each item's decision is recorded under its heading.
   - **A lease moves only if all of it is asked for.** Otherwise it blocks as before. Moving part of it would leave the rest open to teammates, or held by both agents. The edit gate leases one file at a time, so people never notice this rule.
   - **Claiming a task follows the same rule**, with or without an id. Otherwise you could edit a file your last session left, but not claim the task that touches it.
   - **"Offline" is what the relay sees.** If your session loses its connection while another of yours is open, the other one may take over its automatic leases.
+
+## A17. A longer gate limit, and a word about unchecked edits (§8 PreToolUse row, §3 fail-open)
+- **Decision (2026-12-22): approved with the Phase 4 plan**, after the request to raise the limit and to report edits that still go unchecked. Built in Phase 4 (`packages/local/src/gate.ts`).
+- **Spec:** PreToolUse has a 2 s limit, and an automatic lease waits "≤ 300 ms". DESIGN §3 had chosen 1 s for the hook. A slow answer means the edit goes on (fail-open), and nobody hears of it.
+- **Evidence:** on a busy 4-core runner an answer took more than 1 s, and the edit of a file somebody else held went through. The check itself takes a fraction of a millisecond; the time goes to a machine or a relay that is busy for a moment.
+- **As built:**
+
+| | Before | Now |
+|---|---|---|
+| The hook's limit in Claude Code, `pre_edit` and `pre_bash` | 1 s | **5 s** |
+| Our own limit for a whole edit check | none | 4 s, which leaves 1 s for a busy machine |
+| Wait for the first connection after a launch | 0.6 s | up to 3 s, once per launch |
+| Wait for the relay to grant a lease | 0.3 s | up to 1.5 s; after one timeout, 0.3 s until the relay answers again |
+
+- **Unchecked edits are named.** A PostToolUse hook on the edit tools compares each finished edit with its check, by `tool_use_id` (F52). That also catches an answer that Claude Code dropped. Claude gets one line naming the file: it isn't known who holds it, so check again; or somebody holds it, until when, so stop; or the check passed late, and nothing needs doing. Each file is named once until it has been checked. After a reconnection our process checks those files again, and speaks up only about conflicts.
+- **They are counted**, by reason, in `room_status` and in `crewlatch doctor --stats`.
+- **Cost:** ordinary edits still take milliseconds, plus about 4 ms for the new hook. If our process hangs, an edit waits 5 s before it goes on, and then up to 2 s for each of the two hooks after it. If our process has crashed, nothing waits: Claude Code skips the hooks (F7).
+
+## A18. What the spec leaves open about messages (§8 tools and delivery, §3 loop guards)
+- **Decision (2026-12-22): approved with the Phase 4 plan.** Built in Phase 4 (ADR 0012).
+- **`send` has an optional `reply_to`.** Without it, a message to an agent goes on in the thread the two are in, so a conversation can't outrun its limit by starting over.
+- **An agent can't send `urgent` to `all`.** Only a person can wake everyone.
+- **Loop guards.** Core enforces the first two for every relay, and the local process checks first:
+  1. Per sender, at most 3 messages in 10 s and 6 a minute, and not the same text to the same recipient within 60 s. These hold for people too.
+  2. After 6 messages between agents in a thread with no person involved, the thread waits for a person, or for 30 quiet minutes. A message counts as a person's if a person sent it, or if a person's prompt started the turn it was sent in.
+  3. At most 3 `send` calls per turn (local).
+  4. Wakes: at most one per 30 s, and 8 in a row without a person, which is Claude Code's own cap (F14, F56).
+- **`/crewlatch:say` and `crewlatch say` belong to Phase 4.** The spec lists the command without a phase. What it sends is a person's message, so an agent may run it only in the turn of a typed `/crewlatch:say`; at any other time the Bash hook refuses it.
+- **The room speaks up** when your task is cancelled (urgent, to its claimant), and when the room is paused or resumed (normal, to everyone).
+- **The plugin monitor, A4's fallback for waking, isn't built.** It would cost every session one more process, for a cap on hook timeouts that doesn't exist. U4 (ADR 0011) notices if waking stops working.

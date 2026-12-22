@@ -3,6 +3,7 @@
 - Status: Accepted. Amendments A1, A2 and A3 were approved on 2026-12-19. A11 (crash warning) was approved before Phase 1.
 - Date: 2026-12-19. Claude Code ≥ 2.1.328 is required (`mcp_tool` with `onFailure`). Tested on 2.1.353.
 - Updated 2026-12-22 (Phase 3, ADR 0011): contract tests pass on 2.1.355; the shell matcher is `Bash|PowerShell`; the low-level `Server` replaces `McpServer`; the pid file is named after the server's parent pid.
+- Updated 2026-12-22 (Phase 4, A17): `pre_edit` and `pre_bash` have a 5 s limit, and a PostToolUse hook reports edits that weren't checked in time.
 
 ## Context
 Spec §4 bets that hooks can call a tool on the session's already-running MCP server, the local agent process, so that nothing is spawned per tool call and no port has to be discovered. The fallback was command hooks plus a per-session socket.
@@ -15,7 +16,7 @@ Spec §4 bets that hooks can call a tool on the session's already-running MCP se
 - R4: the v2 SDK's `McpServer` refuses calls to disabled or unknown tools.
 
 ## Decision
-1. Every hook except SessionStart(`startup|resume|fork`) and the idle-wake waiter is `type: "mcp_tool"`, with `server: "plugin:crewlatch:crewlatch"` and `tool: "_hook"`. Inputs are passed with `${…}` substitution, and all values arrive as strings. Every hook sets an explicit short `timeout` (1–2 s), because the default is 600 s.
+1. Every hook except SessionStart(`startup|resume|fork`) and the idle-wake waiter is `type: "mcp_tool"`, with `server: "plugin:crewlatch:crewlatch"` and `tool: "_hook"`. Inputs are passed with `${…}` substitution, and all values arrive as strings. Every hook sets an explicit short `timeout` (1–2 s; 5 s for `pre_edit` and `pre_bash`, A17), because the default is 600 s.
 2. `_hook` is **not listed** in `tools/list`. The local process handles `tools/list` and `tools/call` itself on the SDK's low-level `Server`, and routes `_hook` to the hook dispatcher. Its input is validated with zod; any malformed input returns `{}`, which fails open.
 3. SessionStart(`startup|resume|fork`) is a command hook, `dist/session-start.js`. It reads the snapshot files the local process writes and makes no network calls. If the local process for this `CLAUDE_PID` is already running, which it checks through a pid file the process writes in `CLAUDE_PLUGIN_DATA`, the case is an in-session resume. Then it prints nothing, because the `mcp_tool` hook covers that case.
 4. MCP SDK: `@modelcontextprotocol/server` 2.6.x and `zod` 4.x, connected with `connect(new StdioServerTransport())` on revision 2025-11-25 so that channels stay possible. Logs go to stderr only.
@@ -23,7 +24,7 @@ Spec §4 bets that hooks can call a tool on the session's already-running MCP se
 
 ## Consequences
 - The lease check costs about 4 ms of transport plus the cache lookup, comfortably under p99 30 ms.
-- We depend on undocumented behaviors: the unlisted tool (U1), `mcp_tool` running on in-session resume (U2), and the server's parent pid being the hooks' `CLAUDE_PID` (U3). Contract tests run a real `claude` against the built plugin and check all three, and `crewlatch doctor` checks versions they don't cover (ADR 0011). Fallback for U1: `crewlatch doctor --list-hook` lists `_hook` with a "never call" description.
+- We depend on undocumented behaviors: the unlisted tool (U1), `mcp_tool` running on in-session resume (U2), and the server's parent pid being the hooks' `CLAUDE_PID` (U3). Contract tests run a real `claude` against the built plugin and check them, and `crewlatch doctor` checks versions they don't cover (ADR 0011). Fallback for U1: `crewlatch doctor --list-hook` lists `_hook` with a "never call" description.
 - Since Claude Code 2.1.354 a hook call may be repeated (F39), so every `_hook` handler is idempotent.
 - In an interactive session, a crash of the front silently disables the gate for that session, until the user reconnects in `/mcp`. This is the spec's fail-open behavior. The design makes it rare, and visible within one turn.
 - There's one extra process launch, about 60 ms, per Claude Code start, for the SessionStart shim.

@@ -1,32 +1,35 @@
 # ADR 0011: The local process, and how we notice when Claude Code changes under us
 
 - Status: Accepted with the Phase 3 plan on 2026-12-22.
+- Updated 2026-12-22 (Phase 4): U4 added.
 - Date: 2026-12-22. Tested on Claude Code 2.1.355: macOS, Ubuntu, and Windows without U2.
 
 ## Context
-The lease gate rests on three Claude Code behaviours that its documentation doesn't promise. If one stops holding, nothing crashes: edits just go through unchecked, or under the wrong agent's name. Claude Code ships almost daily, so this has to be noticed by itself.
+The lease gate rests on Claude Code behaviours that its documentation doesn't promise, and so does waking an idle session. If one stops holding, nothing crashes: edits just go through unchecked, or under the wrong agent's name. Claude Code ships almost daily, so this has to be noticed by itself.
 
 | | Behaviour | If it breaks |
 |---|---|---|
 | **U1** | A hook can call `_hook`, which the server leaves out of `tools/list` (F9) | No hook reaches us. Edits aren't checked. |
 | **U2** | `mcp_tool` SessionStart hooks run on in-session `/resume` (F8) | We keep acting as the previous agent. |
 | **U3** | The server's parent pid is the `CLAUDE_PID` that command hooks get (F17) | The shim and the waiter can't find the server. |
+| **U4** | When the Stop waiter exits with code 2, a turn starts, and its prompt hook gets a text by which we know our own wake (F55) | Urgent messages reach an idle session only at the next typed prompt. Edits are still checked. |
 
 ## Decision: three layers
 
 **1. Contract tests** (`pnpm test:contract`). The real `claude` with the built plugin, against a loopback stub of the Messages API: a temporary config directory, no login, no tokens (F41). They fail if `claude` is missing; they never skip it.
-- Each of U1–U3 also runs against a plugin broken on purpose, and has to fail there.
+- Each of U1–U4 also runs against a plugin broken on purpose, and has to fail there.
 - The control for U2 checks that the hook does *not* run at launch, where it would give the context twice.
 - When a whole run passes, the version is recorded in `packages/plugin/compat.json`, per platform. A filtered or partly failing run records nothing.
-- CI runs them on a pinned version, so a new release can't break the build. Windows has no pseudo-terminal we can drive, so U2 isn't checked there and nothing is recorded for it.
+- CI runs them on a pinned version, so a new release can't break the build. Windows has no pseudo-terminal we can drive, so U2 and U4 aren't checked there and nothing is recorded for them.
 
 **2. At run time, without anyone asking.**
 - The Stop waiter is a command hook, so it runs even when `mcp_tool` hooks don't. It asks the local process whether *this turn's* Stop hook reached it. If the process is dead, missing, deaf or lost, it wakes Claude once with a fixed line. An older hook proves nothing: Claude Code starts a server that dies during a call again, for that call, and then forgets it (F51). "Has any hook ever arrived?" was our first version, and missed exactly that.
 - A process that Claude Code closed in the ordinary way is not a crash: the launch note says `closed`. The process writes that only for a goodbye, meaning stdin EOF or a SIGTERM right after a SIGINT (F50). A SIGTERM alone is a kill, and is reported.
 - The SessionStart shim leaves a note of each session change. If the next hook comes from a resumed or branched session whose `session_start` never arrived, the process switches identity from the note, so the gate stays right, and records that U2 failed.
 - If the waiter finds the server only through its session id, U3 failed. Edits are still checked, so this is recorded for doctor, not announced.
+- The first wake after a typed prompt has to bring our prompt hook within 15 s. If it doesn't, U4 failed, which is recorded for doctor. Later wakes prove nothing, because they may hit Claude Code's cap.
 
-**3. `crewlatch doctor`.** One block for each of U1–U3:
+**3. `crewlatch doctor`.** One block for each of U1–U4:
 
 | Result | When | Exit |
 |---|---|---|

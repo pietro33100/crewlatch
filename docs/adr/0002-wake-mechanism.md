@@ -4,6 +4,7 @@
 - The S-c long-timeout check passed: `timeout: 3600` woke the session after 657 s idle.
 - Date: 2026-12-19. Tested on Claude Code 2.1.353, interactive, with a claude.ai login.
 - Updated 2026-12-22 (Phase 3, ADR 0011): the socket has a random name, kept in the run file. Until Phase 4 the waiter only checks once per Stop that hooks reach the local process, with a 20 s timeout.
+- Updated 2026-12-22 (Phase 4, ADR 0012): the long poll is built. The front answers `{"ok":1}` once this turn's own Stop hook has reached it, and later `{"wake":1}` or `{"bye":1}`. **The monitor fallback isn't built** (A18).
 
 ## Context
 Urgent, relevant events must wake an idle agent in under 2 s (spec §3). Non-urgent events must never wake one. `mcp_tool` hooks can't be async, so the local process can't wake the session through them.
@@ -28,11 +29,11 @@ All four fire UserPromptSubmit when they start a turn. The model's first tool ca
   - When the local process has an urgent, relevant event, the waiter exits 2 with the fixed line `[crewlatch] urgent coordination event; details follow.`
   - The UserPromptSubmit `mcp_tool` hook then injects the labelled event.
   - The newest waiter replaces older ones. Wakes are coalesced to at most one per 30 s. Claude Code's own cap of 8 consecutive rewakes is respected: once it is hit, urgent events wait for the next prompt and `room_status` shows it.
-- **Fallback: a plugin monitor** (`experimental.monitors`, `when: "always"`) running `dist/waiter.js --monitor` on the same socket. It prints the same fixed line. It is **off by default**, because a long `timeout` is honoured (S-c). The waiter uses `timeout: 14400` (4 h) and re-arms at every Stop. The monitor process always runs, but it prints only when `CLAUDE_PLUGIN_DATA/wake-mode` contains `monitor`, which `crewlatch doctor --wake=monitor` writes. Use that if a future Claude Code version caps the timeout.
+- **Fallback, not built (A18): a plugin monitor** (`experimental.monitors`, `when: "always"`) running `dist/waiter.js --monitor` on the same socket. It prints the same fixed line. It is **off by default**, because a long `timeout` is honoured (S-c). The waiter uses `timeout: 14400` (4 h) and re-arms at every Stop. The monitor process always runs, but it prints only when `CLAUDE_PLUGIN_DATA/wake-mode` contains `monitor`, which `crewlatch doctor --wake=monitor` writes. Use that if a future Claude Code version caps the timeout.
 - **Not now:** channels become a later opt-in through `/crewlatch:channels`, once they're off the dev-flag path. The inbox socket is tracked but unused.
 
 ## Consequences
 - No launch flags, works on any provider. The cost is one small background process per idle period.
 - Peer text never travels in the wake line, so nothing peer-authored is presented as user input or as a hook's system reminder.
 - One local IPC path is added, used only for wake. It is a filesystem socket, not a TCP port, so §12's HTTP rules don't apply.
-- To re-measure in Phase 4: the real waiter's latency, the behavior across `/clear` and resume, the `-p` behavior (not tested), and the wake cap.
+- Measured in Phase 4 with the built plugin (2.1.355): about 60 ms from sending the message to the model's request. `/clear` and a new turn don't end a waiter, `claude -p` waits up to 30 s for one, and a typed prompt resets the cap of 8 (F56–F58). The front therefore ends waiters itself.
