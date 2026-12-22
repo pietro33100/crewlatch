@@ -2,13 +2,23 @@
 // One room on the test relay, and teammates in it who aren't Claude Code.
 import { inject } from "vitest";
 import type { Room } from "../../../cli/src/probe/sandbox.js";
-import type { Message, RoomState } from "../../../core/src/index.js";
+import { type Message, type RoomEvent, type RoomState, replay } from "../../../core/src/index.js";
 import { Client } from "../../../relay-cloudflare/scripts/client.ts";
 
+export interface Watch {
+  client: Client;
+  state(): RoomState;
+  events(): RoomEvent[];
+}
 export interface TestRoom extends Room {
   /** Another member's agent, already holding an exclusive lease on `patterns`. */
-  teammate(patterns: string[]): Promise<{ name: string; client: Client }>;
+  teammate(
+    patterns?: string[],
+    member?: string,
+  ): Promise<{ name: string; id: string; client: Client }>;
   import(tasks: unknown[]): Promise<void>;
+  /** The admin's own connection, and the room as it hears of it. */
+  watch(): Promise<Watch>;
   /** The agents in the room, and all that was said in it. */
   names(): Promise<string[]>;
   messages(): Promise<Message[]>;
@@ -51,17 +61,19 @@ export const makeRoom = async (settings: Record<string, unknown> = {}): Promise<
     room: r.room_id,
     member_id: r.member_id,
     token: r.token,
-    async teammate(patterns) {
+    async teammate(patterns = [], member = "Bo") {
       const bo = await post<{ token: string }>(`/v1/rooms/${r.room_id}/join`, {
         invite: r.invite.code,
-        name: "Bo",
+        name: member,
       });
       const client = new Client(ws, { token: bo.token, agent: { machine_label: "machine-b" } });
       clients.push(client);
       const w = await client.welcome;
-      const got = await client.cmd("lease_acquire", { patterns, mode: "exclusive" });
-      if (got.kind !== "ack") throw new Error("the teammate didn't get their lease");
-      return { name: (w.agent as { name: string }).name, client };
+      if (patterns.length > 0) {
+        const got = await client.cmd("lease_acquire", { patterns, mode: "exclusive" });
+        if (got.kind !== "ack") throw new Error("the teammate didn't get their lease");
+      }
+      return { ...(w.agent as { name: string; id: string }), client };
     },
     async import(tasks) {
       const admin = new Client(ws, { token: r.token });
@@ -69,6 +81,13 @@ export const makeRoom = async (settings: Record<string, unknown> = {}): Promise<
       await admin.welcome;
       const got = await admin.cmd("task_import", { tasks, approve: true });
       if (got.kind !== "ack") throw new Error("the tasks weren't imported");
+    },
+    async watch() {
+      const client = new Client(ws, { token: r.token });
+      clients.push(client);
+      const from = (await client.welcome).snapshot as RoomState;
+      const events = () => client.events as unknown as RoomEvent[];
+      return { client, events, state: () => replay(events(), from) };
     },
     names: async () => Object.values((await look()).agents).map((a) => a.name),
     messages: async () => (await look()).messages,

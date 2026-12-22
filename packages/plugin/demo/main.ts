@@ -105,7 +105,22 @@ const setUp = async (): Promise<string> => {
     env: { ...process.env, CREWLATCH_CREATE_SECRET: secret },
     stdio: ["ignore", "ignore", "inherit"],
   });
-  git(a, "add", ".crewlatch.json");
+  // What /crewlatch:plan would draft. `tasks check` wants it committed before it's imported.
+  writeFileSync(
+    join(a, "tasks.yaml"),
+    ["greeting:Make the greeting:Good morning", "farewell:Make the farewell:See you"]
+      .map((line) => {
+        const [id, what, text] = line.split(":");
+        return `- id: ${id}
+  title: Change the ${id}
+  goal: ${what} in src/${id}.js say "${text}".
+  done_when: node -e "import('./src/${id}.js')"
+  touches: [src/${id}.js]
+`;
+      })
+      .join("\n"),
+  );
+  git(a, "add", ".crewlatch.json", "tasks.yaml");
   git(a, "commit", "-q", "-m", "share this repo through Crewlatch");
   git(a, "fetch", "-q", ".", "HEAD:hack/main"); // as room create says
   git(a, "worktree", "add", "-q", "-b", "b", b);
@@ -118,20 +133,11 @@ const setUp = async (): Promise<string> => {
   ) as { room: string; token: string };
   admin = new Client(`${url}/v1/rooms/${room}/ws`, { token });
   await admin.welcome;
-  const task = (id: string, what: string) => ({
-    id,
-    title: `Change the ${id}`,
-    goal: what,
-    done_when: `node -e "import('./src/${id}.js')"`,
-    touches: [`src/${id}.js`],
+  say("Importing tasks.yaml: crewlatch tasks import --approve");
+  execFileSync(process.execPath, [CLI, "tasks", "import", "--approve"], {
+    cwd: a,
+    stdio: ["ignore", "ignore", "inherit"],
   });
-  const tasks = [
-    task("greeting", 'Make the greeting in src/greeting.js say "Good morning".'),
-    task("farewell", 'Make the farewell in src/farewell.js say "See you".'),
-  ];
-  const got = await admin.cmd("task_import", { tasks, approve: true });
-  if (got.kind !== "ack") throw new Error("the tasks weren't imported");
-  say("Imported two tasks: greeting and farewell");
   return url;
 };
 

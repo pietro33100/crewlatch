@@ -66,9 +66,10 @@ export class Client {
     });
   }
 
-  cmd(type: string, payload: unknown, id = freshId()): Promise<Frame> {
+  /** `as`: a member's own connection may act for one of that member's agents. */
+  cmd(type: string, payload: unknown, id = freshId(), as?: string): Promise<Frame> {
     const reply = new Promise<Frame>((resolve) => this.replies.set(id, resolve));
-    this.ws.send(JSON.stringify({ v: 1, kind: "cmd", id, type, payload }));
+    this.ws.send(JSON.stringify({ v: 1, kind: "cmd", id, type, payload, as }));
     return reply;
   }
 
