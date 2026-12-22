@@ -13,7 +13,7 @@
         ]
       },
       {
-        "matcher": "clear|compact|resume",
+        "matcher": "clear|compact|resume|fork",
         "hooks": [
           {
             "type": "mcp_tool",

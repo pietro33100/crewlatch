@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Sandbox, until } from "../../../cli/src/probe/sandbox.js";
 import { type Body, type Script, type Stub, startStub } from "../../../cli/src/probe/stub.js";
+import { FORKED } from "../../../local/src/render.js";
 import { LINES } from "../../../local/src/shim.js";
 import { CLAUDE, INTERACTIVE } from "../support/claude.js";
 import { PLUGIN } from "../support/plugins.js";
@@ -81,6 +82,8 @@ describe.concurrent("in the real Claude Code", () => {
           "tool_result",
         ]);
         expect(JSON.stringify(rest)).not.toMatch(/crewlatch\]|hook|lease/i);
+        // The end of `claude -p` isn't a crash, so nobody was woken to hear of one.
+        expect(JSON.stringify(w.stub.requests)).not.toContain(LINES.dead.slice(0, 40));
         const bo = await w.room.teammate(["elsewhere/**"]);
         const taken = await bo.client.cmd("lease_acquire", {
           patterns: ["src/b.ts"],
@@ -91,34 +94,65 @@ describe.concurrent("in the real Claude Code", () => {
     );
   });
 
-  it.runIf(INTERACTIVE)("goes on without our server, and says so within one turn", async () => {
-    let killed = false;
-    let wrote = false;
+  it.runIf(INTERACTIVE)("makes a /branch a new agent, and tells Claude so", async () => {
     await world(
-      (w) => () => {
-        if (!killed || wrote) return [{ text: "ok" }];
-        wrote = true;
-        return [write(w, "src/after.ts")];
-      },
+      () => () => [{ text: "ok" }],
       async (w) => {
         const s = w.sb.interactive(ACCEPT);
         try {
           const run = () => w.sb.data.runs()[0];
+          const agentOf = (session: string | null | undefined) =>
+            w.sb.data.repo(w.sb.key).agentOf(session ?? "");
           expect(await s.open(() => run() !== undefined)).toBe(true);
           expect(await s.say("hello", () => w.stub.requests.length > 0)).toBe(true);
-          await until(() => run()?.session != null, 5_000);
-          process.kill(run()?.pid ?? 0, "SIGKILL");
-          killed = true;
-          expect(await s.say("edit it", () => wrote)).toBe(true);
-          const path = join(w.sb.proj, "src/after.ts");
-          expect(await until(() => existsSync(path), 10_000)).toBe(true);
-          // No new prompt from the user: the waiter wakes Claude by itself.
-          const told = (): boolean => texts(w.stub.requests.at(-1)).includes(LINES.dead);
-          expect(await until(told, 10_000)).toBe(true);
+          expect(await until(() => agentOf(run()?.session) !== null, 5_000)).toBe(true);
+          const first = { ...run() };
+          expect(await s.say("/branch", () => run()?.session !== first.session)).toBe(true);
+          expect(await until(() => agentOf(run()?.session) !== null, 5_000)).toBe(true);
+          expect(run()?.pid).toBe(first.pid);
+          expect(agentOf(run()?.session)).not.toBe(agentOf(first.session));
+          const n = w.stub.requests.length;
+          expect(await s.say("who am I?", () => w.stub.requests.length > n)).toBe(true);
+          expect(texts(w.stub.requests.at(-1))).toContain(FORKED);
         } finally {
           await s.quit();
         }
       },
     );
   });
+
+  // `kill` and `pkill node` send SIGTERM, which the server hears and could mistake for a goodbye.
+  it.runIf(INTERACTIVE).each(["SIGKILL", "SIGTERM"] as const)(
+    "goes on without our server after %s, and says so within one turn",
+    async (signal) => {
+      let killed = false;
+      let wrote = false;
+      await world(
+        (w) => () => {
+          if (!killed || wrote) return [{ text: "ok" }];
+          wrote = true;
+          return [write(w, "src/after.ts")];
+        },
+        async (w) => {
+          const s = w.sb.interactive(ACCEPT);
+          try {
+            const run = () => w.sb.data.runs()[0];
+            expect(await s.open(() => run() !== undefined)).toBe(true);
+            expect(await s.say("hello", () => w.stub.requests.length > 0)).toBe(true);
+            await until(() => run()?.session != null, 5_000);
+            process.kill(run()?.pid ?? 0, signal);
+            killed = true;
+            expect(await s.say("edit it", () => wrote)).toBe(true);
+            const path = join(w.sb.proj, "src/after.ts");
+            expect(await until(() => existsSync(path), 10_000)).toBe(true);
+            // No new prompt from the user: the waiter wakes Claude by itself.
+            const told = (): boolean => texts(w.stub.requests.at(-1)).includes(LINES.dead);
+            expect(await until(told, 10_000)).toBe(true);
+          } finally {
+            await s.quit();
+          }
+        },
+      );
+    },
+  );
 });

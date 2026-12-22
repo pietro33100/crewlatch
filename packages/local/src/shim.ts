@@ -4,7 +4,7 @@
 // saved, and leaves a note of which session this is. `checkFront` runs at each
 // Stop and speaks up, once, if edits aren't being lease-checked (A11, U1, U3).
 import { type DataDir, isSessionId } from "./data.js";
-import { BUDGET } from "./render.js";
+import { BUDGET, FORKED } from "./render.js";
 import { type LoadedRepo, loadRepo, repoKey } from "./repo.js";
 import { askFront } from "./wait.js";
 
@@ -95,13 +95,13 @@ export const sessionStart = (raw: string, env: HookEnv): string | null => {
   const before = pid === null ? null : data.readLaunch(pid);
   const running = run !== null && alive(run.pid);
   const inSession =
-    i.source === "resume" &&
+    (i.source === "resume" || i.source === "fork") && // /resume or /branch, unless at launch
     running &&
     before !== null &&
     before.at >= run.started - SAME_LAUNCH_MS;
   if (inSession && pid !== null) {
     // The mcp_tool hook speaks here (F8). Our note lets the process notice if it didn't (U2).
-    data.writeLaunch(pid, { session: i.session, source: "resume", at: now, shown: false });
+    data.writeLaunch(pid, { session: i.session, source: i.source, at: now, shown: false });
     return null;
   }
 
@@ -112,11 +112,8 @@ export const sessionStart = (raw: string, env: HookEnv): string | null => {
   const agent = mine.agentOf(i.session);
   const saved = mine.readContext(agent);
   const fresh = saved !== null && now - saved.at <= FRESH_MS && now >= saved.at;
-  const fork =
-    i.source === "fork" && agent === null
-      ? "This session is a fork, so you're a new agent: you don't hold the original's tasks or leases."
-      : null;
-  const text = [fresh ? saved.text : null, fork].filter((t) => t !== null).join("\n");
+  const fork = i.source === "fork" && agent === null ? FORKED : null;
+  const text = [fork, fresh ? saved.text : null].filter((t) => t !== null).join("\n");
   if (pid !== null) {
     data.writeLaunch(pid, { session: i.session, source: i.source, at: now, shown: fresh });
   }

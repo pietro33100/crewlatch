@@ -95,6 +95,10 @@ export const pushReason = (
 export const leavingBranch = (branch: string): string =>
   `[crewlatch] You're leaving ${midTruncate(clean(branch, 200), 80)}, the branch of a task you claimed. Switch back before you work on it again.`;
 
+/** For a session that was split off another one, at launch or with /branch (ADR 0006). */
+export const FORKED =
+  "[crewlatch] This session is a fork, so you're a new agent: you don't hold the original's tasks or leases.";
+
 /** "a, b, c, +4 more" within `max` characters. */
 const listed = (items: string[], max: number): string => {
   const out: string[] = [];

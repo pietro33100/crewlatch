@@ -153,17 +153,28 @@ describe("the SessionStart shim", () => {
     expect(w.data.readLaunch(PID)).toMatchObject({ shown: false });
   });
 
-  it("stays silent on an in-session resume, and leaves a note for U2", async () => {
-    const { mcp } = await start();
-    sessionStart(stdinOf("s-1"), env());
-    await mcp.initialize();
-    await vi.waitFor(() => expect(w.data.readRun(PID)).not.toBeNull());
-    expect(sessionStart(stdinOf("s-2", "resume"), env())).toBeNull();
-    expect(w.data.readLaunch(PID)).toMatchObject({
-      session: "s-2",
-      source: "resume",
-      shown: false,
-    });
+  it.each(["resume", "fork"])(
+    "leaves an in-session %s to the hook, with a note",
+    async (source) => {
+      const { mcp } = await start();
+      sessionStart(stdinOf("s-1"), env());
+      await mcp.initialize();
+      await vi.waitFor(() => expect(w.data.readRun(PID)).not.toBeNull());
+      expect(sessionStart(stdinOf("s-2", source), env())).toBeNull();
+      expect(w.data.readLaunch(PID)).toMatchObject({ session: "s-2", source, shown: false });
+    },
+  );
+
+  it("clears away what dead processes left, and nothing else", () => {
+    const f = { socket: "/x", cc_version: "2.1.355", session: "s", started: 1 };
+    const note = { session: "s", source: "startup", at: 1, shown: true };
+    for (const pid of [PID, 777]) {
+      w.data.writeRun(pid, { ...f, pid });
+      w.data.writeLaunch(pid, note);
+    }
+    sessionStart(stdinOf("s-1"), env({ claudePid: 5 }));
+    expect([w.data.readRun(777), w.data.readLaunch(777)]).toEqual([null, null]);
+    expect(w.data.readRun(PID)).not.toBeNull();
   });
 
   it("explains, in our words only, why Crewlatch is off", () => {
@@ -245,15 +256,11 @@ describe("the Stop waiter (A11, U1, U3)", () => {
   it("speaks up once when the server has died, and again after a reconnect", async () => {
     sessionStart(stdinOf("s-1"), env());
     const r = await up();
-    const run = w.data.readRun(PID);
-    r.front.close();
-    if (run !== null) w.data.writeRun(PID, run); // as after a crash
+    r.front.close(false); // killed, not told goodbye
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBe(LINES.dead);
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBeNull();
     const again = await up(); // the user reconnects it, and it crashes again
-    const run2 = w.data.readRun(PID);
-    again.front.close();
-    if (run2 !== null) w.data.writeRun(PID, run2);
+    again.front.close(false);
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBe(LINES.dead);
   });
 

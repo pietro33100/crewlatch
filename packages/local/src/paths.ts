@@ -24,6 +24,16 @@ export const toPosixRelative = (
   return platform === "win32" ? rel.replaceAll("\\", "/") : rel;
 };
 
+/**
+ * No lease can name a file with a control character in its name, or a very long
+ * one, but a lease on its folder still covers it. This is a name to check that by.
+ */
+export const standIn = (path: string): string =>
+  path
+    .replace(/[\p{Cc}*:]/gu, "_")
+    .slice(0, 500)
+    .replace(/\/+$/, "");
+
 /** Where an edit of `path` (as the tool got it, relative to `cwd`) lands. */
 export const resolveEdit = (path: string, cwd: string, home: RepoRoot): EditTarget => {
   if (path === "") return OUTSIDE;

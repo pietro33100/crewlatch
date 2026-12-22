@@ -4,7 +4,7 @@
 // tools are thin layers over this. Methods here don't throw: a failure means
 // the edit gate knows less, never that a hook breaks.
 import { homedir } from "node:os";
-import { MINUTE_MS, type RoomEvent } from "@crewlatch/core";
+import { MINUTE_MS, normalizePath, type RoomEvent } from "@crewlatch/core";
 import { RoomCache } from "./cache.js";
 import type {
   AgentHello,
@@ -54,12 +54,15 @@ export interface AgentOptions {
 }
 
 /** How a session id reached us. `hook` means no SessionStart announced it. */
-export type Arrival = "launch" | "clear" | "compact" | "resume" | "hook";
+export type Arrival = "launch" | "clear" | "compact" | "resume" | "fork" | "hook";
 
 export const AUTO_LEASE_WAIT_MS = 300;
 const SAVE_DELAY_MS = 1_000;
 const LAUNCH_POLL_MS = 200;
 const LAUNCH_POLLS = 50;
+/** How long a successful request for a lease stands in for the event that should follow it. */
+const ACQUIRED_MS = 2_000;
+const NOTICE_BUDGET = 200;
 const BRANCH = /^(?![-/.])(?!.*\.\.)(?!.*\/\/)(?!.*[/.]$)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}$/;
 
 const STOPPED: Readonly<Record<StopReason, string | null>> = {
@@ -173,7 +176,8 @@ export class LocalAgent {
     const look = (): void => {
       if (this.session !== null) return;
       const l = this.o.data.readLaunch(this.o.claudePid);
-      if (l !== null) this.adopt(l.session, "launch");
+      // `closed`: left by a process that ended, and whose pid may be someone else's now.
+      if (l !== null && l.closed !== true) this.adopt(l.session, "launch");
       else if (++polls < LAUNCH_POLLS) this.launchTimer = setTimeout(look, LAUNCH_POLL_MS);
     };
     look();
@@ -196,7 +200,7 @@ export class LocalAgent {
       this.connect(known);
       return false;
     }
-    if (known !== null && known !== this.agentId) {
+    if (known === null ? how === "fork" : known !== this.agentId) {
       this.leave();
       this.connect(known);
     } else if (this.agentId !== null) {
@@ -216,9 +220,12 @@ export class LocalAgent {
     const { creds, repo } = this.repo;
     const gen = ++this.gen;
     this.agentId = agentId;
+    this.status = { kind: "connecting" };
     this.sentStatus = "";
     this.used.clear();
     this.lapsed.clear();
+    this.acquiring.clear();
+    this.notices = [];
     const current = (f: () => void): void => {
       if (gen !== this.gen) return; // an agent we've since left
       try {
@@ -255,10 +262,9 @@ export class LocalAgent {
 
   /** Goes offline as the current agent, keeping its claims for the grace period. */
   private leave(): void {
-    const old = this.link;
+    this.gen += 1; // whatever the old link still says is about someone else
+    this.link?.stop();
     this.link = null;
-    if (old === null) return;
-    void old.cmd("agent_offline", {}, { queue: false, timeoutMs: 1_000 }).finally(() => old.stop());
   }
 
   // ------------------------------------------------------------- the relay
@@ -291,17 +297,26 @@ export class LocalAgent {
 
   private onEvents(events: RoomEvent[]): void {
     this.cache.apply(events);
+    for (const e of events) {
+      // The cache knows about it now, and about its end when that comes.
+      if (e.type !== "lease_acquired" || e.payload.lease.holder !== this.agentId) continue;
+      for (const p of e.payload.lease.patterns) this.acquiring.delete(p);
+    }
     this.saveSoon();
   }
 
-  /** Waits up to `ms` for the relay's own view of the room. */
+  /** Whether the relay has told us the room's state, and which agent we are in it. */
+  private get placed(): boolean {
+    return this.cache.live && this.agentId !== null;
+  }
+  /** Waits up to `ms` for that. */
   whenLive(ms: number): Promise<boolean> {
-    if (this.cache.live || this.stopped !== null) return Promise.resolve(this.cache.live);
+    if (this.placed || this.stopped !== null) return Promise.resolve(this.placed);
     return new Promise((resolve) => {
-      const t = setTimeout(() => resolve(this.cache.live), ms);
+      const t = setTimeout(() => resolve(this.placed), ms);
       this.liveWaiters.push(() => {
         clearTimeout(t);
-        resolve(this.cache.live);
+        resolve(this.placed);
       });
     });
   }
@@ -340,14 +355,17 @@ export class LocalAgent {
   /** Remembers that an edit happened under a lease, so it is worth renewing. */
   touch(path: string, leaseId: string | null): void {
     if (leaseId !== null) this.used.set(leaseId, this.now());
-    this.recent = [path, ...this.recent.filter((p) => p !== path)].slice(0, 20);
+    const p = normalizePath(path);
+    if (!p.ok) return; // the relay wouldn't take it, nor anything sent along with it
+    this.recent = [p.value, ...this.recent.filter((r) => r !== p.value)].slice(0, 20);
   }
 
   /**
    * Asks for an exclusive lease on one file, for the auto-lease policy.
-   * `unknown` when the relay can't be asked or doesn't answer in time.
+   * `unknown` when the relay can't be asked or doesn't answer in time, and
+   * `refused` for a name that can't be leased (A14).
    */
-  async autoLease(path: string): Promise<"held" | "conflict" | "unknown"> {
+  async autoLease(path: string): Promise<"held" | "conflict" | "unknown" | "refused"> {
     if (!this.online) return "unknown";
     let ask = this.acquiring.get(path);
     if (ask === undefined) {
@@ -357,8 +375,12 @@ export class LocalAgent {
         { queue: false, timeoutMs: 5_000 },
       );
       this.acquiring.set(path, ask);
-      // Kept a moment longer, so a repeated hook call doesn't take a second lease.
-      void ask.then(() => setTimeout(() => this.acquiring.delete(path), 2_000).unref());
+      // Kept until the lease's own event arrives, so a repeated call doesn't take a second one.
+      const mine = ask;
+      const forget = (): void => {
+        if (this.acquiring.get(path) === mine) this.acquiring.delete(path);
+      };
+      void mine.then((r) => (r.ok ? setTimeout(forget, ACQUIRED_MS).unref() : forget()));
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((resolve) => {
@@ -368,7 +390,8 @@ export class LocalAgent {
     clearTimeout(timer);
     if (r === null) return "unknown";
     if (r.ok) return "held";
-    return r.code === "conflict" ? "conflict" : "unknown";
+    if (r.code === "conflict") return "conflict";
+    return r.code === "bad_request" ? "refused" : "unknown";
   }
 
   private get ttlMs(): number {
@@ -387,7 +410,8 @@ export class LocalAgent {
   /**
    * Renews my leases that have used up a third of their time, if their task is
    * still mine or they covered an edit within the last TTL. A lease taken for
-   * longer than the TTL is left alone: renewing would shorten it.
+   * longer than the TTL is left alone, since renewing would shorten it; and so
+   * is one that was asked for briefly.
    */
   renewDue(): void {
     const s = this.cache.state;
@@ -398,6 +422,7 @@ export class LocalAgent {
     const due = this.cache
       .leases(me)
       .filter((l) => l.expires_at - now <= (this.ttlMs * 2) / 3)
+      .filter((l) => l.auto || l.task !== null || l.expires_at - l.acquired_at >= this.ttlMs)
       .filter((l) =>
         l.task === null
           ? this.now() - (this.used.get(l.id) ?? this.cache.toLocal(l.acquired_at)) < this.ttlMs
@@ -452,9 +477,18 @@ export class LocalAgent {
     return contextText(s, this.agentId, this.cache.now());
   }
 
-  /** One-time notices for the next prompt. */
-  takeNotices(): string[] {
-    return this.notices.splice(0);
+  /** One-time notices for the next prompt, within `max` characters. The rest wait their turn. */
+  takeNotices(max: number): string[] {
+    const out: string[] = [];
+    let left = max;
+    for (let n = this.notices[0]; n !== undefined; n = this.notices[0]) {
+      const line = `[crewlatch] ${n}`.slice(0, NOTICE_BUDGET);
+      left -= line.length + 1;
+      if (left < 0) break;
+      out.push(line);
+      this.notices.shift();
+    }
+    return out;
   }
 
   private saveSoon(): void {

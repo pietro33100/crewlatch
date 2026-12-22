@@ -5,7 +5,9 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ClientHandlers } from "../src/client/client.js";
 import type { HookOutput } from "../src/hooks.js";
+import { directLink } from "../src/link.js";
 import { BUDGET } from "../src/render.js";
 import { task } from "./support/relay-imports.js";
 import { contextOf, git, type Proc, reasonOf, World } from "./support/world.js";
@@ -112,6 +114,40 @@ describe("the edit gate", () => {
     expect(leasesOf(b)).toEqual([]);
   });
 
+  it("leases files whatever their folders are called", async () => {
+    w = await World.create();
+    const a = await w.online("s-a");
+    const odd = ["app/[locale]/home/page.tsx", "app/(marketing)/home/page.tsx", "src/x/tmp/a.ts"];
+    for (const p of odd) expect(await a.edit(p)).toEqual({});
+    expect(leasesOf(a).flatMap((l) => l.patterns)).toEqual(odd);
+    expect(a.agent.unchecked).toBe(0);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "counts a file whose name can't be leased, and can still claim a task afterwards",
+    async () => {
+      w = await World.create();
+      const a = await w.online("s-a");
+      const b = await w.online("s-b");
+      expect(await a.edit("src/what?.ts")).toEqual({});
+      expect(a.agent.unchecked).toBe(1);
+      const deep = `${"d/".repeat(260)}x.ts`; // longer than any pattern may be
+      expect(await a.edit(deep)).toEqual({});
+      expect(await a.edit("new/two\nlines.ts")).toEqual({});
+      expect(a.agent.unchecked).toBe(3);
+      await a.agent.cmd("lease_acquire", { patterns: ["lib/**", "d/**"], mode: "exclusive" });
+      await w.hub.settle();
+      expect(await a.edit("lib/two\nlines.ts")).toEqual({});
+      expect(reasonOf(await b.edit("lib/two\nlines.ts"))).toContain("lib/two lines.ts is leased");
+      expect(reasonOf(await b.edit(deep))).toContain("is leased by");
+      const r = await a.agent.cmd("task_import", { tasks: [task("t1")], approve: true });
+      expect(r.ok).toBe(true);
+      expect(
+        await a.agent.cmd("claim_task", { id: "t1", recent_paths: [...a.agent.recentPaths] }),
+      ).toMatchObject({ ok: true });
+    },
+  );
+
   it("fails open when the relay is slow or gone, but still honours leases it knows", async () => {
     w = await World.create();
     const a = await w.online("s-a");
@@ -154,7 +190,8 @@ describe("what hooks may answer", () => {
     await claim(b, "mine", ["src/mine/**"]);
     const text = fc.oneof(
       fc.string(),
-      fc.constantFrom("", "s-a", "s-b", "s-new", "clear", "resume", "compact", "startup", "other"),
+      fc.constantFrom("", "s-a", "s-b", "s-new"),
+      fc.constantFrom("clear", "resume", "compact", "fork", "startup", "other"),
       fc.constantFrom(w.root, join(w.root, "src/auth/x.ts"), join(w.root, "docs/a.md"), "/"),
       fc.constantFrom("git push -f", "git push origin main", "git switch main", "ls"),
     );
@@ -246,6 +283,78 @@ describe("identity (ADR 0006)", () => {
     expect(w.data.readVerdict("2.1.355", "u2")).toMatchObject({ verdict: "ok" });
   });
 
+  it("makes an in-session /branch a new agent, and lets the user go back", async () => {
+    w = await World.create();
+    const p = await w.online("s-1");
+    await claim(p, "t1", ["src/**"]);
+    const oldId = p.agent.agentId;
+    await p.hook("session_end", { reason: "resume" });
+    p.session = "s-2";
+    const said = p.hook("session_start", { source: "fork" });
+    const again = p.hook("session_start", { source: "fork" }); // Claude Code may repeat a call
+    const ctx = contextOf(await said);
+    expect(await again).toEqual(await said);
+    expect(p.agent.agentId).not.toBe(oldId);
+    expect(ctx).toContain(`You are ${w.agentRecord(p).name}`);
+    expect(ctx).toContain("This session is a fork");
+    expect(ctx).toContain("You hold no task.");
+    expect(ctx?.length).toBeLessThanOrEqual(BUDGET.context);
+    expect(Object.keys(w.state.agents).length).toBe(2);
+    expect(w.state.agents[oldId ?? ""]?.status).toBe("offline");
+    expect(w.state.tasks.t1?.claimant).toBe(oldId);
+    expect(reasonOf(await p.edit("src/x.ts"))).toContain("task t1");
+    p.session = "s-1";
+    await p.hook("session_start", { source: "resume" });
+    expect(p.agent.agentId).toBe(oldId);
+    expect(await p.edit("src/x.ts")).toEqual({});
+  });
+
+  it("knows a /branch from the shim's note even if the hook never came", async () => {
+    w = await World.create();
+    const p = await w.online("s-1");
+    await claim(p, "t1", ["src/**"]);
+    const oldId = p.agent.agentId;
+    w.data.writeLaunch(p.pid, { session: "s-2", source: "fork", at: Date.now(), shown: false });
+    p.session = "s-2";
+    expect(contextOf(await p.hook("prompt"))).toContain("You hold no task.");
+    expect(p.agent.agentId).not.toBe(oldId);
+  });
+
+  it("switches agents on an edit too, when that is the first hook of a session", async () => {
+    w = await World.create();
+    const old = await w.online("s-old");
+    await old.edit("src/old.ts");
+    const oldId = old.agent.agentId;
+    old.agent.close();
+    await w.hub.settle();
+    const p = await w.online("s-new");
+    expect(reasonOf(await p.edit("src/old.ts"))).toContain("is leased by");
+    p.session = "s-old";
+    expect(await p.edit("src/old.ts")).toEqual({});
+    expect(p.agent.agentId).toBe(oldId);
+  });
+
+  it("ignores what an agent it has left still hears", async () => {
+    w = await World.create();
+    const old = await w.online("s-old");
+    old.agent.close();
+    await w.hub.settle();
+    const heard: ClientHandlers[] = [];
+    const p = await w.online("s-new", {
+      openLink: (c, handlers) => {
+        heard.push(handlers);
+        return directLink(w.hub.open)(c, handlers);
+      },
+    });
+    p.session = "s-old";
+    await p.hook("session_start", { source: "resume" });
+    await w.hub.settle();
+    expect(p.agent.online).toBe(true);
+    heard[0]?.onStatus({ kind: "stopped", reason: "revoked" });
+    expect(p.agent.stopped).toBeNull();
+    expect(p.agent.online).toBe(true);
+  });
+
   it("continues as the same agent when the resumed session is unknown", async () => {
     w = await World.create();
     const p = await w.online("s-1");
@@ -289,6 +398,21 @@ describe("identity (ADR 0006)", () => {
     await a.hook("session_end", { reason: "prompt_input_exit" });
     expect(w.agentRecord(a).status).toBe("offline");
     expect(w.state.tasks.t1?.claimant).toBe(a.agent.agentId);
+  });
+
+  it("doesn't take over the agent of a finished process that had the same pid", async () => {
+    w = await World.create();
+    const old = await w.online("s-old");
+    old.agent.close();
+    const note = { session: "s-old", source: "startup", at: Date.now(), shown: true };
+    w.data.writeLaunch(old.pid, { ...note, closed: true });
+    const p = w.start("s-new", { pid: old.pid });
+    p.agent.begin(); // the server can start before the shim has replaced the note
+    await new Promise((r) => setTimeout(r, 50));
+    expect(p.agent.session).toBeNull();
+    w.data.writeLaunch(old.pid, { ...note, session: "s-new" });
+    expect(await p.agent.whenLive(2_000)).toBe(true);
+    expect(p.agent.agentId).not.toBe(old.agent.agentId);
   });
 
   it("goes online from the shim's launch record, before any prompt", async () => {
@@ -344,6 +468,33 @@ describe("prompt, stop and context", () => {
   });
 });
 
+describe("notices", () => {
+  it("says as many as fit, and keeps the rest for the next prompt", async () => {
+    w = await World.create({ lease_ttl_min: 5, abandon_grace_min: 60 });
+    const a = await w.online("s-1");
+    const ids = ["t1", "t2", "t3", "t4", "t5", "t6"].map((t) => `${t}-${"x".repeat(50)}`);
+    for (const id of ids) await claim(a, id, [`src/${id}/**`]);
+    const b = await w.online("s-2");
+    w.hub.sockets[0]?.cut();
+    await w.hub.settle();
+    w.hub.relay.clock.advance(6 * 60_000);
+    w.hub.relay.host.pings.set(w.hub.last().conn?.id ?? "", w.hub.relay.clock.t);
+    await w.hub.relay.engine.onAlarm();
+    await b.agent.cmd("lease_acquire", { patterns: ["src/**"], mode: "exclusive" });
+    await vi.waitFor(() => expect(a.agent.online).toBe(true), 3_000);
+    await w.hub.settle();
+    await new Promise((r) => setTimeout(r, 10));
+    const said: string[] = [];
+    for (let i = 1; i <= 3; i++) {
+      const text = contextOf(await a.hook("prompt", { cwd: w.root + "/".repeat(i) })) ?? "";
+      expect(text.length).toBeLessThanOrEqual(800);
+      said.push(text);
+    }
+    for (const id of ids) expect(said.join("\n").split(`task ${id} ran out`).length).toBe(2);
+    expect(said[2]).toBe("");
+  });
+});
+
 describe("leases over time", () => {
   it("renews leases in use, lets unused ones go, and never shortens a long one", async () => {
     w = await World.create({ lease_ttl_min: 3 });
@@ -375,6 +526,45 @@ describe("leases over time", () => {
       "src/used.ts": 180_000,
       "src/long.ts": 60 * 60_000 - 61_000,
     });
+  });
+
+  it("renews by itself, and at the end of a turn", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    w = await World.create({ lease_ttl_min: 3 });
+    const a = await w.online("s-1");
+    await a.edit("src/x.ts");
+    vi.spyOn(a.agent.cache, "now").mockImplementation(() => w.hub.relay.clock.t);
+    const left = () => (leasesOf(a)[0]?.expires_at ?? 0) - w.hub.relay.clock.t;
+    w.hub.relay.clock.advance(61_000);
+    expect(left()).toBe(119_000);
+    await a.hook("stop");
+    expect(left()).toBe(180_000);
+    w.hub.relay.clock.advance(61_000);
+    vi.advanceTimersByTime(60_000);
+    await w.hub.settle();
+    expect(left()).toBe(180_000);
+  });
+
+  it("lets a lease that was asked for briefly run out", async () => {
+    w = await World.create();
+    const a = await w.online("s-1");
+    const brief = { patterns: ["src/x.ts"], mode: "exclusive", minutes: 5 };
+    await a.agent.cmd("lease_acquire", brief);
+    await w.hub.settle();
+    await a.edit("src/x.ts");
+    await a.hook("stop");
+    expect((leasesOf(a)[0]?.expires_at ?? 0) - w.hub.relay.clock.t).toBe(5 * 60_000);
+  });
+
+  it("takes a new lease on a file it has only just given back", async () => {
+    w = await World.create();
+    const a = await w.online("s-1");
+    await a.edit("src/x.ts");
+    await a.agent.cmd("lease_release", { lease_ids: leasesOf(a).map((l) => l.id) });
+    await w.hub.settle();
+    expect(leasesOf(a)).toEqual([]);
+    expect(await a.edit("src/x.ts")).toEqual({});
+    expect(leasesOf(a).map((l) => l.patterns)).toEqual([["src/x.ts"]]);
   });
 
   it("takes back a claimed task's lease that ran out while offline", async () => {

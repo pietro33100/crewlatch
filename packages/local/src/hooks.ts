@@ -10,10 +10,12 @@ import { z } from "zod";
 import type { LocalAgent } from "./agent.js";
 import { branchExists, currentBranch, defaultBranches } from "./git.js";
 import type { Metrics } from "./metrics.js";
-import { resolveEdit } from "./paths.js";
+import { resolveEdit, standIn } from "./paths.js";
 import { type GuardContext, guardCommand } from "./push-guard.js";
 import {
+  BUDGET,
   blockedReason,
+  FORKED,
   leavingBranch,
   lostRaceReason,
   pushReason,
@@ -67,7 +69,8 @@ type Input<E extends HookInput["event"]> = Extract<HookInput, { event: E }>;
 const REPEAT_MS = 1_500;
 /** How long the first prompt may wait for the relay's view of the room. */
 const FIRST_CONTEXT_WAIT_MS = 800;
-const NOTICE_BUDGET = 200;
+/** Everything a prompt may add, notices included. */
+const PROMPT_BUDGET = 800;
 
 export class Hooks {
   private last: { key: string; at: number; out: Promise<HookOutput> } | null = null;
@@ -132,10 +135,11 @@ export class Hooks {
 
   /** Notes the session a hook came from, and whether its SessionStart went missing (U2). */
   private arrive(session: string): void {
-    const missed = this.agent.adopt(session, "hook");
-    if (!missed) return;
+    if (session === this.agent.session) return;
     const l = this.agent.data.readLaunch(this.agent.claudePid);
-    if (l === null || l.session !== session || l.source !== "resume") return;
+    const source = l?.session === session ? l.source : null;
+    const missed = this.agent.adopt(session, source === "fork" ? "fork" : "hook");
+    if (!missed || source !== "resume") return;
     // The shim ran for this in-session resume, but our own hook never did.
     this.agent.data.noteVerdict(
       this.agent.ccVersion,
@@ -146,8 +150,11 @@ export class Hooks {
     this.metrics.flag("u2_broken");
   }
 
-  private sessionStart(i: Input<"session_start">): HookOutput {
-    if (i.source !== "clear" && i.source !== "compact" && i.source !== "resume") return nothing();
+  private async sessionStart(i: Input<"session_start">): Promise<HookOutput> {
+    const { source } = i;
+    if (source !== "clear" && source !== "compact" && source !== "resume" && source !== "fork") {
+      return nothing();
+    }
     const l = this.agent.data.readLaunch(this.agent.claudePid);
     if (l?.shown === true && l.session === i.session && this.agent.shownFor === null) {
       // A launch, which the shim has covered. Claude Code doesn't run this hook
@@ -156,8 +163,8 @@ export class Hooks {
       this.agent.shownFor = i.session;
       return nothing();
     }
-    this.agent.adopt(i.session, i.source);
-    if (i.source === "resume") {
+    this.agent.adopt(i.session, source);
+    if (source === "resume") {
       this.agent.data.noteVerdict(
         this.agent.ccVersion,
         "u2",
@@ -165,10 +172,13 @@ export class Hooks {
         this.now(),
       );
     }
+    // A fork is an agent the relay has yet to name.
+    if (source === "fork") await this.agent.whenLive(FIRST_CONTEXT_WAIT_MS);
     const text = this.agent.context();
     if (text === null) return nothing();
     this.agent.shownFor = i.session;
-    return tell("SessionStart", text);
+    const all = source === "fork" ? `${FORKED}\n${text}` : text;
+    return tell("SessionStart", all.slice(0, BUDGET.context));
   }
 
   private async prompt(i: Input<"prompt">): Promise<HookOutput> {
@@ -184,9 +194,7 @@ export class Hooks {
       }
       this.agent.shownFor = i.session;
     }
-    for (const n of this.agent.takeNotices().slice(0, 1)) {
-      parts.push(`[crewlatch] ${n}`.slice(0, NOTICE_BUDGET));
-    }
+    parts.push(...this.agent.takeNotices(PROMPT_BUDGET - parts.join("").length));
     return parts.length === 0 ? nothing() : tell("UserPromptSubmit", parts.join("\n"));
   }
 
@@ -198,8 +206,11 @@ export class Hooks {
     const target = resolveEdit(raw, i.cwd === "" ? agent.cwd : i.cwd, agent.repo.repo);
     if (target.kind === "outside") return nothing();
     const { path } = target;
+    const check = (p: string) => agent.cache.check(agent.agentId ?? "", p);
+    const odd = check(path)?.kind === "invalid";
+    const known = odd ? standIn(path) : path;
     const blocked = (): HookOutput | null => {
-      const c = agent.cache.check(agent.agentId ?? "", path);
+      const c = check(known);
       if (c?.kind !== "blocked") return null;
       return deny(
         blockedReason({
@@ -211,18 +222,21 @@ export class Hooks {
         }),
       );
     };
-    const c = agent.cache.check(agent.agentId ?? "", path);
+    const c = check(known);
     if (c === null) return this.unchecked("no_state");
     if (c.kind === "blocked") return blocked() ?? nothing();
     if (c.kind === "mine") agent.touch(path, c.lease.id);
+    if (c.kind === "invalid") return this.unchecked("lease_refused");
     if (c.kind !== "free" || c.policy === "open") return nothing();
     if (c.policy === "strict") return deny(strictReason(path));
+    if (odd) return this.unchecked("lease_refused");
     const got = await agent.autoLease(path);
     if (got === "held") {
       agent.touch(path, null);
       return nothing();
     }
     if (got === "conflict") return blocked() ?? deny(lostRaceReason(path));
+    if (got === "refused") return this.unchecked("lease_refused");
     return this.unchecked(agent.online ? "lease_timeout" : "offline");
   }
 

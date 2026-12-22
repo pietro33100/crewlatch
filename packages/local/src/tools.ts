@@ -2,7 +2,7 @@
 // The tools Claude sees (spec §8), Phase 3's four of seven. Descriptions are
 // terse because every session pays for them. Text that teammates wrote is
 // labelled as information, and never mixed into the plain result lines.
-import { type Lease, overlaps, type RoomState, rankTasks } from "@crewlatch/core";
+import { type Lease, parsePattern, type RoomState, rankTasks } from "@crewlatch/core";
 import { z } from "zod";
 import type { LocalAgent } from "./agent.js";
 import type { Reply } from "./client/client.js";
@@ -143,8 +143,9 @@ const claim = async (
     `Claimed ${safeName(done.task_id, 64)}. Work on branch ${branch}; if it doesn't exist, create it from ${clean(agent.integrationBranch, 200)}.`,
   ];
   if (t !== undefined) {
+    lines.push(PEER_LABEL);
     if (t.touches.length > 0) lines.push(`Leased for you: ${paths(t.touches)}.`);
-    lines.push(PEER_LABEL, `Title: ${clean(t.title, 200)}`, `Goal: ${clean(t.goal, 1000)}`);
+    lines.push(`Title: ${clean(t.title, 200)}`, `Goal: ${clean(t.goal, 1000)}`);
     lines.push(`Done when: ${clean(t.done_when, 1000)}`);
     if (t.notes !== null) lines.push(`Notes: ${clean(t.notes, 1000)}`);
   }
@@ -203,21 +204,27 @@ const lease = async (
         : "";
     return say(`Leased until ${until}: ${paths(i.patterns)}.${shared}`);
   }
-  const o = { caseInsensitive: agent.cache.state?.settings.case_insensitive ?? true };
-  const same = (a: string, b: string): boolean =>
-    a.endsWith("/**") === b.endsWith("/**") && overlaps(a, b, o) && a.length === b.length;
-  const wanted = i.patterns.map((p) => p.replaceAll("\\", "/").replace(/^\.\//, ""));
+  const fold = agent.cache.state?.settings.case_insensitive ?? true;
+  const key = (p: string): string => (fold ? p.toLowerCase() : p);
+  const asked = i.patterns.map((p) => parsePattern(p));
+  const wanted = asked.flatMap((p) => (p.ok ? [p.value] : []));
+  const keys = new Set(wanted.map(key));
   const mine = agent.cache
     .leases(agent.agentId ?? "")
-    .filter((l) => l.patterns.some((p) => wanted.some((w) => same(p, w))));
+    .filter((l) => l.patterns.some((p) => keys.has(key(p))));
   if (mine.length === 0) return problem("You hold no lease on those patterns.");
+  if (i.action === "release" && !mine.every((l) => l.patterns.every((p) => keys.has(key(p))))) {
+    return problem(
+      "Nothing changed: some of those are part of a larger lease, and all of its paths must be released together. room_status lists them.",
+    );
+  }
   const type = i.action === "renew" ? "lease_renew" : "lease_release";
   const r = await ask(type, {
     lease_ids: mine.map((l) => l.id),
     ...(i.action === "renew" ? minutes : {}),
   });
   if (!r.ok) return refused(r);
-  const what = paths(mine.flatMap((l) => l.patterns));
+  const what = paths(wanted); // the caller's own words: a task's paths are a teammate's
   if (i.action === "release") return say(`Released: ${what}.`);
   const d = r.result as { expires_at: number };
   return say(`Renewed until ${clockTime(agent.cache.toLocal(d.expires_at))}: ${what}.`);
@@ -240,13 +247,19 @@ const status = (agent: LocalAgent, filter: (typeof FILTERS)[number]): ToolResult
   );
   if (agent.unchecked > 0) {
     lines.push(
-      `${agent.unchecked} of your edits weren't lease-checked, because the relay didn't answer in time.`,
+      `${agent.unchecked} of your edits weren't lease-checked: the relay didn't answer in time, or the file's name can't be leased.`,
     );
   }
   if (filter === "summary" || filter === "agents") lines.push(...agents(st, me, full));
-  if (filter === "summary" || filter === "leases")
-    lines.push(...leases(agent, st, me, full, nameOf));
-  if (filter === "summary" || filter === "tasks") lines.push(...tasks(agent, st, me, full, nameOf));
+  // Titles and paths from here on may be a teammate's words, even in our own leases.
+  const theirs: string[] = [];
+  if (filter === "summary" || filter === "leases") {
+    theirs.push(...leases(agent, st, me, full, nameOf));
+  }
+  if (filter === "summary" || filter === "tasks")
+    theirs.push(...tasks(agent, st, me, full, nameOf));
+  if (theirs.some((l) => l.startsWith("- "))) lines.push(PEER_LABEL);
+  lines.push(...theirs);
   return say(cap(lines, full ? 6_000 : 2_000));
 };
 
@@ -322,7 +335,7 @@ const tasks = (
   };
   if (full) {
     const all = Object.values(st.tasks).sort((a, b) => (a.id < b.id ? -1 : 1));
-    return all.length === 0 ? ["No tasks."] : [PEER_LABEL, "Tasks:", ...all.map(line)];
+    return all.length === 0 ? ["No tasks."] : ["Tasks:", ...all.map(line)];
   }
   const mine = tasksOf(st, me);
   const ready = rankTasks(st, me, agent.recentPaths, agent.cache.now()).flatMap(
@@ -330,7 +343,6 @@ const tasks = (
   );
   const { shown, more } = some(ready, false, 5);
   return [
-    ...(mine.length + ready.length > 0 ? [PEER_LABEL] : []),
     ...(mine.length === 0 ? ["You hold no task."] : ["Your tasks:", ...mine.map(line)]),
     ...(ready.length === 0
       ? ["No task is ready."]
