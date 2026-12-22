@@ -180,7 +180,7 @@ Each item's decision is recorded under its heading.
 
 ## A19. Tasks, planning and the next task (§8 Stop row and tools, §9 claiming, §10)
 - **Decision (2026-12-22): approved with the Phase 5 plan.** Built in Phase 5 (ADR 0013).
-- **The nudge goes on until nothing is ready.** Spec §8 has Stop point to the next task; DESIGN §3 guarded that with `stop_hook_active`, which would allow one nudge per turn. Now each merged task brings at most one, and only if the agent holds no other task, the room isn't paused and a task is ready for it. The line says to stop if the user wanted only the first task.
+- **The nudge goes on until nothing is ready.** Spec §8 has Stop point to the next task; DESIGN §3 guarded that with `stop_hook_active`, which would allow one nudge per turn. Now each merged task brings at most one, and only if the agent holds no other task, the room isn't paused and a task is ready for it. The line says to stop if the user wanted only the first task. After the review, one limit was added: a merge is forgotten when the conversation changes (`/clear`, `/resume`, a fork).
 - **`tasks.yaml` has no `status`.** Spec §10 has the planner draft tasks "with status `proposed`". The room is the only source of status, and an import without `--approve` makes tasks `proposed`.
 - **Only a person can start** `tasks import`, `tasks cancel`, `pause`, `resume` and `invite`, as was already so for `say`. Claude may run them only in a turn that the person began with the matching slash command, and `invite` never.
 - **Claiming makes `task/<id>` and doesn't switch to it.** Spec §9 only names the branch.

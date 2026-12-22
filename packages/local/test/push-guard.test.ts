@@ -193,6 +193,16 @@ describe("allowed commands", () => {
     expect(guardCommand(cmd, ctx())).toBeNull();
   });
 
+  it("knows git by its Windows path", () => {
+    for (const c of [
+      '& "C:\\Program Files\\Git\\cmd\\git.exe" push origin main',
+      'powershell -Command "git push origin main"',
+      "cmd.exe /c git push origin main",
+    ]) {
+      expect(guardCommand(c, ctx()), c).toMatchObject({ kind: "deny" });
+    }
+  });
+
   it("leaves other repos alone", () => {
     const elsewhere = ctx({ inRepo: (dirs) => !dirs.includes("../other") });
     for (const c of [

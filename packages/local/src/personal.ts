@@ -18,6 +18,7 @@ export type Personal =
 /** What `crewlatch` would do with these arguments, if that's a person's to start. */
 const personal = (args: readonly string[]): Personal | null => {
   const [a] = args;
+  if (args.includes("--help")) return null; // which is then all it does
   if (a === "say" || a === "invite" || a === "pause" || a === "resume") return a;
   if (a !== "tasks") return null;
   const sub = args.slice(1).find((w) => !w.startsWith("-"));
@@ -30,15 +31,20 @@ const CLI = /(?:^|[/\\])crewlatch(?:\.(?:cmd|js|mjs|ps1))?(?:@[\w.-]+)?$|crewlat
 /** Commands that only mention it. Anything else with the CLI among its words may run it. */
 const TALK_ABOUT = /^(?:echo|printf|git|gh|grep|egrep|rg|man|which|type)$/;
 
+const CLAUDE = /(?:^|\/)claude(?:\.(?:cmd|exe|ps1))?$/i;
+
 /** The personal commands that a shell command line runs. */
 export const personalCommands = (line: string): Personal[] => {
   if (!/crewlatch/i.test(line)) return [];
   const found = new Set<Personal>();
-  for (const step of splitCommands(line)) {
+  // PowerShell's paths: to it, a backslash before a name is part of the path.
+  for (const step of splitCommands(line.replace(/\\(?=[\w.])/g, "/"))) {
     if (typeof step === "string") continue;
     const words = unwrap(step);
     const program = /[^/\\]*$/.exec(words[0] ?? "")?.[0].replace(/\.exe$/i, "") ?? "";
     if (TALK_ABOUT.test(program)) continue;
+    // Another Claude would take what we give it for something a person typed.
+    if (CLAUDE.test(words[0] ?? "")) for (const p of words.flatMap(typedCommands)) found.add(p);
     words.forEach((w, i) => {
       // A name only the shell knows, or our script by its bare name, in a line that mentions us.
       const ours = CLI.test(w) || (i === 0 && w.includes("$")) || /^(?:\.[/\\])?cli\.js$/.test(w);

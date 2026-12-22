@@ -432,6 +432,13 @@ describe("contracts", () => {
     expect(follows(room.state, "User", "a4")).toBe(false);
     expect(told()).toEqual(["a2"]);
     expect(room.state.contracts.User?.subscribers).toEqual(["a2", "a1"]);
+    // Merging ends it as well.
+    room.okAs("a4", "claim_task", { id: "page" });
+    room.okAs("a4", "task_update", { id: "page", action: "submit" });
+    expect(follows(room.state, "User", "a4")).toBe(true);
+    room.okAs("a4", "slot_report_merged", { task_id: "page", sha: "a".repeat(40), files: [] });
+    expect(room.state.tasks.page?.claimant).toBe("a4");
+    expect(follows(room.state, "User", "a4")).toBe(false);
   });
 
   it("a contract nobody has published yet can be followed through a task", () => {

@@ -18,7 +18,7 @@ How to cut up the work:
 - **Shared shapes first.** When several tasks share types or an API, the first task defines them and lists the contract in `contracts_out`. Tasks that use it list it in `contracts_in` and depend on that first task.
 - **30 to 120 minutes of agent work each.** Split what's bigger, and merge what's smaller into its neighbour.
 - **A `done_when` that runs:** one command that fails now and passes once the task is done, using tools and scripts the repo already has. If a task adds the test it is checked by, its `goal` says so.
-- **As little overlap in `touches` as possible.** Tasks that touch the same files can't be worked on at the same time. If many tasks need one file, such as a route table or a lockfile, tell me to add it to the room's `shared_paths` instead.
+- **As little overlap in `touches` as possible.** Tasks that touch the same files can't be worked on at the same time. If many tasks need one file, such as a route table or a lockfile, give the file to one task that the others wait for. Files that everyone may edit at once are chosen when a room is made, so a plan can't add any.
 - **Every dependency explicit** in `depends_on`. Add none that isn't needed: each one makes somebody wait.
 - A `goal` stands on its own. Whoever takes the task hasn't read this conversation.
 

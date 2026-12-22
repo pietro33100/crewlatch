@@ -189,20 +189,31 @@ const makeBranch = async (agent: LocalAgent, name: string): Promise<string> => {
   if (b.kind === "failed") {
     return `Its branch couldn't be made here. Before you edit, make ${branch} yourself from the newest ${clean(integration, 200)} and switch to it.`;
   }
-  const go = `Before you edit: git switch ${branch}`;
+  const old = b.fresh
+    ? ""
+    : " Fetching from origin failed, so newer work may be missing. Try git fetch yourself.";
+  const switchTo = `git switch ${branch}`;
+  const merge =
+    b.lacks.length === 0 ? "" : `merge in ${b.lacks.join(" and ")}, which it lacks commits from`;
+  /** What is left to do before the first edit. */
+  const todo = (...steps: string[]): string => {
+    const all = steps.filter((s) => s !== "");
+    return all.length === 0 ? "" : ` Before you edit: ${all.join(", then ")}`;
+  };
   if (b.kind === "made") {
-    const from = `Its branch ${branch} is made, from ${b.from}`;
-    if (!b.fresh) {
-      return `${from} as last fetched: origin can't be reached, so newer work may be missing. ${go}`;
-    }
-    return b.from === `origin/${branch}`
-      ? `${from}, which holds an earlier claimant's work. ${go}`
-      : `${from} as it is now. ${go}`;
+    const from =
+      b.from === integration
+        ? `this clone's own ${integration}: there is no origin/${integration}`
+        : b.from === `origin/${branch}`
+          ? `${b.from}, which holds an earlier claimant's work`
+          : `${b.from} as ${b.fresh ? "it is now" : "last fetched"}`;
+    return `Its branch ${branch} is made, from ${from}.${old}${todo(switchTo, merge)}`;
   }
-  const behind = b.behind ? ` origin/${branch} has commits that it lacks: merge them first.` : "";
-  return b.current
-    ? `You're on its branch, ${branch}.${behind}`
-    : `Its branch ${branch} was here already, and is as you left it.${behind} ${go}`;
+  if (b.at === "this worktree") return `You're on its branch, ${branch}.${old}${todo(merge)}`;
+  if (b.at === "another worktree") {
+    return `Its branch ${branch} is checked out in another worktree of this repo, so you can't switch to it here. Work there (see: git worktree list), or tell your user.${old}${todo(merge)}`;
+  }
+  return `Its branch ${branch} was here already.${old}${todo(switchTo, merge)}`;
 };
 
 /** A teammate's words, like the rest of the task. */

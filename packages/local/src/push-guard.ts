@@ -98,7 +98,8 @@ export const splitCommands = (line: string, depth = 0): Step[] => {
       i += 1;
       while (i < line.length && line[i] !== '"') {
         if (substitution()) continue;
-        if (line[i] === "\\" && i + 1 < line.length) i += 1;
+        // Before anything else the backslash is itself, as in "C:\bin".
+        if (line[i] === "\\" && /[$`"\\\n]/.test(line[i + 1] ?? "")) i += 1;
         word += line[i];
         i += 1;
       }
@@ -222,6 +223,11 @@ export const unwrap = (words: string[]): string[] => {
 /** The command line that `sh -c '…'` or `eval …` would run in turn, or null. */
 const shellLine = (words: string[]): string | null => {
   if (words[0] === "eval") return words.slice(1).join(" ");
+  // On Windows. Both take the rest of the line as the command.
+  if (/^(?:.*[/\\])?(?:pwsh|powershell|cmd)(?:\.exe)?$/i.test(words[0] ?? "")) {
+    const at = words.findIndex((w) => /^(?:-c|-command|\/c)$/i.test(w));
+    return at < 0 ? null : words.slice(at + 1).join(" ");
+  }
   if (!/^(?:.*\/)?(?:ba|z|da|k)?sh$/.test(words[0] ?? "")) return null;
   const c = words.findIndex((w) => /^-[a-z]*c$/.test(w));
   return c < 0 ? null : (words[c + 1] ?? null);

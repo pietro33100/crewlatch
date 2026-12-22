@@ -230,6 +230,7 @@ export class LocalAgent {
     if (!isSessionId(session) || session === this.session) return false;
     const first = this.session === null;
     this.session = session;
+    this.merged = null; // that was in another conversation
     this.o.onSession?.();
     if (!this.ready || this.repoData === null) return false;
     const known = this.repoData.agentOf(session);

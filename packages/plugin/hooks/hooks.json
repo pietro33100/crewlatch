@@ -137,6 +137,7 @@
             "tool": "_hook",
             "input": {
               "event": "stop",
+              "again": "${stop_hook_active}",
               "session": "${session_id}"
             },
             "timeout": 2

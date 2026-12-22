@@ -38,7 +38,8 @@ const HookInputSchema = z.discriminatedUnion("event", [
   // `first` is the batch's first tool call, which tells a repeated call from a new one.
   z.object({ event: z.literal("post_batch"), first: s, session: s, agent: s }),
   z.object({ event: z.literal("prompt"), text: start, session: s, cwd: s }),
-  z.object({ event: z.literal("stop"), session: s }),
+  // `again` is false at a turn's first Stop, and true at the others (F66).
+  z.object({ event: z.literal("stop"), again: s, session: s }),
   z.object({ event: z.literal("session_end"), reason: s, session: s }),
 ]);
 type HookInput = z.output<typeof HookInputSchema>;
@@ -52,6 +53,8 @@ const FIRST_CONTEXT_WAIT_MS = 1_500;
 export class Hooks {
   /** The session that has had its wait for the room context. */
   private waitedFor: string | null = null;
+  /** The nudge at a turn's first Stop, until anything else happens. */
+  private nudged: { at: number; out: HookOutput } | null = null;
   /** What the person allowed by beginning this turn with a command of ours. */
   private allowed: readonly Personal[] = [];
   private readonly last = new Map<string, { key: string; at: number; out: Promise<HookOutput> }>();
@@ -105,6 +108,7 @@ export class Hooks {
     // A tool call of the main conversation means a turn is going on, even if no
     // prompt began it (another plugin's Stop hook can do that). A subagent's doesn't.
     if ("agent" in i && i.agent === "" && this.agent.idle) this.agent.setActivity("busy");
+    if (i.event !== "stop") this.nudged = null;
     switch (i.event) {
       case "pre_edit":
         this.arrive(i.session);
@@ -116,7 +120,7 @@ export class Hooks {
         return this.preBash(i);
       case "stop":
         this.arrive(i.session);
-        return this.stop();
+        return this.stop(i);
       case "session_start":
       case "post_batch":
       case "prompt": {
@@ -266,9 +270,15 @@ export class Hooks {
 
   /**
    * The end of a turn, or the start of the next: after a merge, Claude hears of
-   * the task it could go on with. A repeated call finds nothing left to say.
+   * the task it could go on with. After a nudge the turn goes on, so another
+   * "first" Stop is the same one repeated (F39). A later one can't be told from
+   * its repeat, and repeating a nudge there could go round in circles.
    */
-  private stop(): HookOutput {
+  private stop(i: Input<"stop">): HookOutput {
+    const { nudged } = this;
+    const first = i.again === "false";
+    if (first && nudged !== null && this.now() - nudged.at < REPEAT_MS) return nudged.out;
+    this.nudged = null;
     this.allow([]);
     const next = this.agent.takeNext();
     this.agent.setActivity(next === null ? "idle" : "busy");
@@ -277,7 +287,9 @@ export class Hooks {
     // No prompt will announce this turn, and no person began it (F65).
     this.agent.turn = { prompted: false, sent: 0 };
     this.metrics.event("nudge");
-    return tell("Stop", nudgeLine(next.merged, next.ready));
+    const out = tell("Stop", nudgeLine(next.merged, next.ready));
+    if (first) this.nudged = { at: this.now(), out };
+    return out;
   }
 
   private async sessionEnd(i: Input<"session_end">): Promise<HookOutput> {

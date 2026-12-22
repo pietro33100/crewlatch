@@ -40,7 +40,9 @@ const claimAndLand = async (p: Proc, id: string): Promise<void> => {
   await cmd(p, "claim_task", { id });
   await land(p, id);
 };
-const stop = async (p: Proc): Promise<string | null> => contextOf(await p.hook("stop"));
+/** The end of a turn. `again` is what Claude Code says at each Stop after a turn's first (F66). */
+const stop = async (p: Proc, again = "false"): Promise<string | null> =>
+  contextOf(await p.hook("stop", { again }));
 
 describe("claiming a task", () => {
   it("makes its branch from the newest integration branch, and says how to get on it", async () => {
@@ -62,12 +64,56 @@ describe("claiming a task", () => {
     expect(w.state.tasks.t1).toMatchObject({ status: "claimed", claimant: a.agent.agentId });
   });
 
+  it("doesn't call a branch of ours the newest when there's no origin to ask", async () => {
+    git(w.root, "branch", "hack/main");
+    git(w.root, "remote", "rename", "origin", "upstream");
+    await seed(task("t1"));
+    const [first = ""] = (await call(a, "claim_task", { id: "t1" })).split("\n");
+    expect(first).toContain("made, from this clone's own hack/main: there is no origin/hack/main");
+    expect(first).not.toContain("as it is now");
+  });
+
   it("says when origin couldn't be reached", async () => {
     git(w.root, "fetch", "-q", "origin");
     git(w.root, "remote", "set-url", "origin", join(w.dir, "gone"));
     await seed(task("t1"));
     const out = await call(a, "claim_task", { id: "t1" });
-    expect(out).toContain("made, from origin/hack/main as last fetched: origin can't be reached");
+    expect(out).toContain("made, from origin/hack/main as last fetched");
+    expect(out).toContain("Fetching from origin failed, so newer work may be missing");
+  });
+
+  it("says what a branch lacks that was here before", async () => {
+    await seed(task("t1"));
+    git(w.root, "branch", "task/t1", "main");
+    const root = await w.clone("Bea");
+    git(root, "remote", "set-url", "origin", join(w.dir, "origin"));
+    git(root, "commit", "-q", "--allow-empty", "-m", "a dependency was merged");
+    git(root, "push", "-q", "origin", "HEAD:hack/main");
+    const again = async (): Promise<string> => {
+      const out = await call(a, "claim_task", { id: "t1" });
+      await call(a, "task_update", { id: "t1", action: "release" });
+      return out;
+    };
+    expect(await again()).toContain(
+      "Before you edit: git switch task/t1, then merge in origin/hack/main, which it lacks commits from",
+    );
+    git(root, "commit", "-q", "--allow-empty", "-m", "someone went on with it");
+    git(root, "push", "-q", "origin", "HEAD:task/t1");
+    expect(await again()).toContain(
+      "then merge in origin/task/t1 and origin/hack/main, which it lacks",
+    );
+    git(w.root, "remote", "set-url", "origin", join(w.dir, "gone"));
+    expect(await again()).toContain("Fetching from origin failed, so newer work may be missing");
+  });
+
+  it("doesn't send Claude to a branch that another worktree has checked out", async () => {
+    await seed(task("t1"));
+    git(w.root, "worktree", "add", "-q", "-b", "task/t1", join(w.dir, "linked"));
+    const [first = ""] = (await call(a, "claim_task", { id: "t1" })).split("\n");
+    expect(first).toContain("checked out in another worktree");
+    expect(first).toContain("git worktree list");
+    expect(first).not.toContain("git switch");
+    expect(first).not.toContain(w.dir);
   });
 
   it("hands over what the last claimant did and wrote", async () => {
@@ -126,13 +172,13 @@ describe("going on to the next task", () => {
     expect(w.agentRecord(a).status).toBe("busy");
     expect(a.agent.idle).toBe(false);
     // It didn't take it up, so that was that.
-    expect(await stop(a)).toBeNull();
+    expect(await stop(a, "true")).toBeNull();
     expect(w.agentRecord(a).status).toBe("idle");
     await a.hook("prompt", { text: "go on" });
     await claimAndLand(a, "t2");
     expect(await stop(a)).toBe(nudgeLine("t2", "t3"));
     await claimAndLand(a, "t3");
-    expect(await stop(a)).toBeNull();
+    expect(await stop(a, "true")).toBeNull();
     expect(w.agentRecord(a).status).toBe("idle");
   });
 
@@ -211,6 +257,54 @@ describe("going on to the next task", () => {
     expect(await stop(again)).toBeNull();
   });
 
+  it("goes for the same task that claiming would, with a preference for files just edited", async () => {
+    await seed(
+      task("t1", { touches: ["src/x/**"] }),
+      task("t2", { touches: ["src/a/**"] }),
+      task("t3", { touches: ["src/x/deep/**"] }),
+    );
+    await cmd(a, "claim_task", { id: "t1" });
+    await a.edit("src/x/deep/y.ts");
+    await land(a, "t1");
+    expect(await stop(a)).toBe(nudgeLine("t1", "t3"));
+    expect(await call(a, "claim_task")).toContain("Claimed t3.");
+  });
+
+  it("answers a repeated Stop the same way, and never nudges twice in a row", async () => {
+    await seed(task("t1"), task("t2"), task("t3"));
+    await claimAndLand(a, "t1");
+    expect(await stop(a)).toBe(nudgeLine("t1", "t2"));
+    expect(await stop(a)).toBe(nudgeLine("t1", "t2")); // Claude Code asked twice (F39)
+    expect(a.agent.idle).toBe(false);
+    expect(await stop(a, "true")).toBeNull();
+    expect(a.agent.idle).toBe(true);
+    // A person's turn in between, however short, makes it another Stop.
+    await claimAndLand(a, "t2");
+    expect(await stop(a)).toBe(nudgeLine("t2", "t3"));
+    await a.hook("prompt", { text: "no, leave it" });
+    expect(await stop(a)).toBeNull();
+    // Later in a turn a repeat looks just like the next Stop, so it hears nothing.
+    await claimAndLand(a, "t3");
+    await cmd(a, "task_import", { tasks: [task("t4")], approve: true });
+    expect(await stop(a, "true")).toBe(nudgeLine("t3", "t4"));
+    expect(await stop(a, "true")).toBeNull();
+    expect(a.agent.idle).toBe(true);
+  });
+
+  it("doesn't carry over into another conversation, or to another agent", async () => {
+    await seed(task("t1"), task("t2"), task("t3"));
+    await claimAndLand(a, "t1");
+    a.session = "s-cleared";
+    await a.hook("session_start", { source: "clear" });
+    await a.hook("prompt", { text: "something else entirely" });
+    expect(await stop(a)).toBeNull();
+    await claimAndLand(a, "t2");
+    a.session = "s-fork";
+    await a.hook("session_start", { source: "fork" });
+    await a.hook("prompt", { text: "and this" });
+    expect(await stop(a)).toBeNull();
+  });
+
   it("starts a turn of its own: the person's say-so ends there", async () => {
     await seed(task("t1"), task("t2"));
     await a.hook("prompt", { text: "/crewlatch:say landing t1 now" });
@@ -244,6 +338,17 @@ describe("what only a person may start", () => {
       "npx crewlatch invite --admin",
       "crewlatch tasks check && crewlatch tasks import",
       "node packages/crewlatch/dist/cli.js tasks cancel t1",
+      // On Windows, in PowerShell and in Git Bash.
+      '& "C:\\Users\\Jo\\plugin\\bin\\crewlatch.cmd" pause',
+      '"C:\\Program Files\\p\\bin\\crewlatch.cmd" pause',
+      "C:\\plugin\\bin\\crewlatch.cmd pause",
+      ".\\bin\\crewlatch.cmd pause",
+      'pwsh -NoProfile -c "crewlatch pause"',
+      'powershell.exe -Command "crewlatch pause"',
+      'cmd /c "crewlatch pause"',
+      // Another Claude, told that a person typed it.
+      'claude -p "/crewlatch:tasks import --approve"',
+      "/usr/local/bin/claude --model haiku -p '/crewlatch:pause'",
     ]) {
       const why = await bash(line);
       expect(why, line).toMatch(/your user/);
@@ -253,6 +358,8 @@ describe("what only a person may start", () => {
       "crewlatch tasks",
       "crewlatch tasks check",
       "crewlatch tasks export",
+      "crewlatch invite --help",
+      "claude -p 'what does /crewlatch:pause do?'",
       "crewlatch doctor --stats",
       "git commit -m 'crewlatch tasks import'",
       "echo run crewlatch tasks import",

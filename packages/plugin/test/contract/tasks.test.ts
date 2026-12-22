@@ -119,6 +119,7 @@ const worker = (
   let step = 0;
   let id = "";
   let claimed = 0;
+  let asked = 0;
   const steps: Array<(b: Body) => Block | Promise<Block>> = [
     () => ({ tool: `${TOOLS}claim_task`, input: {} }),
     (b) => {
@@ -147,6 +148,10 @@ const worker = (
     },
   ];
   return async (b) => {
+    // If the nudges never ended, neither would this: Claude Code stops by itself after a few
+    // of them without a tool call (F66).
+    asked += 1;
+    if (asked > 100) return [{ text: "ok" }];
     // After a turn's last words, only the nudge starts it over.
     if (step === steps.length) {
       if (!news(b).includes(NUDGE)) return [{ text: "ok" }];
@@ -167,8 +172,8 @@ describe.concurrent("tasks in the real Claude Code", () => {
     //       └─ right ─┘
     const TASKS = [
       task("base", [], { priority: 3 }),
-      task("left", ["base"], { priority: 2 }),
-      task("right", ["base"]),
+      task("left", ["base"]),
+      task("right", ["base"], { priority: 2 }), // so that the order of ids isn't what decides
       task("join", ["left", "right"]),
       task("solo"),
       task("after", ["solo"]),
@@ -177,7 +182,7 @@ describe.concurrent("tasks in the real Claude Code", () => {
     const w = await room.watch();
     const statusOf = (id: string): string | undefined => w.state().tasks[id]?.status;
     // The session's second task takes long: the teammates finish all they can meanwhile.
-    const others = () => ["right", "solo", "after"].every((id) => statusOf(id) === "merged");
+    const others = () => ["left", "solo", "after"].every((id) => statusOf(id) === "merged");
     const s = await side(room, (me) =>
       worker(me, w, {
         beforeSubmit: async (_, nth) => nth === 2 && (await until(others, 30_000, 20)),
@@ -249,14 +254,14 @@ describe.concurrent("tasks in the real Claude Code", () => {
       expect(by.size).toBe(6);
       const ada = agentOfAda(w);
       const mine = [...by].filter(([, who]) => who === ada).map(([id]) => id);
-      expect(mine).toEqual(["base", "left", "join"]); // `join` had to wait for two of them
+      expect(mine).toEqual(["base", "right", "join"]); // `join` had to wait for two of them
       expect(new Set(by.values()).size).toBe(3); // everybody took part
 
       // The nudge is what made it go on, twice, and nothing was said when nothing was left.
       const nudges = s.stub.requests.map(news).filter((n) => n.includes(NUDGE));
       expect(nudges.length).toBe(2);
-      expect(nudges[0]).toContain("base is merged, and left is ready.");
-      expect(nudges[1]).toContain("left is merged, and join is ready.");
+      expect(nudges[0]).toContain("base is merged, and right is ready.");
+      expect(nudges[1]).toContain("right is merged, and join is ready.");
 
       // Each branch that was made for it holds the work it builds on.
       const holds = (id: string, d: string) =>
