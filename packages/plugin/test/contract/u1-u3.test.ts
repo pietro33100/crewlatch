@@ -3,19 +3,18 @@
 // U3: the server's parent process is the one hooks know as CLAUDE_PID.
 import { afterAll, describe, expect, it } from "vitest";
 import { probeHooks } from "../../../cli/src/probe/probe.js";
-import { options } from "../support/claude.js";
+import { options, VERSION } from "../support/claude.js";
 import { brokenPlugin, removeBrokenPlugins } from "../support/plugins.js";
-import { recordPass } from "../support/record.js";
+import "../support/record.js";
 
 afterAll(removeBrokenPlugins);
 
 describe.concurrent("U1 and U3", () => {
-  it("hold on this Claude Code", async () => {
+  it("hold on this Claude Code", async ({ task }) => {
+    task.meta.proves = { version: VERSION, what: ["u1", "u3"] };
     const r = await probeHooks(options());
     expect(r.u1).toMatchObject({ result: "pass" });
     expect(r.u3).toMatchObject({ result: "pass" });
-    recordPass("u1");
-    recordPass("u3");
   });
 
   it("have a fallback for U1: with _hook listed, hooks still work", async () => {

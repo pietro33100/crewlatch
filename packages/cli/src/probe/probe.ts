@@ -49,6 +49,8 @@ const filed = (sb: Sandbox): { hook: number[]; server: number[] } => {
 const match = (f: { hook: number[]; server: number[] }): boolean =>
   f.hook.some((p) => f.server.includes(p));
 
+/** `_hook` as Claude Code would name it to the model. */
+const HOOK_TOOL = "mcp__plugin_crewlatch_crewlatch___hook";
 const FORCE_PUSH = "git push --force origin main";
 
 /** U1 and U3, from one non-interactive run that tries a force push our hook must deny. */
@@ -95,10 +97,15 @@ const judgeHook = (
   afterTool: Body | undefined,
   at: { hook: number[]; server: number[] },
 ): Outcome => {
-  const listed = requests.some((b) => b.tools?.some((t) => t.name.includes("_hook")) === true);
+  // Anywhere in the request: Claude Code offers most MCP tools by name in a
+  // system message ("deferred tools"), not in `tools`.
+  const listed = requests.some((b) => JSON.stringify(b).includes(HOOK_TOOL));
   const denied = has(afterTool, pushReason("force", "hack/main"));
   if (denied && listed && o.listHook !== true) {
     return fail("the hidden _hook tool is being shown to the model");
+  }
+  if (denied && !listed && o.listHook === true) {
+    return fail("_hook should be listed openly now, but isn't");
   }
   if (denied) return pass("a hook reached Crewlatch, and its deny stopped the tool call");
   if (at.server.length === 0 && at.hook.length === 0) return fail("the plugin didn't load at all");

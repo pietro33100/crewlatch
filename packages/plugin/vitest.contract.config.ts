@@ -4,9 +4,12 @@
 // installed these tests fail; they never skip.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { Recorder } from "./test/support/record.ts";
+
+const PLUGIN = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig({
-  root: fileURLToPath(new URL(".", import.meta.url)),
+  root: PLUGIN,
   resolve: {
     alias: { "@crewlatch/core": fileURLToPath(new URL("../core/src/index.ts", import.meta.url)) },
   },
@@ -17,5 +20,6 @@ export default defineConfig({
     testTimeout: 90_000,
     hookTimeout: 90_000,
     maxWorkers: 4,
+    reporters: ["default", new Recorder(PLUGIN)],
   },
 });

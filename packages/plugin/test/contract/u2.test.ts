@@ -8,21 +8,23 @@ import { afterAll, describe, expect, it } from "vitest";
 import { probeResume } from "../../../cli/src/probe/probe.js";
 import { Sandbox } from "../../../cli/src/probe/sandbox.js";
 import { startStub } from "../../../cli/src/probe/stub.js";
-import { CLAUDE, INTERACTIVE, options } from "../support/claude.js";
+import { CLAUDE, INTERACTIVE, options, VERSION } from "../support/claude.js";
 import { brokenPlugin, PLUGIN, removeBrokenPlugins } from "../support/plugins.js";
-import { recordPass } from "../support/record.js";
+import "../support/record.js";
 
 afterAll(removeBrokenPlugins);
 
 // The one platform limit, stated and not hidden: doctor says NOT CHECKED there.
 describe.runIf(INTERACTIVE).concurrent("U2", () => {
-  it("holds: the resumed session reaches the same server, and its context the next request", async () => {
+  it("holds: the resumed session reaches the same server, and its context the next request", async ({
+    task,
+  }) => {
+    task.meta.proves = { version: VERSION, what: ["u2"] };
     const r = await probeResume(options());
     expect(r).toMatchObject({
       result: "pass",
       evidence: { heard: true, resumed: true, sameServer: true, contextGiven: true },
     });
-    recordPass("u2");
   });
 
   it("can fail: without that hook, the check says so", async () => {

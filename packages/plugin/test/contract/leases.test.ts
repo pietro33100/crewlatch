@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: Apache-2.0
+// The point of Phase 3, in the real Claude Code with a real relay: a leased
+// file can't be edited, ordinary work costs no context, and if our server
+// dies the edits go on and Claude is told within one turn (A11).
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { Sandbox, until } from "../../../cli/src/probe/sandbox.js";
+import { type Body, type Script, type Stub, startStub } from "../../../cli/src/probe/stub.js";
+import { LINES } from "../../../local/src/shim.js";
+import { CLAUDE, INTERACTIVE } from "../support/claude.js";
+import { PLUGIN } from "../support/plugins.js";
+import { makeRoom, type TestRoom } from "../support/room.js";
+
+const ACCEPT = ["--permission-mode", "acceptEdits"];
+interface World {
+  sb: Sandbox;
+  stub: Stub;
+  room: TestRoom;
+}
+const world = async (
+  script: (w: World) => Script,
+  use: (w: World) => Promise<void>,
+): Promise<void> => {
+  const w = {} as World;
+  w.room = await makeRoom();
+  let answer: Script = () => [{ text: "ok" }];
+  w.stub = await startStub((b, n) => answer(b, n));
+  w.sb = new Sandbox(CLAUDE, PLUGIN, w.stub, process.env, w.room);
+  answer = script(w);
+  try {
+    await use(w);
+  } finally {
+    await w.stub.close();
+    w.sb.remove();
+    w.room.close();
+  }
+};
+const write = (w: World, path: string) => ({
+  tool: "Write",
+  input: { file_path: join(w.sb.proj, path), content: "mine\n" },
+});
+const texts = (b: Body | undefined): string => JSON.stringify(b?.messages ?? []);
+const count = (s: string, part: string): number => s.split(part).length - 1;
+
+describe.concurrent("in the real Claude Code", () => {
+  it("denies an edit of a file a teammate holds, and names them", async () => {
+    await world(
+      (w) => (_, n) => (n === 0 ? [write(w, "src/held.ts")] : [{ text: "blocked, so I stopped" }]),
+      async (w) => {
+        const bo = await w.room.teammate(["src/**"]);
+        await w.sb.print([...ACCEPT, "edit it"]);
+        expect(texts(w.stub.requests[1])).toContain(
+          `src/held.ts is leased by ${bo.name} (Bo) until`,
+        );
+        expect(existsSync(join(w.sb.proj, "src/held.ts"))).toBe(false);
+      },
+    );
+  });
+
+  it("leases free files silently: the hooks add nothing to the conversation", async () => {
+    await world(
+      (w) => (_, n) =>
+        n < 3 ? [write(w, ["src/a.ts", "src/b.ts", "src/c.ts"][n] ?? "")] : [{ text: "done" }],
+      async (w) => {
+        await w.sb.print([...ACCEPT, "edit three files"]);
+        expect(readFileSync(join(w.sb.proj, "src/c.ts"), "utf8")).toBe("mine\n");
+        // Who and where we are, once, before the first turn.
+        const all = w.stub.requests.at(-1)?.messages ?? [];
+        const turn = all.findIndex((m) => (m as { role?: string }).role === "assistant");
+        expect(turn).toBeGreaterThan(0);
+        expect(count(JSON.stringify(all.slice(0, turn)), "[crewlatch")).toBe(1);
+        // After that, three edits and their results, and not a word from any hook.
+        const rest = all.slice(turn) as Array<{ content: Array<{ type: string }> }>;
+        expect(rest.flatMap((m) => m.content.map((c) => c.type))).toEqual([
+          "tool_use",
+          "tool_result",
+          "tool_use",
+          "tool_result",
+          "tool_use",
+          "tool_result",
+        ]);
+        expect(JSON.stringify(rest)).not.toMatch(/crewlatch\]|hook|lease/i);
+        const bo = await w.room.teammate(["elsewhere/**"]);
+        const taken = await bo.client.cmd("lease_acquire", {
+          patterns: ["src/b.ts"],
+          mode: "exclusive",
+        });
+        expect(taken).toMatchObject({ kind: "err", code: "conflict" });
+      },
+    );
+  });
+
+  it.runIf(INTERACTIVE)("goes on without our server, and says so within one turn", async () => {
+    let killed = false;
+    let wrote = false;
+    await world(
+      (w) => () => {
+        if (!killed || wrote) return [{ text: "ok" }];
+        wrote = true;
+        return [write(w, "src/after.ts")];
+      },
+      async (w) => {
+        const s = w.sb.interactive(ACCEPT);
+        try {
+          const run = () => w.sb.data.runs()[0];
+          expect(await s.open(() => run() !== undefined)).toBe(true);
+          expect(await s.say("hello", () => w.stub.requests.length > 0)).toBe(true);
+          await until(() => run()?.session != null, 5_000);
+          process.kill(run()?.pid ?? 0, "SIGKILL");
+          killed = true;
+          expect(await s.say("edit it", () => wrote)).toBe(true);
+          const path = join(w.sb.proj, "src/after.ts");
+          expect(await until(() => existsSync(path), 10_000)).toBe(true);
+          // No new prompt from the user: the waiter wakes Claude by itself.
+          const told = (): boolean => texts(w.stub.requests.at(-1)).includes(LINES.dead);
+          expect(await until(told, 10_000)).toBe(true);
+        } finally {
+          await s.quit();
+        }
+      },
+    );
+  });
+});
