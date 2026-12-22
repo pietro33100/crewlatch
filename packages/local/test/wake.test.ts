@@ -195,6 +195,8 @@ describe("who a prompt comes from (F55)", () => {
   it.each([
     ["fix the login", "person"],
     ["<div> is broken, see below", "person"],
+    ["<my-button> does nothing when I click it", "person"],
+    ["<some-new-event id='1'>\nhello</some-new-event>", "machine"],
     ["/crewlatch:say hi", "person"],
     ["<command-name>/clear</command-name>", "person"],
     ["<bash-input>ls</bash-input>", "person"],

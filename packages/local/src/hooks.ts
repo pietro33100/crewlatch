@@ -24,7 +24,7 @@ const start = s.transform((t) => t.slice(0, 1_000));
 const HookInputSchema = z.discriminatedUnion("event", [
   z.object({ event: z.literal("session_start"), source: s, session: s, cwd: s }),
   z.object({ event: z.literal("pre_edit"), path: s, nb: s, id: s, session: s, cwd: s, agent: s }),
-  z.object({ event: z.literal("post_edit"), path: s, nb: s, id: s, session: s, cwd: s }),
+  z.object({ event: z.literal("post_edit"), path: s, nb: s, id: s, session: s, cwd: s, agent: s }),
   z.object({ event: z.literal("pre_bash"), cmd: s, session: s, cwd: s, agent: s }),
   // `first` is the batch's first tool call, which tells a repeated call from a new one.
   z.object({ event: z.literal("post_batch"), first: s, session: s, agent: s }),
@@ -192,6 +192,7 @@ export class Hooks {
     this.waker.prompt(by);
     this.agent.turn = { prompted: by === "person", sent: 0 };
     this.saying = SAYING.test(i.text);
+    this.agent.mail.speaking = this.saying;
     const parts: string[] = [];
     if (this.agent.shownFor !== i.session) {
       const l = this.agent.data.readLaunch(this.agent.claudePid);

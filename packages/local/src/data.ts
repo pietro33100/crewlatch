@@ -54,7 +54,11 @@ const ContextSchema = z.object({ text: z.string().max(2_000), at: z.number() });
 export type SavedContext = z.output<typeof ContextSchema>;
 const Seqs = z.array(z.number().int().nonnegative()).max(2_000);
 /** Which messages an agent has heard and read (mailbox.ts). Numbers only, no text. */
-const MailSchema = z.object({ floor: z.number().int().nonnegative(), done: Seqs, unread: Seqs });
+const MailSchema = z.object({
+  floor: z.number().int().nonnegative(),
+  waiting: Seqs,
+  unread: Seqs,
+});
 export type MailMarks = z.output<typeof MailSchema>;
 const StateSchema = z.object({
   state: z.record(z.string(), z.unknown()),

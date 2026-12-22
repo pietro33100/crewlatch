@@ -80,6 +80,7 @@
             "tool": "_hook",
             "input": {
               "event": "post_edit",
+              "agent": "${agent_id}",
               "path": "${tool_input.file_path}",
               "nb": "${tool_input.notebook_path}",
               "id": "${tool_use_id}",

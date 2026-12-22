@@ -240,6 +240,56 @@ describe("once the relay is back", () => {
   }, 20_000);
 });
 
+describe("open rooms", () => {
+  it("don't call an edit checked while the relay is away", async () => {
+    w = await World.create({ edit_policy: "open" });
+    const a = await w.online("s-a");
+    const lines = [...w.hub.sockets];
+    const bo = await w.online("s-bo", { cwd: await w.clone("Bo") });
+    expect(await edit(a, "src/x.ts")).toMatchObject({ reason: null, told: null });
+    expect(a.agent.unchecked).toBe(0);
+    w.hub.down = true;
+    for (const s of lines) if (!s.done) s.cut();
+    await bo.agent.cmd("lease_acquire", { patterns: ["src/x.ts"], mode: "exclusive" });
+    expect((await edit(a, "src/x.ts")).told).toContain(
+      "src/x.ts was edited before its lease could be checked (the relay can't be reached)",
+    );
+    expect(a.agent.unchecked).toBe(1);
+    w.hub.down = false;
+    for (let i = 0; i < 400 && !a.agent.online; i++) await pause(50);
+    await w.hub.settle();
+    expect(contextOf(await a.hook("prompt", { text: "go on" }))).toContain("(Bo) holds it until ");
+  }, 20_000);
+});
+
+describe("who hears about an unchecked file", () => {
+  it("is each one that edits it, and nobody twice", async () => {
+    w = await World.create();
+    const a = await w.online("s-a");
+    w.hub.last().stalled = true;
+    const by = async (agent: string) => {
+      const i = { path: join(w.root, "src/a.ts"), id: `toolu_${++ids}`, cwd: w.root, agent };
+      await a.hooks.handle({ event: "pre_edit", session: "s-a", ...i });
+      return contextOf(await a.hooks.handle({ event: "post_edit", session: "s-a", ...i }));
+    };
+    expect(await by("sub-1")).toContain("src/a.ts was edited before");
+    expect(await by("sub-1")).toBeNull();
+    expect(await by("")).toContain("src/a.ts was edited before");
+    expect(await by("")).toBeNull();
+  });
+
+  it("starts over with another agent", async () => {
+    w = await World.create();
+    const a = await w.online("s-a");
+    w.hub.last().stalled = true;
+    expect((await edit(a, "src/a.ts")).told).toContain("src/a.ts was edited before");
+    a.session = "s-fork";
+    await a.hook("session_start", { source: "fork" });
+    w.hub.last().stalled = true;
+    expect((await edit(a, "src/a.ts")).told).toContain("src/a.ts was edited before");
+  });
+});
+
 describe("strict rooms", () => {
   it("says a lease is needed if the refusal never arrived", async () => {
     w = await World.create({ edit_policy: "strict" });

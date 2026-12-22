@@ -13,7 +13,7 @@ import {
 } from "@crewlatch/core";
 import { z } from "zod";
 import type { LocalAgent } from "./agent.js";
-import { PEER_LABEL } from "./peer.js";
+import { PEER_LABEL, peerText } from "./peer.js";
 import { clean, clockTime, safeName, tasksOf } from "./render.js";
 import { type Ask, cap, problem, refused, say, type ToolResult } from "./results.js";
 import { contract, inbox, send } from "./talk.js";
@@ -163,9 +163,9 @@ const claim = async (agent: LocalAgent, ask: Ask, i: Input<"claim_task">): Promi
   if (t !== undefined) {
     lines.push(PEER_LABEL);
     if (t.touches.length > 0) lines.push(`Leased for you: ${paths(t.touches)}.`);
-    lines.push(`Title: ${clean(t.title, 200)}`, `Goal: ${clean(t.goal, 1000)}`);
-    lines.push(`Done when: ${clean(t.done_when, 1000)}`);
-    if (t.notes !== null) lines.push(`Notes: ${clean(t.notes, 1000)}`);
+    lines.push(`Title: ${peerText(t.title, 200)}`, `Goal: ${peerText(t.goal, 1000)}`);
+    lines.push(`Done when: ${peerText(t.done_when, 1000)}`);
+    if (t.notes !== null) lines.push(`Notes: ${peerText(t.notes, 1000)}`);
   }
   return say(lines.join("\n"));
 };
@@ -183,7 +183,7 @@ const taskSoon = async (
   }
 };
 
-const paths = (ps: readonly string[], max = 600): string => clean(ps.join(", "), max);
+const paths = (ps: readonly string[], max = 600): string => peerText(ps.join(", "), max);
 
 // -------------------------------------------------------------- task_update
 
@@ -335,7 +335,7 @@ const tasks = (
   const line = (t: RoomState["tasks"][string]): string => {
     const q = st.slot.queue.indexOf(t.id);
     const who = t.claimant === null ? "" : `, ${t.claimant === me ? "you" : nameOf(t.claimant)}`;
-    return `- ${safeName(t.id, 64)} [${t.status}${q < 0 ? "" : ` #${q + 1}`}, ${PRIORITY[t.priority] ?? "low"} priority, size ${t.size}${who}] ${clean(t.title, 100)}`;
+    return `- ${safeName(t.id, 64)} [${t.status}${q < 0 ? "" : ` #${q + 1}`}, ${PRIORITY[t.priority] ?? "low"} priority, size ${t.size}${who}] ${peerText(t.title, 100)}`;
   };
   if (full) {
     const all = Object.values(st.tasks).sort((a, b) => (a.id < b.id ? -1 : 1));

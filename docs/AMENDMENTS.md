@@ -159,12 +159,15 @@ Each item's decision is recorded under its heading.
 | Wait for the relay to grant a lease | 0.3 s | up to 1.5 s; after one timeout, 0.3 s until the relay answers again |
 
 - **Unchecked edits are named.** A PostToolUse hook on the edit tools compares each finished edit with its check, by `tool_use_id` (F52). That also catches an answer that Claude Code dropped. Claude gets one line naming the file: it isn't known who holds it, so check again; or somebody holds it, until when, so stop; or the check passed late, and nothing needs doing. Each file is named once until it has been checked. After a reconnection our process checks those files again, and speaks up only about conflicts.
-- **They are counted**, by reason, in `room_status` and in `crewlatch doctor --stats`.
+- **They are counted**, by reason, in `room_status` and in `crewlatch doctor --stats`. The count is of checks that weren't made in time, so it includes an edit that the user then refused.
+- **In `open` rooms too:** while the relay can't be reached, a file that looks free counts as unchecked. A subagent and the main conversation are each told once.
 - **Cost:** ordinary edits still take milliseconds, plus about 4 ms for the new hook. If our process hangs, an edit waits 5 s before it goes on, and then up to 2 s for each of the two hooks after it. If our process has crashed, nothing waits: Claude Code skips the hooks (F7).
 
 ## A18. What the spec leaves open about messages (§8 tools and delivery, §3 loop guards)
 - **Decision (2026-12-22): approved with the Phase 4 plan.** Built in Phase 4 (ADR 0012).
-- **`send` has an optional `reply_to`.** Without it, a message to an agent goes on in the thread the two are in, so a conversation can't outrun its limit by starting over.
+- **`send` has an optional `reply_to`.** Without it, a message goes on in the thread the two sides are in, however they address each other: by agent, person, task or path. So a conversation can't outrun its limit by starting over. Messages to `all` don't count as a conversation.
+- **Whom a `task:` or `path:` address means is settled when the message is sent.** They hear it even if they have given the file or the task up since, and whoever holds it later doesn't.
+- **A person's next session gets what their last one never showed**, and what was written to them while they had none open. A new session is a new agent (ADR 0006), so those messages would otherwise be lost.
 - **An agent can't send `urgent` to `all`.** Only a person can wake everyone.
 - **Loop guards.** Core enforces the first two for every relay, and the local process checks first:
   1. Per sender, at most 3 messages in 10 s and 6 a minute, and not the same text to the same recipient within 60 s. These hold for people too.

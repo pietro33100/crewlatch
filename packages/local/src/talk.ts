@@ -4,6 +4,7 @@
 // refusal is quick and costs the relay nothing.
 import {
   type Contract,
+  holdersOf,
   type Message,
   own,
   type RoomState,
@@ -115,6 +116,7 @@ export const send = async (agent: LocalAgent, ask: Ask, i: Input<"send">): Promi
     at: now,
     from: { member_id: s.agents[me]?.member_id ?? "", agent_id: me },
     to,
+    reached: holdersOf(s, to, me, now),
     type: i.type,
     text: i.text,
     refs: {
@@ -248,7 +250,7 @@ export const contract = async (
       .map((x) => safeName(x.name, 100))
       .sort();
     const all =
-      names.length === 0 ? "None are" : `Published: ${clean(names.join(", "), 600)}. None is`;
+      names.length === 0 ? "None are" : `Published: ${peerText(names.join(", "), 600)}. None is`;
     return problem(`${all} published under that name.`);
   }
   if (i.action === "subscribe") {

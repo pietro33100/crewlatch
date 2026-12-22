@@ -11,11 +11,14 @@ export const BUDGET = { deny: 200, event: 300, context: 600, digest: 800 } as co
 
 // Control, line-separator and bidirectional-override characters.
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
+/** Others that show as nothing, such as variation selectors and fillers. */
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}+/gu;
 
 /** One line of at most `max` characters, with nothing invisible in it. */
 export const clean = (s: string, max: number): string => {
-  const one = s.replace(UNPRINTABLE, " ").replace(/ {2,}/g, " ").trim();
-  return one.length <= max ? one : `${one.slice(0, max - 1)}…`;
+  const one = s.replace(UNPRINTABLE, " ").replace(INVISIBLE, "").replace(/ {2,}/g, " ").trim();
+  if (one.length <= max) return one;
+  return `${one.slice(0, max - 1).replace(/[\ud800-\udbff]$/, "")}…`; // not half an emoji
 };
 
 export const midTruncate = (s: string, max: number): string => {

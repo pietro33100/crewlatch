@@ -136,7 +136,7 @@ export class LocalAgent {
     this.mail = new Mailbox(
       this.cache,
       () => this.agentId,
-      () => this.repoData,
+      () => (this.replaced ? null : this.repoData),
     );
     this.repo = loadRepo(o.cwd);
     this.openData();
@@ -165,6 +165,10 @@ export class LocalAgent {
   get stopped(): string | null {
     if (this.status.kind !== "stopped") return null;
     return STOPPED[this.status.reason] ?? "The connection to the relay is closed.";
+  }
+  /** Another process speaks for this agent now, and keeps what is on file about it. */
+  private get replaced(): boolean {
+    return this.status.kind === "stopped" && this.status.reason === "replaced";
   }
   get recentPaths(): readonly string[] {
     return this.recent;
@@ -329,7 +333,7 @@ export class LocalAgent {
     if (this.agentId !== null && this.session !== null) {
       this.repoData?.remember(this.session, this.agentId, this.now());
     }
-    this.mail.open();
+    this.mail.sort();
     this.scheduleRenewal();
     this.saveSoon();
     this.wake(true);
@@ -343,6 +347,7 @@ export class LocalAgent {
       if (e.type !== "lease_acquired" || e.payload.lease.holder !== this.agentId) continue;
       for (const p of e.payload.lease.patterns) this.acquiring.delete(p);
     }
+    this.mail.sort();
     this.saveSoon();
     this.onNews();
   }
@@ -561,7 +566,7 @@ export class LocalAgent {
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
     const s = this.cache.state;
-    if (s === null || !this.cache.live || this.repoData === null) return;
+    if (s === null || !this.cache.live || this.repoData === null || this.replaced) return;
     const at = this.now();
     this.repoData.writeState(s, this.cache.offset);
     this.repoData.writeContext(null, { text: contextText(s, null, this.cache.now()), at });

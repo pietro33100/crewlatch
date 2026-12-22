@@ -351,21 +351,25 @@ const guardSwitch = (
   return to === from ? null : { kind: "warn", leaving: from };
 };
 
-/** What may stand before the CLI's own file name. */
-const RUNNERS = /^(?:node|npx|pnpx|bunx?|deno|tsx|sh|bash|zsh|dash|cmd|pwsh|powershell)$/;
-const CLI = /(?:^|[/\\])crewlatch(?:\.(?:cmd|js|mjs|ps1))?$|crewlatch.*[/\\]cli\.js$/i;
+const CLI = /(?:^|[/\\])crewlatch(?:\.(?:cmd|js|mjs|ps1))?(?:@[\w.-]+)?$|crewlatch.*[/\\]cli\.js$/i;
+/** Commands that only mention it. Anything else with the CLI among its words may run it. */
+const TALK_ABOUT = /^(?:echo|printf|git|gh|grep|egrep|rg|man|which|type)$/;
 
 /**
  * Whether the line runs `crewlatch say`, which speaks as the person, past the
  * limits on agents. An agent may not run it by itself.
  */
 export const speaksForPerson = (line: string): boolean =>
+  /crewlatch/i.test(line) &&
   splitCommands(line).some((step) => {
     if (typeof step === "string") return false;
     const words = unwrap(step);
     const program = /[^/\\]*$/.exec(words[0] ?? "")?.[0].replace(/\.exe$/i, "") ?? "";
-    const i = words.findIndex((w) => CLI.test(w));
-    return words[i + 1] === "say" && (i === 0 || (i > 0 && RUNNERS.test(program)));
+    if (TALK_ABOUT.test(program)) return false;
+    // A name only the shell knows, or our script by its bare name, in a line that mentions us.
+    const maybe = (w: string, i: number): boolean =>
+      CLI.test(w) || (i === 0 && w.includes("$")) || /^(?:\.[/\\])?cli\.js$/.test(w);
+    return words.some((w, i) => words[i + 1] === "say" && maybe(w, i));
   });
 
 /** More directory changes than this in one line are not followed. */

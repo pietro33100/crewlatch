@@ -39,6 +39,8 @@ export interface EditInput {
   /** Claude Code's id for the tool call: the same before and after the edit (F52). */
   id: string;
   cwd: string;
+  /** The subagent that makes the edit, or "" for the main conversation. */
+  agent: string;
 }
 
 type Blocked = Extract<EditCheck, { kind: "blocked" }>;
@@ -63,8 +65,8 @@ interface Check {
 
 export class EditGate {
   private readonly checks = new Map<string, Check>();
-  /** Files edited unchecked and not checked since. Claude has been told about each. */
-  private readonly unsure = new Set<string>();
+  /** Files edited unchecked and not checked since, and who has been told: subagents and Claude. */
+  private readonly unsure = new Map<string, Set<string>>();
   /** The session whose first edit has had its wait for the room, and until when. */
   private look: { session: string | null; until: number } | null = null;
   private rechecking = false;
@@ -151,7 +153,7 @@ export class EditGate {
       c = { done, answered: true, counted: false, after: null };
       this.remember(i.id, c);
     }
-    c.after ??= this.speak(path, c);
+    c.after ??= this.speak(path, c, i.agent);
     const out = await c.after;
     if (signal?.aborted === true && "hookSpecificOutput" in out) {
       const said = out.hookSpecificOutput;
@@ -162,7 +164,7 @@ export class EditGate {
     return out;
   }
 
-  private async speak(path: string, c: Check): Promise<HookOutput> {
+  private async speak(path: string, c: Check, who: string): Promise<HookOutput> {
     const until = performance.now() + AFTER_MS;
     let v = await Promise.race([c.done, pause(LATE_MS)]);
     if (v !== null && v.kind !== "unknown" && c.answered) return nothing();
@@ -172,14 +174,15 @@ export class EditGate {
       const left = until - performance.now();
       v = await this.check(path, this.agent.slow > 1 ? Math.min(left, SLOW_LEASE_MS) : left);
     }
-    const line = this.line(path, v, why);
+    const line = this.line(path, v, why, who);
     return line === null ? nothing() : tell("PostToolUse", line);
   }
 
-  private line(path: string, v: Verdict, why: UncheckedWhy): string | null {
+  private line(path: string, v: Verdict, why: UncheckedWhy, who: string): string | null {
     if (v.kind === "unknown") {
-      if (this.unsure.has(path)) return null; // told, and still true
-      this.unsure.add(path);
+      const told = this.unsure.get(path) ?? new Set();
+      if (told.has(who)) return null; // and it is still true
+      this.unsure.set(path, told.add(who));
       return uncheckedLine(path, why);
     }
     this.unsure.delete(path);
@@ -198,7 +201,7 @@ export class EditGate {
     this.rechecking = true;
     const me = this.agent.agentId;
     try {
-      for (const path of [...this.unsure]) {
+      for (const path of [...this.unsure.keys()]) {
         const v = await this.check(path, PATIENT_MS);
         if (this.agent.agentId !== me || !this.unsure.has(path)) continue;
         if (v.kind === "unknown") continue;
@@ -232,8 +235,12 @@ export class EditGate {
     if (c.kind === "blocked") return { kind: "held", by: c };
     if (c.kind === "mine") agent.touch(path, c.lease.id);
     if (c.kind === "invalid") return { kind: "unleasable" };
-    if (c.kind !== "free" || c.policy === "open") return { kind: "ok" };
+    if (c.kind !== "free") return { kind: "ok" };
     if (c.policy === "strict") return { kind: "strict" };
+    // Free as far as we know, which is worth something only while the relay tells us.
+    if (c.policy === "open") {
+      return agent.online ? { kind: "ok" } : { kind: "unknown", why: this.noRelay() };
+    }
     if (odd) return { kind: "unleasable" };
     const got = await agent.autoLease(path, ms);
     if (got === "held") {

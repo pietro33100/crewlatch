@@ -17,14 +17,17 @@ const LATE_MS = 5_000;
 
 export type PromptedBy = "person" | "wake" | "machine";
 
+/** The start of a prompt that Claude Code itself wrote: a wake, a subagent or a session reporting. */
+const MACHINE =
+  /^\s*<(?:(?:task-notification|agent-message|teammate-message|cross-session-message|system-reminder)[\s>]|(?!command-|local-command|bash-)[a-z]+(?:-[a-z]+)+(?:\s[^<>]*)?>\s*\n)/;
+
 /**
- * Who a prompt comes from. Claude Code's own prompts (a wake, a subagent
- * reporting back, another session) are wrapped in a hyphenated tag. A command
- * that a person typed is too, under names of its own.
+ * Who a prompt comes from. Claude Code wraps its own in a hyphenated tag, on a
+ * line of its own. A command that a person typed is wrapped too, under other names.
  */
 export const promptedBy = (text: string): PromptedBy => {
   if (text.trim() === "") return "machine"; // nothing says that it was a person
-  if (!/^\s*<(?!command-|local-command|bash-)[a-z]+(?:-[a-z]+)+[\s>]/.test(text)) return "person";
+  if (!MACHINE.test(text)) return "person";
   return text.includes(WAKE_LINE) ? "wake" : "machine";
 };
 

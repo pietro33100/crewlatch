@@ -73,7 +73,7 @@ Every `mcp_tool` hook uses `server: "plugin:crewlatch:crewlatch"` and `tool: "_h
 | SessionStart | `clear\|compact\|resume\|fork` | mcp_tool | `{event:"session_start", source:"${source}", session:"${session_id}", cwd:"${cwd}"}` | 2 s | Identity rules (§6), then ≤ 600 chars. Skipped by Claude Code at launch (F8), so `fork` here is `/branch`. |
 | PreToolUse | `Edit\|Write\|NotebookEdit` | mcp_tool | `{event:"pre_edit", path:"${tool_input.file_path}", nb:"${tool_input.notebook_path}", session:"${session_id}", cwd:"${cwd}"}`, plus `id:"${tool_use_id}"` and `agent:"${agent_id}"` | **5 s** | Lease gate (§5). Returns `{}` or a deny. (A17) |
 | PreToolUse | `Bash\|PowerShell` | mcp_tool | `{event:"pre_bash", cmd:"${tool_input.command}", session:"${session_id}", cwd:"${cwd}", agent:"${agent_id}"}` | 5 s | Git push guard (§8), and no `crewlatch say` unless the person started it (§7). Returns `{}`, a deny, or a warning via `additionalContext`. |
-| PostToolUse | `Edit\|Write\|NotebookEdit` | mcp_tool | as `pre_edit`, with `event:"post_edit"` and no `agent` | 2 s | Names the file if this edit wasn't checked first (§5), or `{}`. (A17) |
+| PostToolUse | `Edit\|Write\|NotebookEdit` | mcp_tool | as `pre_edit`, with `event:"post_edit"` | 2 s | Names the file if this edit wasn't checked first (§5), or `{}`. (A17) |
 | PostToolBatch | (none) | mcp_tool | `{event:"post_batch", first:"${tool_calls.0.tool_use_id}", session:"${session_id}", agent:"${agent_id}"}` | 2 s | Urgent relevant messages, ≤ 300 chars each and at most 3, or `{}`. Nothing for a subagent. (A5) |
 | UserPromptSubmit | (none) | mcp_tool | `{event:"prompt", text:"${prompt}", session:"${session_id}", cwd:"${cwd}"}` | 2 s | Digest ≤ 800 chars, or `{}`. The prompt's start tells a person's from our own wake (F55), and stays in this process. Marks the agent busy. The first prompt after a launch carries room context if the shim had no snapshot; if the relay was too slow for it, a later prompt does. Also fires on every wake (F23). |
 | Stop | (none) | mcp_tool | `{event:"stop", session:"${session_id}"}` | 2 s | Marks the agent idle and renews leases. The nudge for the next task comes in Phase 5, guarded by `stop_hook_active`. |
@@ -189,12 +189,12 @@ Steps 1–4 are cache-only. They are `core.checkEdit`, which the pre-commit guar
 - **`machine_label`** is chosen by the human at `join`, defaulting to `machine-<4 hex>`. It is never the hostname, since that usually contains the user's name. Absolute paths and usernames never leave the machine (§12).
 
 ## 7. Delivery
-- **Relevance**, as spec §8: an event is relevant if it is addressed to me, refs my claimed task, overlaps my leases, concerns a contract I subscribe to, or is a room-wide system event. It is computed in the front from the cache. The room's own messages count only by their address. (ADR 0012)
+- **Relevance**, as spec §8: an event is relevant if it is addressed to me, refs my claimed task, overlaps my leases, concerns a contract I subscribe to, or is a room-wide system event. It is decided in the front, once, when the event arrives. For a `task:` or `path:` address, who held it when the message was sent counts. The room's own messages count only by their address. (ADR 0012)
 - **Classes:**
   - Urgent and relevant: busy, inject at the next **PostToolBatch** (A5); idle, wake through the waiter and inject at the UserPromptSubmit the wake fires.
   - Normal and high, relevant: the next UserPromptSubmit digest, ≤ 800 chars, urgent first and then the newest, with "+N more: call inbox".
   - Everything else, low priority included: `inbox` and `room_status` only.
-  - Each event is injected at most once per agent, tracked by `seq`. What was cut short stays unread until `inbox` has shown it.
+  - Each event is injected at most once per agent, tracked by `seq`. What was cut short stays unread until `inbox` has shown it. A new session starts with what its person's earlier ones never showed.
   - Subagents get nothing: what they read doesn't reach the main conversation (F53).
 - **Idle wake (A4):**
   - The asyncRewake waiter: 24 ms to turn start in the spike (S-c), about 60 ms from sending the message to the model's request with the built plugin. The monitor fallback isn't built (A18).
