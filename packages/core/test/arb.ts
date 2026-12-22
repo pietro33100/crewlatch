@@ -170,8 +170,8 @@ export type Sym =
   | { k: "reorder"; member: string; seed: number }
   | { k: "cancel"; member: string; leased: boolean; task: number }
   | { k: "approve"; member: string; tasks: number[] }
-  /** One agent sending faster than it may (A18). */
-  | { k: "chatter"; agent: string; to: number }
+  /** One agent sending faster than it may (A18). A walk runs it as CHATTER steps, `nth` 0, 1, … */
+  | { k: "chatter"; agent: string; to: number; nth?: number }
   | {
       k: "send";
       agent: string;
@@ -479,9 +479,14 @@ export const setupRoom = (u: Universe): Room => {
   return room;
 };
 
+const CHATTER = 4;
+const spread = (sym: Sym): Sym[] =>
+  sym.k === "chatter" ? Array.from({ length: CHATTER }, (_, nth) => ({ ...sym, nth })) : [sym];
+
 /**
  * Runs a walk. `onStep` sees the room after every symbol (including advances),
- * so invariant checks can run on every intermediate state.
+ * so invariant checks can run on every intermediate state. A step is one
+ * command at most: the checks look only at the command that `step` points to.
  */
 export const runWalk = (
   u: Universe,
@@ -492,7 +497,7 @@ export const runWalk = (
   const room = setupRoom(u);
   const walk: WalkStep[] = [];
   const firstWalkStep = room.steps.length;
-  for (const sym of syms) {
+  for (const sym of syms.flatMap(spread)) {
     const before = room.steps.length;
     let original: number | undefined;
     exec(
@@ -506,6 +511,7 @@ export const runWalk = (
       opts.skipRetries ?? false,
     );
     const ran = room.steps.length > before;
+    if (room.steps.length > before + 1) throw new Error(`${sym.k} ran more than one command`);
     const w: WalkStep = { sym, step: ran ? room.steps.length - 1 : null };
     if (original !== undefined) w.original = original;
     walk.push(w);
@@ -703,9 +709,7 @@ const exec = (
     case "chatter": {
       const names = Object.values(room.state.agents).map((a) => `agent:${a.name}`);
       const to = ["all", ...names][sym.to % (names.length + 1)] as string;
-      for (let i = 0; i < 4; i++) {
-        room.as(sym.agent, "send", { to, type: "heads_up", text: `chatter ${i}` });
-      }
+      room.as(sym.agent, "send", { to, type: "heads_up", text: `chatter ${sym.nth ?? 0}` });
       return;
     }
     case "send": {
