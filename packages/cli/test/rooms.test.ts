@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Credentials, findRepo } from "../../local/src/repo.js";
 import { credentialsArePrivate, onlyFor, parseWhoami, TOOLS_RULE } from "../src/files.js";
@@ -221,7 +221,15 @@ describe("who can read the credentials", () => {
     const repo = findRepo(b.repo);
     if (repo === null) throw new Error("no repo");
     b.env = {}; // whatever the environment says, or doesn't
-    expect(credentialsArePrivate(b.io(), repo)).toBe(true);
+    const file = join(b.repo, ".git", "crewlatch", "credentials.json");
+    const seen = (cmd: string): string => execSync(cmd, { encoding: "utf8" });
+    const why =
+      process.platform === "win32"
+        ? ["whoami /user /fo csv /nh", `icacls "${dirname(file)}"`, `icacls "${file}"`]
+            .map((c) => JSON.stringify(seen(`%SystemRoot%\\System32\\${c}`)))
+            .join("\n")
+        : seen(`ls -l "${file}"`);
+    expect(credentialsArePrivate(b.io(), repo), why).toBe(true);
   });
 
   it("reads what Windows' own tools print", () => {
