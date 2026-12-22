@@ -1,13 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Bundles everything the plugin runs into dist/: no install step, no npx and
 // no network when a session starts (ADR 0008).
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), "..");
 const packages = join(PLUGIN, "..");
+
+/**
+ * Replaces a file in one step, and only if it changed: a session or a test run
+ * may be starting from these files while they are being built.
+ */
+const replaceFile = (path: string, contents: Uint8Array): void => {
+  try {
+    if (readFileSync(path).equals(contents)) return;
+  } catch {
+    // Not there yet.
+  }
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, contents);
+  renameSync(tmp, path);
+};
 
 export const buildPlugin = async (outdir = join(PLUGIN, "dist")): Promise<void> => {
   const manifest = readFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8");
@@ -21,8 +36,9 @@ export const buildPlugin = async (outdir = join(PLUGIN, "dist")): Promise<void> 
     define: { __CREWLATCH_VERSION__: JSON.stringify(version) },
     legalComments: "eof",
     logLevel: "warning",
+    write: false,
   } as const;
-  await Promise.all([
+  const built = await Promise.all([
     build({
       ...common,
       target: "node24",
@@ -39,6 +55,8 @@ export const buildPlugin = async (outdir = join(PLUGIN, "dist")): Promise<void> 
       entryPoints: { "session-start": join(PLUGIN, "src", "session-start.ts") },
     }),
   ]);
+  mkdirSync(outdir, { recursive: true });
+  for (const f of built.flatMap((b) => b.outputFiles)) replaceFile(f.path, f.contents);
 };
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

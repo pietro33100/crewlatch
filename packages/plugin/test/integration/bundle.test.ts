@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: Apache-2.0
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
+import { DataDir } from "../../../local/src/data.js";
+import { writeCredentials } from "../../../local/src/repo.js";
+import { LINES } from "../../../local/src/shim.js";
+import { McpClient } from "../../../local/test/support/mcp-client.js";
+import { PLUGIN } from "../support/plugins.js";
+import { makeRoom, type TestRoom } from "../support/room.js";
+
+const dist = (name: string): string => join(PLUGIN, "dist", name);
+let dir: string;
+let repo: string;
+let data: DataDir;
+let room: TestRoom | undefined;
+let children: ChildProcess[];
+beforeEach(() => {
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "crewlatch-bundle-")));
+  repo = join(dir, "app");
+  mkdirSync(repo);
+  data = new DataDir(join(dir, "data"));
+  children = [];
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "commit", "-q", "--allow-empty", "-m", "first");
+});
+afterEach(async () => {
+  room?.close();
+  room = undefined;
+  for (const c of children) {
+    if (c.exitCode === null && c.signalCode === null) {
+      const gone = new Promise((r) => c.once("exit", r));
+      c.kill("SIGKILL");
+      await gone;
+    }
+  }
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+const git = (cwd: string, ...args: string[]): void => {
+  const who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+  execFileSync("git", [...who, ...args], { cwd, stdio: "ignore" });
+};
+const join_ = (r: TestRoom, at = repo): void => {
+  writeFileSync(join(at, ".crewlatch.json"), JSON.stringify({ relay: r.relay, room: r.room }));
+  writeCredentials(join(at, ".git"), {
+    relay_url: r.relay,
+    room: r.room,
+    member_id: r.member_id,
+    token: r.token,
+    machine_label: "machine-a",
+  });
+};
+
+interface Server {
+  mcp: McpClient;
+  child: ChildProcess;
+  stderr: () => string;
+  exited: Promise<number | null>;
+}
+/** Starts dist/local.js the way .mcp.json does. This process plays Claude Code. */
+const serve = (): Server => {
+  const child = spawn(process.execPath, [dist("local.js")], {
+    cwd: repo,
+    env: { ...process.env, CLAUDE_PLUGIN_DATA: data.root, CLAUDE_PROJECT_DIR: repo },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  children.push(child);
+  let err = "";
+  child.stderr?.on("data", (d) => {
+    err += String(d);
+  });
+  if (child.stdout === null || child.stdin === null) throw new Error("no pipes");
+  return {
+    child,
+    mcp: new McpClient(child.stdout, child.stdin),
+    stderr: () => err,
+    exited: new Promise((resolve) => child.once("exit", (code) => resolve(code))),
+  };
+};
+/** Runs a command hook the way hooks.json does. */
+const hook = (name: string, input: object, pid = process.pid) => {
+  const r = spawnSync(process.execPath, [dist(name)], {
+    input: JSON.stringify(input),
+    encoding: "utf8",
+    env: { ...process.env, CLAUDE_PLUGIN_DATA: data.root, CLAUDE_PID: String(pid) },
+  });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+};
+const at = (path: string): Record<string, string> => ({
+  path: join(repo, path),
+  session: "s-1",
+  cwd: repo,
+});
+
+describe("dist/local.js", () => {
+  it("gates edits against a real relay, over real pipes, from its worker thread", async () => {
+    room = await makeRoom();
+    join_(room);
+    const bo = await room.teammate(["src/held/**"]);
+    const s = serve();
+    await s.mcp.initialize();
+    expect(await s.mcp.tools()).toEqual(["room_status", "claim_task", "task_update", "lease"]);
+    const context = JSON.stringify(await s.mcp.hook("prompt", { session: "s-1", cwd: repo }));
+    expect(context).toContain(bo.name);
+
+    const denied = JSON.stringify(await s.mcp.hook("pre_edit", at("src/held/a.ts")));
+    expect(denied).toContain(`src/held/a.ts is leased by ${bo.name} (Bo) until`);
+    // An unleased file: allowed, and leased for real. The same call again changes nothing.
+    const both = [
+      s.mcp.hook("pre_edit", at("src/new.ts")),
+      s.mcp.hook("pre_edit", at("src/new.ts")),
+    ];
+    expect(await Promise.all(both)).toEqual([{}, {}]);
+    await vi.waitFor(() =>
+      expect(bo.client.events.filter((e) => e.type === "lease_acquired").length).toBe(2),
+    );
+    expect(
+      await bo.client.cmd("lease_acquire", { patterns: ["src/new.ts"], mode: "exclusive" }),
+    ).toMatchObject({ kind: "err", code: "conflict" });
+
+    // The end of the session: gone at once, tidily, and the room hears of it.
+    const t = performance.now();
+    s.child.stdin?.end();
+    expect(await s.exited).toBe(0);
+    expect(performance.now() - t).toBeLessThan(1_000);
+    expect(data.readRun(process.pid)).toBeNull();
+    await vi.waitFor(() =>
+      expect(JSON.stringify(bo.client.events.at(-1))).toMatch(/agent_(offline|status)/),
+    );
+    expect(s.stderr()).toBe("");
+  });
+
+  it("claims a task and shows it in room_status", async () => {
+    room = await makeRoom();
+    join_(room);
+    const spec = { id: "t1", title: "T1", goal: "Do it", done_when: "true", touches: ["src/a/**"] };
+    await room.import([spec]);
+    const s = serve();
+    await s.mcp.initialize();
+    expect(await s.mcp.call("claim_task")).toContain("Claimed t1. Work on branch task/t1");
+    expect(await s.mcp.call("room_status")).toMatch(/Your tasks:\n- t1 /);
+  });
+
+  it("stops on SIGTERM, and stays quiet and idle in a repo without Crewlatch", async () => {
+    const s = serve();
+    await s.mcp.initialize();
+    expect(await s.mcp.tools()).toEqual([]);
+    expect(await s.mcp.hook("pre_edit", at("a.ts"))).toEqual({});
+    expect(existsSync(data.root)).toBe(false);
+    s.child.kill("SIGTERM");
+    const code = await s.exited;
+    if (process.platform !== "win32") expect(code).toBe(0); // Windows just ends it
+    expect(s.stderr()).toBe("");
+  });
+
+  it("keeps the gate when the relay goes away, and says nothing on stdout but MCP", async () => {
+    room = await makeRoom();
+    join_({ ...room, relay: "ws://127.0.0.1:1" });
+    const s = serve();
+    await s.mcp.initialize();
+    await s.mcp.hook("prompt", { session: "s-1", cwd: repo });
+    const t = performance.now();
+    expect(await s.mcp.hook("pre_edit", at("a.ts"))).toEqual({});
+    expect(performance.now() - t).toBeLessThan(200);
+    expect(
+      JSON.stringify(await s.mcp.hook("pre_bash", { ...at(""), cmd: "git push -f" })),
+    ).toContain("Force pushes are blocked");
+    for (const line of s.mcp.lines) expect(JSON.parse(line)).toMatchObject({ jsonrpc: "2.0" });
+  });
+});
+
+describe("the command hooks", () => {
+  const start = (session: string, source = "startup") => ({
+    session_id: session,
+    source,
+    cwd: repo,
+  });
+
+  it("give context at launch, tell a crash from a goodbye, and cost nothing elsewhere", async () => {
+    expect(hook("session-start.js", start("s-1"))).toEqual({ code: 0, out: "", err: "" });
+    expect(hook("waiter.js", start("s-1"))).toEqual({ code: 0, out: "", err: "" });
+
+    room = await makeRoom();
+    join_(room);
+    const s = serve();
+    await s.mcp.initialize();
+    hook("session-start.js", start("s-1")); // the note that brings the agent online
+    await s.mcp.hook("prompt", { session: "s-1", cwd: repo });
+    expect(hook("waiter.js", start("s-1"))).toEqual({ code: 0, out: "", err: "" });
+    s.child.stdin?.end();
+    await s.exited;
+    expect(hook("waiter.js", start("s-1")).code).toBe(0);
+
+    // The next launch of the same session is told who it is.
+    const again = hook("session-start.js", start("s-1", "resume"));
+    const { hookSpecificOutput: h } = JSON.parse(again.out) as {
+      hookSpecificOutput: { hookEventName: string; additionalContext: string };
+    };
+    expect(h.hookEventName).toBe("SessionStart");
+    expect(h.additionalContext).toContain("[crewlatch");
+
+    const s2 = serve();
+    await s2.mcp.initialize();
+    await s2.mcp.hook("prompt", { session: "s-1", cwd: repo });
+    s2.child.kill("SIGKILL");
+    await s2.exited;
+    expect(hook("waiter.js", start("s-1"))).toEqual({ code: 2, out: "", err: `${LINES.dead}\n` });
+    expect(hook("waiter.js", start("s-1")).code).toBe(0); // said once
+  });
+});
+
+describe("the crewlatch command", () => {
+  const crewlatch = (cwd: string, ...args: string[]) => {
+    const env = { ...process.env, CREWLATCH_CREATE_SECRET: inject("secret"), HOME: dir };
+    const posix = process.platform !== "win32";
+    const r = posix
+      ? spawnSync(join(PLUGIN, "bin", "crewlatch"), args, { cwd, env, encoding: "utf8" })
+      : spawnSync(process.execPath, [dist("cli.js"), ...args], { cwd, env, encoding: "utf8" });
+    return { code: r.status, out: r.stdout + r.stderr };
+  };
+
+  it("creates a room and brings a second clone into it", () => {
+    const made = crewlatch(repo, "room", "create", "--relay", inject("relay"), "--name", "Ada");
+    expect(made).toMatchObject({ code: 0 });
+    const code = /Invite code: (\S+)/.exec(made.out)?.[1] ?? "";
+    git(repo, "add", ".crewlatch.json");
+    git(repo, "commit", "-q", "-m", "room");
+    git(dir, "clone", "-q", repo, "theirs");
+    const theirs = join(dir, "theirs");
+    expect(crewlatch(theirs, "join", code, "--name", "Bo")).toMatchObject({ code: 0 });
+    expect(crewlatch(repo, "invite")).toMatchObject({ code: 0 });
+    const creds = readFileSync(join(theirs, ".git", "crewlatch", "credentials.json"), "utf8");
+    expect(JSON.parse(creds)).toMatchObject({ relay_url: inject("relay") });
+    expect(crewlatch(theirs, "frobnicate").code).toBe(64);
+  });
+});
