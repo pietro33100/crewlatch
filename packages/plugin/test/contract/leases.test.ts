@@ -41,6 +41,9 @@ const world = async (
         .slice(-80)
         .join("\n"),
     );
+    // And how long our side took over each hook, to tell a slow answer from a late one.
+    const own = join(w.sb.data.repo(w.sb.key).dir, "metrics.jsonl");
+    if (existsSync(own)) console.error(readFileSync(own, "utf8"));
     throw e;
   } finally {
     await w.stub.close();
