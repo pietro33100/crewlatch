@@ -6,7 +6,7 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { abandonDeadline, effectiveNow, type RoomState, within } from "../../src/index.js";
 import { runWalk, walkArb } from "../arb.js";
-import { givesWay } from "../check.js";
+import { isLeftBehind } from "../check.js";
 import { MIN, numRuns, Room, task } from "../helpers.js";
 
 const holdings = (s: RoomState, agent: string, now: number) => ({
@@ -107,7 +107,7 @@ describe("inv8: abandonment after the grace period, never before", () => {
               continue;
             }
             if (by === undefined) throw new Error("only an agent takes a lease over");
-            expect(givesWay(st.before, l, by)).toBe(true);
+            expect(isLeftBehind(st.before, l, by)).toBe(true);
             expect(l.expires_at).toBeGreaterThan(at);
             // Every file of it is now the new agent's, so teammates never saw it free.
             const o = { caseInsensitive: room.state.settings.case_insensitive };

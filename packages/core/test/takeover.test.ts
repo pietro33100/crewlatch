@@ -3,7 +3,7 @@
 // that: automatic leases, without a task, of an offline agent of the same member.
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { checkEdit, overlaps, pickTask } from "../src/index.js";
+import { checkEdit, overlaps, pickTask, within } from "../src/index.js";
 import { FILES, PATTERNS } from "./arb.js";
 import { checkExclusiveLeases, naiveConflict } from "./check.js";
 import { AGENT_MEMBER, MIN, numRuns, Room, task } from "./helpers.js";
@@ -71,18 +71,29 @@ describe("your next session and what your last one left (A16)", () => {
     }
   });
 
-  it("keeps the lease's other files from teammates, until it would have expired", () => {
+  it("moves a lease only if all of it was asked for", () => {
     const r = room();
-    r.okAs("a2", "lease_acquire", { ...auto("src/a.ts", "src/b.ts"), minutes: 20 });
-    const until = r.now + 20 * MIN;
+    r.okAs("a2", "lease_acquire", auto("src/a.ts", "src/b.ts"));
     r.disconnect("a2");
-    r.advance(MIN);
-    r.okAs("a3", "lease_acquire", { ...auto("src/a.ts"), minutes: 30 });
-    expect(held(r, "a3")).toEqual([
-      { patterns: ["src/b.ts"], auto: true, expires_at: until },
-      { patterns: ["src/a.ts"], auto: true, expires_at: r.now + 30 * MIN },
-    ]);
-    expect(code(r.as("a1", "lease_acquire", auto("src/b.ts")))).toBe("conflict");
+    // Half of it would leave src/b.ts either open to teammates or in two hands.
+    expect(checkEdit(r.state, "a3", "src/a.ts", r.now)).toMatchObject({ kind: "blocked" });
+    expect(code(r.as("a3", "lease_acquire", auto("src/a.ts")))).toBe("conflict");
+    r.okAs("a3", "lease_acquire", auto("src/**"));
+    expect(held(r, "a2")).toEqual([]);
+  });
+
+  it("never leaves a file with both agents, however the old one's leases overlap", () => {
+    // Found by the walks in CI, when a lease still moved whole: a3 got docs/z.md with
+    // the first lease, and a2 kept it through the second.
+    const r = room();
+    r.okAs("a2", "lease_acquire", auto("src/a/**", "docs/z.md"));
+    r.okAs("a2", "lease_acquire", auto("docs/z.md"));
+    r.disconnect("a2");
+    r.as("a3", "lease_acquire", auto("src/a/**"));
+    checkExclusiveLeases(r.state, r.now);
+    r.okAs("a3", "lease_acquire", auto("src/a/**", "docs/z.md"));
+    checkExclusiveLeases(r.state, r.now);
+    expect(held(r, "a2")).toEqual([]);
   });
 
   it("leaves an expired lease to the tick, which ends it as expired", () => {
@@ -125,38 +136,54 @@ describe("your next session and what your last one left (A16)", () => {
     expect(checkEdit(r.state, "a3", "src/x.ts", r.now)).toMatchObject({ kind: "free" });
   });
 
-  it("holds for any patterns: who gets them, and nothing is left open on the way", async () => {
+  it("holds for any leases and any request: who gets the files, and that nobody shares them", async () => {
     const some = fc.uniqueArray(fc.constantFrom(...PATTERNS), { minLength: 1, maxLength: 3 });
+    const lease = fc.record({
+      patterns: some,
+      auto: fc.integer({ min: 0, max: 3 }).map((n) => n > 0),
+    });
     await fc.assert(
       fc.property(
-        some,
+        fc.array(lease, { minLength: 1, maxLength: 4 }),
         some,
         fc.constantFrom("a1", "a3"),
         fc.boolean(),
         fc.boolean(),
-        fc.boolean(),
-        (left, asked, asker, isAuto, gone, ci) => {
+        (left, asked, asker, gone, ci) => {
           const r = room({ case_insensitive: ci });
           const o = { caseInsensitive: ci };
-          r.okAs("a2", "lease_acquire", { ...auto(...left), auto: isAuto });
+          for (const l of left)
+            r.okAs("a2", "lease_acquire", { ...auto(...l.patterns), auto: l.auto });
           if (gone) r.disconnect("a2");
-          const clash = left.some((p) => asked.some((q) => overlaps(p, q, o)));
-          const yields = isAuto && gone && AGENT_MEMBER[asker] === "m2";
-          expect(naiveConflict(r.state, asker, asked, r.now)).toBe(clash && !yields);
+          /** The rule, for any set of files: some lease on them doesn't give way. */
+          const refused = (want: readonly string[]): boolean =>
+            left.some(
+              (l) =>
+                l.patterns.some((p) => want.some((q) => overlaps(p, q, o))) &&
+                !(
+                  gone &&
+                  l.auto &&
+                  AGENT_MEMBER[asker] === "m2" &&
+                  l.patterns.every((p) => want.some((q) => within(p, q, o)))
+                ),
+            );
           for (const f of FILES) {
-            const covered = left.some((p) => overlaps(p, f, o));
             const kind = checkEdit(r.state, asker, f, r.now).kind;
-            expect(kind, f).toBe(covered && !yields ? "blocked" : "free");
+            expect(kind, f).toBe(refused([f]) ? "blocked" : "free");
           }
+          const before = r.state.leases;
           const got = r.as(asker, "lease_acquire", auto(...asked));
-          expect(got.outcome.ok).toBe(!clash || yields);
+          expect(got.outcome.ok).toBe(!refused(asked));
+          if (!got.outcome.ok) expect(r.state.leases).toEqual(before);
           checkExclusiveLeases(r.state, r.now);
           // Whatever a2 had stays closed to Ada, whoever asked and whatever they got.
           if (asker === "a1") return;
-          for (const p of left) expect(naiveConflict(r.state, "a1", [p], r.now), p).toBe(true);
+          for (const p of left.flatMap((l) => l.patterns)) {
+            expect(naiveConflict(r.state, "a1", [p], r.now), p).toBe(true);
+          }
         },
       ),
-      { numRuns: numRuns() },
+      { numRuns: numRuns(1_000) },
     );
   });
 });

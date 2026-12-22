@@ -48,7 +48,7 @@ export const checkEdit = (
   if (s.settings.shared_paths.some((p) => covers(p, path, o))) return { kind: "shared_path", path };
   const leases = overlappingLeases(s, [path], now);
   const others = leases.filter((l) => l.holder !== agentId && l.mode === "exclusive");
-  const other = others.find((l) => !givesWay(s, l, agentId));
+  const other = others.find((l) => !givesWay(s, l, agentId, [path]));
   if (other !== undefined) {
     const agent = own(s.agents, other.holder);
     const member = agent === undefined ? undefined : own(s.members, agent.member_id);

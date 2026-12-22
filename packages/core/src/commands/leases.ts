@@ -4,9 +4,8 @@
 import { type Caller, callerAgent } from "../authz.js";
 import { fail } from "../errors.js";
 import type { LeaseEndReason } from "../events.js";
-import { exclusiveConflict, isLive, matchOpts, splitShared, yieldingLeases } from "../leasing.js";
+import { exclusiveConflict, isLive, splitShared, yieldingLeases } from "../leasing.js";
 import { LIMITS, MINUTE_MS } from "../limits.js";
-import { within } from "../patterns.js";
 import type { Payload } from "../schemas.js";
 import { ACTIVE_STATUSES, type LeaseMode, own } from "../state.js";
 import type { Tx } from "../tx.js";
@@ -58,18 +57,12 @@ export const grantLeases = (
 };
 
 /**
- * Ends the leases on `patterns` that give way to `agentId` (A16), who is about
- * to lease those patterns. Call it once nothing conflicts. A lease moves whole:
- * its other files go to the agent too, until the time they had, or teammates
- * could edit what this member hasn't committed yet.
+ * Ends the leases that give way to `agentId` (A16), who is about to lease
+ * `patterns`. Call it once nothing conflicts.
  */
 export const takeOver = (tx: Tx, agentId: string, patterns: readonly string[]): void => {
-  const o = matchOpts(tx.s);
   for (const l of yieldingLeases(tx.s, agentId, patterns, tx.now)) {
     tx.emit("lease_released", { lease_id: l.id, reason: "taken_over" });
-    const exclusive = l.patterns.filter((p) => !patterns.some((q) => within(p, q, o)));
-    if (exclusive.length === 0) continue;
-    grantLeases(tx, agentId, null, { exclusive, shared: [] }, l.expires_at - tx.now, true);
   }
 };
 

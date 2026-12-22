@@ -164,16 +164,26 @@ export const overlappingLeases = (
 };
 
 /**
- * Whether another agent's lease gives way to `agentId` (A16): it was taken
- * automatically, for no task, by a session of the same member that is now
- * offline. A new session is a new agent, so without this people would be locked
- * out of the files they were just editing.
+ * Whether another agent's lease gives way to `agentId`, who asks for `patterns`
+ * (A16): it was taken automatically, for no task, by a session of the same
+ * member that is now offline. A new session is a new agent, so without this
+ * people would be locked out of the files they were just editing.
+ *
+ * Only a request for all of the lease will do. Taking part of it would leave
+ * the rest open to teammates, or in the hands of both agents.
  */
-export const givesWay = (s: RoomState, l: Lease, agentId: string): boolean => {
+export const givesWay = (
+  s: RoomState,
+  l: Lease,
+  agentId: string,
+  patterns: readonly string[],
+): boolean => {
   if (!l.auto || l.task !== null || l.holder === agentId) return false;
   const asker = own(s.agents, agentId);
   const holder = own(s.agents, l.holder);
-  return holder?.status === "offline" && holder.member_id === asker?.member_id;
+  if (holder?.status !== "offline" || holder.member_id !== asker?.member_id) return false;
+  const o = matchOpts(s);
+  return l.patterns.every((p) => patterns.some((q) => within(p, q, o)));
 };
 
 /** The first (by id) live exclusive lease of another agent that keeps `agentId` off any of `patterns`. */
@@ -187,14 +197,19 @@ export const exclusiveConflict = (
     s,
     patterns,
     now,
-    (l) => l.mode === "exclusive" && l.holder !== agentId && !givesWay(s, l, agentId),
+    (l) => l.mode === "exclusive" && l.holder !== agentId && !givesWay(s, l, agentId, patterns),
   )[0] ?? null;
 
-/** The live exclusive leases on `patterns` that give way to `agentId`. */
+/** The live exclusive leases that give way to `agentId` asking for `patterns`. */
 export const yieldingLeases = (
   s: RoomState,
   agentId: string,
   patterns: readonly string[],
   now: number,
 ): Lease[] =>
-  overlappingLeases(s, patterns, now, (l) => l.mode === "exclusive" && givesWay(s, l, agentId));
+  overlappingLeases(
+    s,
+    patterns,
+    now,
+    (l) => l.mode === "exclusive" && givesWay(s, l, agentId, patterns),
+  );

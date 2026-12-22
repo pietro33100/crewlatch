@@ -9,6 +9,7 @@ import {
   type RoomEvent,
   type RoomState,
   replay,
+  within,
 } from "../src/index.js";
 import type { Room } from "./helpers.js";
 
@@ -60,7 +61,7 @@ export const checkExpiredNeverBlocks = (s: RoomState, now: number, agents: strin
           );
           expect(r.lease.mode).toBe("exclusive");
           expect(r.lease.holder).not.toBe(a);
-          expect(givesWay(s, r.lease, a), `${r.lease.id} gives way to ${a}`).toBe(false);
+          expect(givesWay(s, r.lease, a, [path]), `${r.lease.id} gives way to ${a}`).toBe(false);
         }
       }
     }
@@ -126,11 +127,18 @@ export const checkSeq = (prevSeq: number, events: RoomEvent[]): number => {
 export const nowOf = (room: Room): number => effectiveNow(room.state, room.now);
 
 /** A16, spelled out: an automatic, task-less lease of the same member's offline agent. */
-export const givesWay = (s: RoomState, l: Lease, asker: string): boolean => {
+export const isLeftBehind = (s: RoomState, l: Lease, asker: string): boolean => {
   const holder = s.agents[l.holder];
   const sameMember = holder?.member_id === s.agents[asker]?.member_id;
   return l.auto && l.task === null && holder?.status === "offline" && sameMember;
 };
+
+/** And it gives way only to someone who asks for all of it. */
+const givesWay = (s: RoomState, l: Lease, asker: string, asked: readonly string[]): boolean =>
+  isLeftBehind(s, l, asker) &&
+  l.patterns.every((p) =>
+    asked.some((q) => within(p, q, { caseInsensitive: s.settings.case_insensitive })),
+  );
 
 /** Naive reference for conflicts: any live exclusive lease of another agent overlapping (but A16). */
 export const naiveConflict = (
@@ -144,7 +152,7 @@ export const naiveConflict = (
       l.mode === "exclusive" &&
       l.holder !== agent &&
       l.expires_at > now &&
-      !givesWay(s, l, agent) &&
+      !givesWay(s, l, agent, patterns) &&
       l.patterns.some((q) =>
         patterns.some((p) => overlaps(p, q, { caseInsensitive: s.settings.case_insensitive })),
       ),
