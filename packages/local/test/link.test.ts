@@ -2,6 +2,8 @@
 // The relay link across a thread boundary: same behaviour as the direct one,
 // and a dead worker is replaced without losing track of who we are (A11).
 import { EventEmitter } from "node:events";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinkConfig } from "../src/agent.js";
 import { directLink, serveLink, type WorkerHandle, workerLink } from "../src/link.js";
@@ -84,6 +86,19 @@ describe("a link in a worker", () => {
     expect(reasonOf(await b.edit("src/x.ts"))).toContain("is leased by");
     expect(w.agentRecord(a).status).toBe("busy");
     expect(workers.length).toBe(2);
+  });
+
+  it.each([
+    ["direct", () => directLink(w.hub.open)],
+    ["worker", link],
+  ])("never sends a local path or the token: %s", async (_name, open) => {
+    const a = await w.online("s-a", { openLink: open() });
+    for (const text of [join(w.root, "src/a.ts"), w.room.token, homedir()]) {
+      const r = await a.agent.cmd("task_update", { id: "t1", action: "progress", note: text });
+      expect(r).toMatchObject({ ok: false, code: "bad_request" });
+    }
+    const sent = w.hub.sockets.flatMap((s) => s.sentByClient.slice(1)).join("\n"); // after hello
+    for (const s of [w.root, w.room.token, homedir()]) expect(sent).not.toContain(s);
   });
 
   it("starts another worker as the same agent when one dies", async () => {

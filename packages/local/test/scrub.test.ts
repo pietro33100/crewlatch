@@ -40,6 +40,45 @@ describe("scrubber", () => {
     expect(leaks(text)).toBe(false);
   });
 
+  it("knows a folder called home, or root, from the user's own", () => {
+    const root = makeScrubber({ home: "/root", root: "/srv/app", token: "" });
+    for (const text of [
+      "app/[locale]/home/page.tsx",
+      "app/(marketing)/home/page.tsx",
+      "moved app/root.tsx to app/root/index.tsx",
+      "packages/srv/app/x.ts",
+    ]) {
+      expect(leaks(text), text).toBe(false);
+      expect(root(text), text).toBe(false);
+    }
+    for (const text of [
+      "/root",
+      "/root/.ssh/id",
+      "cd /root.",
+      "x=/root/a",
+      "../../root",
+      "/srv/app",
+    ]) {
+      expect(root(text), text).toBe(true);
+    }
+    expect(leaks("up in ../../../Users/pat/x")).toBe(true);
+    expect(leaks("[log](/Users/sam/x.log)")).toBe(true);
+  });
+
+  it("lets a repo-relative path be a path, and still refuses any other", () => {
+    const odd = makeScrubber({ home: "/home/ada", root: "/w/app", token: "tok_abcdefghijkl" });
+    for (const p of ["x/@/home/ada/a.ts", "a/=/tmp/b.ts", "src/w/app/a.ts"]) {
+      for (const key of ["patterns", "touches", "recent_paths", "shared_paths"]) {
+        expect(odd({ [key]: [p] }), p).toBe(false);
+      }
+    }
+    for (const p of ["/home/ada/a.ts", "C:/x/a.ts", "../../home/ada/a.ts", "tok_abcdefghijkl/x"]) {
+      expect(odd({ patterns: ["src/ok.ts", p] }), p).toBe(true);
+    }
+    expect(odd({ patterns: "/home/ada/a.ts" })).toBe(true);
+    expect(odd({ patterns: [{ deep: "/home/ada/a.ts" }] })).toBe(true);
+  });
+
   it("checks keys, and copes with odd values", () => {
     expect(leaks({ "/Users/pat/x": 1 })).toBe(true);
     expect(leaks([null, 1, true, undefined, { a: null }])).toBe(false);
