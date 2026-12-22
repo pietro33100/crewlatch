@@ -14,7 +14,8 @@
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm -r build",
     "test": "vitest run",
-    "test:cov": "vitest run --coverage"
+    "test:cov": "vitest run --coverage",
+    "test:contract": "vitest run --config packages/plugin/vitest.contract.config.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
