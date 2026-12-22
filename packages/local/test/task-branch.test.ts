@@ -154,6 +154,21 @@ describe("the branch of a claimed task", () => {
     expect(alive()).toBe(false);
   });
 
+  it("leaves submodules alone: they can have an origin of their own that is slow", async () => {
+    const file = ["-c", "protocol.file.allow=always"];
+    git(dir, "clone", "-q", "--bare", at("origin"), "lib");
+    git(at("mine"), ...file, "submodule", "add", "-q", at("lib"), "lib");
+    const seen = (): string => git(at("mine"), "-C", "lib", "rev-parse", "origin/hack/main");
+    const before = seen();
+    theyPush("hack/main", "newer");
+    git(at("theirs"), "push", "-q", at("lib"), "origin/hack/main:hack/main");
+    git(at("mine"), "config", "fetch.recurseSubmodules", "true");
+    git(at("mine"), "config", "protocol.file.allow", "always");
+    git(at("mine"), "-C", "lib", "config", "protocol.file.allow", "always");
+    expect(await make()).toMatchObject({ kind: "made", fresh: true });
+    expect(seen()).toBe(before);
+  });
+
   it("isn't put off by another claim that fetches at the same time", async () => {
     theyPush("hack/main", "newer");
     // Git takes this lock to move the ref, and gives up at once if someone else has it.

@@ -1,7 +1,51 @@
 # Progress
 
 ## Current phase
-**Phase 4: messaging and delivery. Complete, waiting for your review.** Branch `phase-4`, from `phase-3`, pushed; CI is green on Linux and Windows. Phase 5 starts in plan mode in a new session.
+**Phase 5: tasks end to end. Complete, waiting for your review.** Branch `phase-5`, from `phase-4`, not pushed yet, so CI (and Windows) hasn't seen it. Phase 6 starts in plan mode in a new session.
+
+## Phase 5 (2026-12-22)
+A team can plan work in `tasks.yaml`, approve it, and have agents work through it in the right order. ADR 0013 records the design; A19 the changes to the spec.
+
+**Built:**
+- **`crewlatch tasks`** (the board), **`tasks check`, `import [--approve]`, `export` and `cancel`**, and **`pause`/`resume`**. Problems in the file are told by line, task and field.
+- **`/crewlatch:tasks`, `plan`, `pause` and `resume`.** `plan` drafts `tasks.yaml`, checks it, shows it and stops.
+- **Only a person can start** an import, a cancel, a pause or a resume, by typing the slash command. An agent can never make an invite; before, it could.
+- **Claiming makes `task/<id>`** from the newest integration branch, or from what an earlier claimant pushed. It never switches to it.
+- **The nudge:** when a task of an agent's is merged, the end of the turn points it to the next one, until nothing is ready.
+- **Contracts are followed through the task**, with nothing to subscribe to.
+- **`as` on `cmd` frames**: a member's connection may act for one of that member's agents. Phase 6 needs it; now only tests use it.
+- New dependency: `yaml` 2.9.1, in `cli.js` only.
+
+**Acceptance** (spec §11): two simulated agents and one real Claude Code session claim a six-task graph in a valid order. The session goes on by itself twice, once to a task that had to wait for two others. The model is scripted, and the test stands in for Phase 6's merge.
+
+**Tests:** 910 in 69 files, plus 1 that runs only on Windows, and 41 contract tests on the real Claude Code 2.1.356 (2 of them only on Windows).
+- Coverage (lines): 91.7% overall, core over 99%, `packages/local` 97%, `cli/src/tasks` 99%.
+- Both suites also pass side by side. Property tests pass with 2,000 runs each.
+- **Teeth check:** 66 planted bugs. Four survived at first, and one of those changed nothing, so the option it removed is gone. The tests now catch the rest.
+
+**Measured** (macOS, Node 24.18, Claude Code 2.1.356):
+
+| | Result | Limit |
+|---|---|---|
+| 7 tools and the instructions | about 950 tokens | 2,000 |
+| The nudge | 161 characters; 271 with the longest ids | 300 |
+| Added at the end of a turn without a nudge | nothing | nothing |
+| One real `/crewlatch:plan` with haiku | 60 s, $0.014; a plan that passes `tasks check`, nothing imported | |
+
+**Review** (a fresh reviewer subagent, against the acceptance criteria): acceptance and the approved decisions hold. Fixed, each with a test that failed first:
+- **`check` and `import` refused plans that the relay accepts**, when a task depends on one that only the room has.
+- **The git steps for `tasks.yaml` could commit it to the wrong branch**, or be refused by a newer origin. They are one chain now, and say when to move the file aside first.
+- **Windows paths got past the guards** on pushes and on personal commands. So did `pwsh -c`, and another `claude` given our slash command as its prompt.
+- **The claim's answer could be wrong**: about what an existing branch lacks, a branch in another worktree, a failed fetch, or a repo without `origin`. Two claims at once could make origin look unreachable.
+- **The nudge could land in another conversation.** A merge is now forgotten at `/clear`, `/resume` and a fork.
+- Smaller: password helpers could open a window; git could outlive a session that ended during a fetch; a repeated Stop lost the nudge; `plan` suggested a setting that nobody can change.
+- Ten of the reviewer's planted bugs had survived our tests.
+
+**Tests changed to new behaviour** (not weakened):
+- The gate's tests are in three files instead of one, the same 17.
+- The git steps are pasted as one chain. An unknown dependency is a problem only with the room known, and a warning without it.
+- The nudge tests send `stop_hook_active` as Claude Code does.
+- One time limit is now in CPU time, like the push guard's: beside the contract tests it had waited 9 s for 0.7 s of work. The limit is the same.
 
 ## Phase 4 (2026-12-22)
 Agents can now write to each other, and an urgent message reaches an agent by itself. ADR 0012 records the design; A17 and A18 the changes to the spec.
@@ -281,9 +325,9 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Phase 4 (2026-12-22, approved with the plan):** A17 (gate limit 5 s, unchecked edits named and counted) and A18 (sending limits, `reply_to`, `say`, no monitor fallback).
 
 ## Next
-1. **Fast-forward `main` to `phase-4`** once approved: its CI is green.
-2. **Phase 5**, starting in plan mode: tasks end to end, the nudge to claim the next task, and following a task's contracts automatically.
-3. Phase branches stay stacked: `phase-5` starts from `phase-4`, and `main` is fast-forwarded once a phase's CI is green.
+1. **Push `phase-5`** once you agree, so that CI runs it on Windows. Then fast-forward `main` to it when CI is green (`main` is at `phase-4` now).
+2. **Phase 6**, starting in plan mode: the git guards and the merge slot. Its plan has to say how a person gets `tasks.yaml` onto the integration branch, because the pre-push guard will block that push too.
+3. Phase branches stay stacked: `phase-6` starts from `phase-5`.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
@@ -312,6 +356,14 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - The guard on `crewlatch say` reads the command, as the push guard does. It isn't a sandbox.
   - U4, like U2, can't be tested on Windows.
   - Earlier demos left traces in Claude Code's configuration on this machine; `pnpm demo --clean` lists and removes them.
+- **From Phase 5** (ADR 0013, Consequences):
+  - **Until Phase 6 nothing reports a merge outside tests.** Tasks that wait for others stay `todo`, and the nudge stays silent.
+  - The guard on personal commands doesn't see scripts or aliases, like the push guard. Its Windows cases are tested as text, not in a real PowerShell.
+  - The nudge can still come in the same conversation after the person has moved on to something else. Its line says to stop if they wanted only that task.
+  - If only a password helper such as VS Code's has the login for `origin`, fetching at claim time fails, and Claude is told to fetch by itself.
+  - `shared_paths` can only be chosen when a room is made.
+  - `claude -p` prints `SessionEnd hook … failed: MCP server … is not connected` as it exits. The hook is from Phase 3 and never arrives there (F44); the relay notices the closed connection instead.
+  - `pnpm demo --auto` hasn't been run since the demo began to import its tasks from `tasks.yaml`. That file was checked with the real CLI.
 - Carried over from Phase 0:
   - An interactive session doesn't restart a crashed local process (A11: the user is told within one turn).
   - The asyncRewake waiter is deaf after its `timeout` (4 h), so it re-arms at every Stop.
