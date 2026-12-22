@@ -28,6 +28,8 @@ const MAX_LINKS = 40;
 export interface RepoRoot {
   /** The working tree's top directory, as a real path. */
   root: string;
+  /** This worktree's own git directory (its HEAD), as a real path. */
+  gitDir: string;
   /** Shared by the main checkout and its linked worktrees, as a real path. */
   commonDir: string;
 }
@@ -108,7 +110,7 @@ export const findRepo = (start: string): RepoRoot | null => {
       if (gitDir !== null && lstat(join(gitDir, "HEAD")) !== undefined) {
         const linked = lstat(join(gitDir, "commondir")) !== undefined;
         const commonDir = linked ? pointer(join(gitDir, "commondir"), gitDir, "") : gitDir;
-        return commonDir === null || !isDir(commonDir) ? null : { root: dir, commonDir };
+        return commonDir === null || !isDir(commonDir) ? null : { root: dir, gitDir, commonDir };
       }
       if (isFile) return null;
     }

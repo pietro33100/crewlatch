@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Bash push guard (DESIGN §8). It must stop the obvious ways to push over
+// everyone's integration branch, and must not get in the way of anything else.
+import { describe, expect, it } from "vitest";
+import { type GuardContext, guardCommand } from "../src/push-guard.js";
+
+const ctx = (extra: Partial<GuardContext> = {}): GuardContext => ({
+  protected: new Set(["hack/main", "main"]),
+  branch: () => "task/login",
+  isBranch: (n) => ["main", "hack/main", "task/login", "other"].includes(n),
+  taskBranches: new Set(["task/login"]),
+  ...extra,
+});
+const on = (branch: string | null) => ctx({ branch: () => branch });
+
+describe("denied pushes", () => {
+  it.each([
+    "git push origin hack/main",
+    "git push origin main",
+    "git push origin task/login:hack/main",
+    "git push origin HEAD:main",
+    "git push origin HEAD:refs/heads/main",
+    "git push origin refs/heads/main",
+    "git push origin task/login main",
+    "git push --all origin",
+    "git push --branches",
+    "git push origin 'refs/heads/*:refs/heads/*'",
+    "git -C ../wt push origin main",
+    "git -c user.name=x --no-pager push origin main",
+    "git --git-dir=.git push origin main",
+    "/usr/bin/git push origin main",
+    "FOO=bar git push origin main",
+    "sudo env A=b git push origin main",
+    "git push -u origin main",
+    "git push -o ci.skip origin main",
+    "git push --repo origin main",
+    'git push origin "main"',
+    "git push origin ma\\in",
+    "pnpm test && git push origin main",
+    "false || git push origin main; echo done",
+    "echo hi\ngit push origin main",
+    "(git push origin main)",
+    "true & git push origin main",
+    "git add . | git push origin main",
+    "git push origin \\\n  main",
+  ])("protected branch: %s", (cmd) => {
+    expect(guardCommand(cmd, ctx())).toMatchObject({ kind: "deny", why: "protected" });
+  });
+
+  it.each([
+    "git push --force",
+    "git push -f origin task/login",
+    "git push -uf origin task/login",
+    "git push origin task/login --force",
+    "git push --force-with-lease origin task/login",
+    "git push --force-with-lease=task/login:abc123 origin task/login",
+    "git push origin +task/login",
+    "git push origin +HEAD:other",
+  ])("forced: %s", (cmd) => {
+    expect(guardCommand(cmd, ctx())).toMatchObject({ kind: "deny", why: "force" });
+  });
+
+  it("mirrors, and deletions of protected branches", () => {
+    for (const c of ["git push --mirror", "git push --prune origin 'refs/heads/*'"]) {
+      expect(guardCommand(c, ctx())).toMatchObject({ kind: "deny", why: "mirror" });
+    }
+    for (const c of [
+      "git push origin --delete main",
+      "git push -d origin hack/main",
+      "git push origin :main",
+    ]) {
+      expect(guardCommand(c, ctx())).toMatchObject({ kind: "deny", why: "delete" });
+    }
+  });
+
+  it("a bare push while on a protected branch, wherever -C points", () => {
+    for (const c of [
+      "git push",
+      "git push origin",
+      "git push origin HEAD",
+      "git push -u origin @",
+    ]) {
+      expect(guardCommand(c, on("hack/main"))).toMatchObject({ why: "protected" });
+      expect(guardCommand(c, on("task/login"))).toBeNull();
+      expect(guardCommand(c, on(null))).toBeNull();
+    }
+    const dirs: Array<string | null> = [];
+    const spy = ctx({
+      branch: (d) => {
+        dirs.push(d);
+        return "main";
+      },
+    });
+    expect(guardCommand("git -C ../wt push", spy)).toMatchObject({ why: "protected" });
+    expect(dirs).toEqual(["../wt"]);
+  });
+});
+
+describe("allowed commands", () => {
+  it.each([
+    "git push origin task/login",
+    "git push -u origin HEAD",
+    "git push origin --delete task/old",
+    "git push origin --tags",
+    "git push --dry-run origin main",
+    "git push -n origin main",
+    "git push origin mainline",
+    "git push origin feature/main",
+    "git push --no-force origin task/login",
+    "git status",
+    "git log --grep push main",
+    "git stash push main",
+    "echo git push origin main",
+    'git commit -m "docs: never git push --force; use merge"',
+    "git commit -m 'a\ngit push origin main\n'",
+    "cat > notes.md <<'EOF'\ngit push --force origin main\nEOF",
+    "cat <<-END | tee x\n\tgit push origin main\n\tEND\necho ok",
+    "# git push origin main",
+    "ls # && git push origin main",
+    "rg 'git push' docs",
+    "",
+    "'unterminated git push origin main",
+  ])("%s", (cmd) => {
+    expect(guardCommand(cmd, ctx())).toBeNull();
+  });
+
+  it("still sees a push after a heredoc ends", () => {
+    const cmd = "cat <<EOF > x\nhello\nEOF\ngit push origin main";
+    expect(guardCommand(cmd, ctx())).toMatchObject({ kind: "deny" });
+  });
+});
+
+describe("leaving the claimed branch", () => {
+  it.each(["git switch main", "git checkout other", "git switch -c new", "git checkout -b new"])(
+    "warns: %s",
+    (cmd) => {
+      expect(guardCommand(cmd, ctx())).toEqual({ kind: "warn", leaving: "task/login" });
+    },
+  );
+
+  it.each([
+    "git checkout -- src/a.ts",
+    "git checkout src/a.ts",
+    "git checkout main -- src/a.ts",
+    "git switch task/login",
+    "git checkout",
+  ])("doesn't warn: %s", (cmd) => {
+    expect(guardCommand(cmd, ctx())).toBeNull();
+  });
+
+  it("doesn't warn when not on a claimed branch, and a deny later in the line still wins", () => {
+    expect(guardCommand("git switch main", on("other"))).toBeNull();
+    expect(guardCommand("git switch main && git push origin main", ctx())).toMatchObject({
+      kind: "deny",
+    });
+  });
+});
+
+it("copes with long and hostile input quickly", () => {
+  const t = performance.now();
+  for (const s of ["git push ", "'", "\\", "$(", "<<A\n", "a=b ", "| "]) {
+    guardCommand(s.repeat(50_000), ctx());
+  }
+  expect(performance.now() - t).toBeLessThan(2_000);
+});

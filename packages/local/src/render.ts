@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: Apache-2.0
+// The text Crewlatch puts in front of Claude on its own initiative: deny
+// reasons and session context. It is built from fixed templates plus values
+// with a constrained alphabet (names, task ids, times) and the path Claude
+// itself used. Nothing a peer wrote freely appears here, lease patterns and
+// task titles included (DESIGN §7, invariant 9).
+import { type Lease, type RoomState, rankTasks, type Task } from "@crewlatch/core";
+
+/** Spec §3 budgets, in characters. */
+export const BUDGET = { deny: 200, context: 600 } as const;
+
+// Control, line-separator and bidirectional-override characters.
+const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
+
+/** One line of at most `max` characters, with nothing invisible in it. */
+export const clean = (s: string, max: number): string => {
+  const one = s.replace(UNPRINTABLE, " ").replace(/ {2,}/g, " ").trim();
+  return one.length <= max ? one : `${one.slice(0, max - 1)}…`;
+};
+
+export const midTruncate = (s: string, max: number): string => {
+  if (s.length <= max) return s;
+  const head = Math.ceil((max - 1) / 2);
+  return `${s.slice(0, head)}…${s.slice(s.length - (max - 1 - head))}`;
+};
+
+/** Names are already limited by the relay (§12); this holds even if it misbehaves. */
+export const safeName = (s: string, max = 32): string => {
+  const kept = s.replace(/[^A-Za-z0-9 ._-]/g, "").trim();
+  return kept === "" ? "someone" : kept.slice(0, max);
+};
+
+/** HH:MM on this machine's clock. */
+export const clockTime = (ms: number): string => {
+  const d = new Date(ms);
+  const two = (n: number): string => String(n).padStart(2, "0");
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+};
+
+/** `path` plus fixed text, shortening the path so the whole fits the deny budget. */
+const withPath = (path: string, rest: string): string =>
+  `${midTruncate(clean(path, 512), Math.max(12, BUDGET.deny - rest.length))}${rest}`;
+
+export const blockedReason = (b: {
+  /** The path being edited (ours), not the holder's pattern (theirs). */
+  path: string;
+  lease: Lease;
+  name: string;
+  member: string | null;
+  /** When it runs out, on this machine's clock. */
+  until: number;
+}): string => {
+  const who = [
+    ...(b.member === null ? [] : [safeName(b.member, 24)]),
+    ...(b.lease.task === null ? [] : [`task ${safeName(b.lease.task, 24)}`]),
+  ].join(", ");
+  const held = ` is leased by ${safeName(b.name, 28)}${who === "" ? "" : ` (${who})`}`;
+  const until = ` until ${clockTime(b.until)}.`;
+  const tails = [
+    " Don't work around this: pick other work, or ask your user to talk to them.",
+    " Pick other work, or ask your user.",
+  ];
+  const room = BUDGET.deny - held.length - until.length;
+  const tail = tails.find((t) => room - t.length >= Math.min(b.path.length, 40)) ?? tails[1];
+  return withPath(b.path, `${held}${until}${tail}`);
+};
+
+/** Someone got there first, and we don't know who yet. */
+export const lostRaceReason = (path: string): string =>
+  withPath(path, " was just leased by another agent. Pick other work, or check room_status.");
+
+export const strictReason = (path: string): string =>
+  withPath(
+    path,
+    " isn't leased by you, and this room requires it. Claim a task that covers it, or use the lease tool.",
+  );
+
+export const pushReason = (
+  why: "protected" | "force" | "mirror" | "delete",
+  integration: string,
+): string => {
+  const branch = midTruncate(clean(integration, 200), 40);
+  switch (why) {
+    case "protected":
+      return `Pushing to ${branch} or the default branch is blocked in this room: work lands there through the merge queue. Push your task branch instead.`;
+    case "force":
+      return "Force pushes are blocked in this room, because they can destroy a teammate's commits. Push normally, or ask your user.";
+    case "mirror":
+      return "Mirror and prune pushes are blocked in this room, because they can delete teammates' branches.";
+    case "delete":
+      return `Deleting ${branch} or the default branch is blocked in this room.`;
+  }
+};
+
+export const leavingBranch = (branch: string): string =>
+  `[crewlatch] You're leaving ${midTruncate(clean(branch, 200), 80)}, the branch of a task you claimed. Switch back before you work on it again.`;
+
+/** "a, b, c, +4 more" within `max` characters. */
+const listed = (items: string[], max: number): string => {
+  const out: string[] = [];
+  let used = 0;
+  for (const it of items) {
+    const reserve = items.length > out.length + 1 ? 12 : 0;
+    if (used + it.length + 2 + reserve > max) break;
+    out.push(it);
+    used += it.length + 2;
+  }
+  const left = items.length - out.length;
+  if (left > 0) out.push(`+${left} more`);
+  return out.join(", ");
+};
+
+export const ACTIVE: ReadonlySet<Task["status"]> = new Set([
+  "claimed",
+  "blocked",
+  "queued",
+  "merging",
+]);
+
+export const tasksOf = (s: RoomState, agentId: string): Task[] =>
+  Object.values(s.tasks)
+    .filter((t) => t.claimant === agentId && ACTIVE.has(t.status))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
+
+/**
+ * The SessionStart context (≤ 600 characters): who I am, who's here, what I
+ * hold and what's ready. Without an agent, only what's true for the whole room.
+ */
+export const contextText = (s: RoomState, agentId: string | null, now: number): string => {
+  const me = agentId !== null && Object.hasOwn(s.agents, agentId) ? s.agents[agentId] : undefined;
+  const lines: string[] = [
+    me === undefined
+      ? "[crewlatch] This repo is shared with other agents through a Crewlatch room."
+      : `[crewlatch] You are ${safeName(me.name)} in this repo's Crewlatch room, shared with other agents.`,
+  ];
+  const online = Object.values(s.agents)
+    .filter((a) => a.status !== "offline" && a.id !== agentId)
+    .map((a) => {
+      const m = Object.hasOwn(s.members, a.member_id) ? s.members[a.member_id] : undefined;
+      return `${safeName(a.name, 28)}${m === undefined ? "" : ` (${safeName(m.name, 24)})`}`;
+    })
+    .sort();
+  lines.push(online.length === 0 ? "Nobody else is online." : `Online: ${listed(online, 110)}.`);
+  if (me !== undefined) {
+    const mine = tasksOf(s, me.id).map((t) => {
+      const id = safeName(t.id, 40);
+      return `${id} (${t.status}, branch task/${id})`;
+    });
+    lines.push(mine.length === 0 ? "You hold no task." : `Your tasks: ${listed(mine, 130)}.`);
+  }
+  const ready = rankTasks(s, agentId ?? "", [], now).map((id) => safeName(id, 64));
+  if (s.paused) lines.push("The room is paused: no new claims.");
+  else lines.push(ready.length === 0 ? "No task is ready." : `Ready: ${listed(ready, 110)}.`);
+  lines.push(
+    "Claim a task before working on it. Edits to files others have leased are blocked; don't work around that.",
+  );
+  const text = lines.join("\n");
+  return text.length <= BUDGET.context ? text : `${text.slice(0, BUDGET.context - 1)}…`;
+};
