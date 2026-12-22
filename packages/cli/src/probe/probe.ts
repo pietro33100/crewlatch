@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-// Does this Claude Code still do the three things Crewlatch relies on without
+// Does this Claude Code still do the four things Crewlatch relies on without
 // documentation? Runs the real `claude` with the real plugin against a local
 // stub. `crewlatch doctor` and the contract tests use the same code.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { NO_PID } from "../../../local/src/data.js";
 import { pushReason } from "../../../local/src/render.js";
+import { DEAF_GRACE_MS, WaitSocket } from "../../../local/src/wait.js";
+import { type Held, WAKE_LINE } from "../../../local/src/wake.js";
 import { hasPython, Sandbox, sleep, until } from "./sandbox.js";
 import { type Body, type Script, startStub } from "./stub.js";
 
@@ -231,5 +233,106 @@ export const probeResume = async (
   } finally {
     await stub.close();
     sb.remove();
+  }
+};
+
+export interface WakeEvidence {
+  /** Claude Code ran the Stop hook that waits, and it stayed. */
+  waited: boolean;
+  /** A turn began by itself, with our line in it. */
+  started: boolean;
+  /** That turn ran our prompt hook, which knew it for a wake. */
+  recognised: boolean;
+  /** From the wake to the request to the model. */
+  ms: number | null;
+}
+
+/**
+ * U4: a waiter that ends with exit code 2 starts a turn in an idle session, and
+ * that turn's prompt hook can tell. Here the waiter holds a line to us, not to the server.
+ */
+export const probeWake = async (
+  o: ProbeOptions,
+): Promise<Outcome & { evidence?: WakeEvidence }> => {
+  if (o.platform === "win32") {
+    return notChecked("this check needs a pseudo-terminal, which it can't open on Windows");
+  }
+  if (!hasPython()) return notChecked("this check needs python3 to open a pseudo-terminal");
+  const line: { held: Held | null } = { held: null };
+  const socket = new WaitSocket(
+    () => "stop",
+    () => {},
+    DEAF_GRACE_MS,
+    {
+      hold: (h) => {
+        line.held = h;
+      },
+      drop: () => {},
+    },
+  );
+  const address = socket.listen();
+  let sb: Sandbox | undefined;
+  const run = () => sb?.data.runs()[0];
+  let wokenAt: number | null = null;
+  const stub = await startStub((body) => {
+    if (woken(body)) wokenAt ??= performance.now();
+    // By now the server knows its session, and won't write its own address again.
+    const pid = filed(box).server[0];
+    const mine = run();
+    if (pid !== undefined && mine !== undefined && address !== null) {
+      box.data.writeRun(pid, { ...mine, socket: address });
+    }
+    return [{ text: "ok" }];
+  });
+  const box = new Sandbox(o.claude, o.plugin, stub, o.env);
+  sb = box;
+  const woken = (b: Body): boolean => has(b, WAKE_LINE);
+  try {
+    if (address === null) return notChecked("this machine gives us no socket to wait on");
+    if (o.listHook === true) sb.data.setListHook(true);
+    const s = sb.interactive();
+    try {
+      const stuck = (): void => o.debug?.(`${s.seen().slice(-1_500)}\n${hookLog(box.debug())}`);
+      if (!(await s.open(() => run() !== undefined))) {
+        stuck();
+        return notChecked("the interactive test session didn't get as far as its prompt");
+      }
+      if (!(await s.say("hello", () => stub.requests.length > 0))) {
+        stuck();
+        return notChecked("the interactive test session didn't answer a prompt");
+      }
+      const waited = await until(() => line.held !== null, REPORT_MS);
+      const evidence: WakeEvidence = { waited, started: false, recognised: false, ms: null };
+      if (!waited) {
+        stuck();
+        return { ...notChecked("the Stop hook that waits for messages didn't start"), evidence };
+      }
+      await sleep(500); // idle, as a session usually is
+      const at = performance.now();
+      line.held?.wake();
+      evidence.started = await until(() => wokenAt !== null, REPORT_MS, 10);
+      if (evidence.started) evidence.ms = Math.round((wokenAt ?? at) - at);
+      const version = run()?.cc_version ?? "";
+      evidence.recognised = await until(
+        () => box.data.readVerdict(version, "u4")?.verdict === "ok",
+        evidence.started ? 3_000 : 0,
+      );
+      if (evidence.started && evidence.recognised) {
+        return { ...pass("a waiting hook woke an idle session, and Crewlatch heard"), evidence };
+      }
+      stuck();
+      const what = evidence.started
+        ? "the session woke, but Crewlatch's prompt hook couldn't tell"
+        : "a waiting hook ended, and no turn began";
+      return { ...fail(what), evidence };
+    } finally {
+      await s.quit();
+    }
+  } catch {
+    return notChecked("the test session failed");
+  } finally {
+    socket.close();
+    await stub.close();
+    box.remove();
   }
 };

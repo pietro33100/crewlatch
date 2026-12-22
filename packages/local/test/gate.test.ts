@@ -93,7 +93,7 @@ describe("when the relay is slow", () => {
 describe("at launch", () => {
   it("waits for the room once, then goes on and says which file it was", async () => {
     w = await World.create();
-    slowly(9_000);
+    w.stick();
     const a = w.start("s-a");
     const first = await edit(a, "src/a.ts");
     expect(first.ms).toBeGreaterThan(2_900);

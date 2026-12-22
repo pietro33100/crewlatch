@@ -20,6 +20,7 @@ import {
 } from "../src/shim.js";
 import { INSTRUCTIONS } from "../src/tools.js";
 import { askFront, WaitSocket } from "../src/wait.js";
+import { WAKE_LINE } from "../src/wake.js";
 import { McpClient } from "./support/mcp-client.js";
 import { World } from "./support/world.js";
 
@@ -80,7 +81,15 @@ describe("the MCP server", () => {
       instructions: INSTRUCTIONS,
       capabilities: { tools: { listChanged: true } },
     });
-    expect(await mcp.tools()).toEqual(["room_status", "claim_task", "task_update", "lease"]);
+    expect(await mcp.tools()).toEqual([
+      "room_status",
+      "claim_task",
+      "task_update",
+      "lease",
+      "send",
+      "inbox",
+      "contract",
+    ]);
     expect(await mcp.hook("pre_edit", { path: join(w.root, "a.ts"), session: "s-1" })).toEqual({});
     expect(w.data.readVerdict("2.1.355", "u1")).toMatchObject({ verdict: "ok", by: "session" });
     await expect(mcp.call("nope")).resolves.toBe("Unknown tool.");
@@ -106,7 +115,7 @@ describe("the MCP server", () => {
     w.join();
     await mcp.hook("prompt", { session: "s-1" });
     await vi.waitFor(() => expect(mcp.notifications).toContain("notifications/tools/list_changed"));
-    expect((await mcp.tools()).length).toBe(4);
+    expect((await mcp.tools()).length).toBe(7);
     await vi.waitFor(() => expect(w.data.readRun(PID)).not.toBeNull());
   });
 
@@ -353,5 +362,79 @@ describe("the waiter's socket", () => {
     expect(await askFront(path)).toBe("ok");
     s.close();
     expect(await askFront(path)).toBe("gone");
+  });
+});
+
+describe("a waiter that stays (A4)", () => {
+  const up = async (): Promise<Running> => {
+    sessionStart(stdinOf("s-1"), env());
+    const r = await start();
+    await r.mcp.initialize();
+    await vi.waitFor(() => expect(w.data.readRun(PID)).not.toBeNull());
+    await r.mcp.hook("prompt", { session: "s-1", text: "hello" });
+    await vi.waitFor(() => expect(r.front.agent.agentId).not.toBeNull());
+    return r;
+  };
+  const quiet = async (p: Promise<unknown>, ms = 200): Promise<boolean> =>
+    (await Promise.race([p.then(() => "over"), new Promise((f) => setTimeout(f, ms, "quiet"))])) ===
+    "quiet";
+  const urge = async (to: string, priority = "urgent"): Promise<void> => {
+    const b = await w.online("s-b");
+    const r = await b.agent.cmd("send", {
+      to,
+      type: "blocked",
+      text: `SECRET ${priority}`,
+      priority,
+    });
+    expect(r).toMatchObject({ ok: true });
+  };
+
+  it("wakes Claude with our fixed line when something urgent comes, and never before", async () => {
+    const r = await up();
+    await r.mcp.hook("stop", { session: "s-1" });
+    const wait = checkFront(stdinOf("s-1"), env(), 300, true);
+    const me = `agent:${w.state.agents[r.front.agent.agentId ?? ""]?.name}`;
+    await urge(me, "normal");
+    expect(await quiet(wait)).toBe(true);
+    await urge(me);
+    expect(await wait).toBe(WAKE_LINE);
+    const text = `<task-notification>\n<summary>Stop hook feedback: ${WAKE_LINE}</summary>`;
+    const out = JSON.stringify(await r.mcp.hook("prompt", { session: "s-1", text }));
+    expect(out).toContain("SECRET urgent");
+    expect(w.data.readVerdict("2.1.355", "u4")).toMatchObject({ verdict: "ok", by: "session" });
+  });
+
+  it("lets go in silence at the next prompt, and at an ordinary goodbye", async () => {
+    const r = await up();
+    await r.mcp.hook("stop", { session: "s-1" });
+    const first = checkFront(stdinOf("s-1"), env(), 300, true);
+    expect(await quiet(first)).toBe(true);
+    await r.mcp.hook("prompt", { session: "s-1", text: "more" });
+    expect(await first).toBeNull();
+    await r.mcp.hook("stop", { session: "s-1" });
+    const second = checkFront(stdinOf("s-1"), env(), 3_000, true);
+    expect(await quiet(second)).toBe(true);
+    const t = performance.now();
+    r.stdin.end(); // `claude -p` holds its exit for us (F58)
+    expect(await second).toBeNull();
+    expect(performance.now() - t).toBeLessThan(500);
+  });
+
+  it("says so once if the server crashes while it waits, but not if it was replaced", async () => {
+    const r = await up();
+    await r.mcp.hook("stop", { session: "s-1" });
+    const one = checkFront(stdinOf("s-1"), env(), 300, true);
+    expect(await quiet(one)).toBe(true);
+    r.front.close(false);
+    expect(await one).toBe(LINES.dead);
+
+    const again = await up();
+    await again.mcp.hook("stop", { session: "s-1" });
+    const two = checkFront(stdinOf("s-1"), env(), 300, true);
+    expect(await quiet(two)).toBe(true);
+    again.front.close(false);
+    const run = w.data.readRun(PID);
+    if (run !== null) w.data.writeRun(PID, { ...run, pid: run.pid + 1 });
+    expect(await two).toBeNull();
   });
 });

@@ -28,10 +28,18 @@ const seed = async (...tasks: unknown[]): Promise<void> => {
 describe("the tool list", () => {
   it("fits its token budget", () => {
     const tools = listTools(a.agent);
-    expect(tools.map((t) => t.name)).toEqual(["room_status", "claim_task", "task_update", "lease"]);
+    expect(tools.map((t) => t.name)).toEqual([
+      "room_status",
+      "claim_task",
+      "task_update",
+      "lease",
+      "send",
+      "inbox",
+      "contract",
+    ]);
     const chars = JSON.stringify(tools).length + INSTRUCTIONS.length;
-    console.log(`4 tools and the instructions: about ${Math.ceil(chars / 4)} tokens`);
-    expect(chars / 4).toBeLessThanOrEqual(1_200);
+    console.log(`7 tools and the instructions: about ${Math.ceil(chars / 4)} tokens`);
+    expect(chars / 4).toBeLessThanOrEqual(2_000);
     expect(INSTRUCTIONS.length).toBeLessThanOrEqual(400);
   });
 

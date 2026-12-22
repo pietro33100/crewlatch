@@ -76,7 +76,7 @@ describe("the edit gate", () => {
     expect(await timed(a)).toBeLessThan(500);
     w.hub.down = false;
     const b = w.start("s-b");
-    w.hub.enqueue(() => new Promise((r) => setTimeout(r, 6_000)));
+    w.stick();
     expect(await timed(b)).toBeLessThan(GATE_MS); // inside the hook's own 5 s (A17)
   }, 20_000);
 

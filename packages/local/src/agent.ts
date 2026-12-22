@@ -17,6 +17,7 @@ import type {
 } from "./client/client.js";
 import { type DataDir, isSessionId, type RepoData } from "./data.js";
 import { currentBranch } from "./git.js";
+import { Mailbox } from "./mailbox.js";
 import { BUDGET, contextText, safeName, tasksOf } from "./render.js";
 import { findRepo, type LoadedRepo, loadRepo, repoKey } from "./repo.js";
 import { HookLog } from "./wait.js";
@@ -91,6 +92,15 @@ export class LocalAgent {
   ccVersion: string | null = null;
   /** The session whose context Claude already has. */
   shownFor: string | null = null;
+  readonly mail: Mailbox;
+  /** The turn Claude is in: whether a person started it, and what it has sent since. */
+  turn = { prompted: false, sent: 0 };
+  /** Whether urgent messages can't wake this session until its user writes. For room_status. */
+  wakesSpent: () => boolean = () => false;
+  /** Counts something for `doctor --stats`. */
+  record: (event: string, more?: Readonly<Record<string, string>>) => void = () => {};
+  /** Called when the room has changed, so something may be waiting for Claude. */
+  onNews: () => void = () => {};
   /** Called whenever the relay is reachable again, with the room's state known. */
   onOnline: () => void = () => {};
   /** Called when this process starts to speak for an agent. */
@@ -123,6 +133,11 @@ export class LocalAgent {
     this.now = o.now ?? Date.now;
     this.log = o.log ?? (() => {});
     this.cache = new RoomCache(this.now);
+    this.mail = new Mailbox(
+      this.cache,
+      () => this.agentId,
+      () => this.repoData,
+    );
     this.repo = loadRepo(o.cwd);
     this.openData();
   }
@@ -138,6 +153,10 @@ export class LocalAgent {
   }
   get cwd(): string {
     return this.o.cwd;
+  }
+  /** Between turns, as far as our hooks know. */
+  get idle(): boolean {
+    return this.activity === "idle";
   }
   get online(): boolean {
     return this.status.kind === "online";
@@ -310,9 +329,11 @@ export class LocalAgent {
     if (this.agentId !== null && this.session !== null) {
       this.repoData?.remember(this.session, this.agentId, this.now());
     }
+    this.mail.open();
     this.scheduleRenewal();
     this.saveSoon();
     this.wake(true);
+    this.onNews();
   }
 
   private onEvents(events: RoomEvent[]): void {
@@ -323,6 +344,7 @@ export class LocalAgent {
       for (const p of e.payload.lease.patterns) this.acquiring.delete(p);
     }
     this.saveSoon();
+    this.onNews();
   }
 
   /** Whether the relay has told us the room's state, and which agent we are in it. */
@@ -502,14 +524,15 @@ export class LocalAgent {
   // --------------------------------------------------------------- context
 
   /** What Claude should know about the room, or null if nothing is known yet. */
-  context(): string | null {
+  context(unread = true): string | null {
     const s = this.cache.state;
     // A state restored from disk has no tasks in it, so it can't describe the room.
     if (s === null || !this.cache.live) {
       const saved = this.repoData?.readContext(this.agentId) ?? null;
       return saved?.text ?? null;
     }
-    return contextText(s, this.agentId, this.cache.now());
+    const waiting = unread ? this.mail.unread().length : 0;
+    return contextText(s, this.agentId, this.cache.now(), waiting);
   }
 
   /** Something Claude should hear once, at the next hook that can say it. One line. */
@@ -543,7 +566,8 @@ export class LocalAgent {
     this.repoData.writeState(s, this.cache.offset);
     this.repoData.writeContext(null, { text: contextText(s, null, this.cache.now()), at });
     if (this.agentId !== null) {
-      const text = contextText(s, this.agentId, this.cache.now());
+      const text = contextText(s, this.agentId, this.cache.now(), this.mail.unread().length);
+      this.mail.save();
       this.repoData.writeContext(this.agentId, { text, at });
     }
   }
@@ -565,6 +589,7 @@ export class LocalAgent {
   close(): void {
     clearTimeout(this.launchTimer);
     clearTimeout(this.renewTimer);
+    this.onNews = () => {};
     this.save();
     this.gen += 1;
     this.link?.stop();

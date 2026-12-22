@@ -13,7 +13,7 @@ import { Hooks } from "./hooks.js";
 import { Metrics } from "./metrics.js";
 import { repoKey } from "./repo.js";
 import { callTool, INSTRUCTIONS, listTools } from "./tools.js";
-import { WaitSocket } from "./wait.js";
+import { DEAF_GRACE_MS, WaitSocket } from "./wait.js";
 
 export interface FrontOptions {
   env: Readonly<Record<string, string | undefined>>;
@@ -56,15 +56,19 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
     },
     onSession: () => writeRun(),
   });
-  const metrics = new Metrics(() =>
-    agent.repo.kind === "ready"
-      ? join(data.repo(repoKey(agent.repo.repo.commonDir)).dir, "metrics.jsonl")
-      : null,
+  const metrics = new Metrics(
+    () =>
+      agent.repo.kind === "ready"
+        ? join(data.repo(repoKey(agent.repo.repo.commonDir)).dir, "metrics.jsonl")
+        : null,
+    () => agent.session,
   );
   const hooks = new Hooks(agent, metrics);
   const waiting = new WaitSocket(
     () => agent.heard.take(),
     () => data.noteVerdict(agent.ccVersion, "u1", { verdict: "broken", by: "session" }, Date.now()),
+    DEAF_GRACE_MS,
+    hooks.waker,
   );
 
   const writeRun = (): void => {
@@ -141,8 +145,10 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
     closed = true;
     agent.close();
     metrics.flush();
-    waiting.close();
+    hooks.waker.close();
+    // Before the line is cut, so that a waiter on it knows this for a goodbye.
     if (goodbye) data.removeRun(o.claudePid, process.pid);
+    waiting.close();
     o.onClosed?.();
   };
   server.onclose = () => close();

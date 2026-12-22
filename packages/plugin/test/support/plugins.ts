@@ -15,6 +15,10 @@ export type Break =
   | "u2"
   /** As if something stood between Claude Code and the server it starts. */
   | "u3"
+  /** As if a hook that ends with exit code 2 no longer woke a session. */
+  | "u4"
+  /** As if a woken turn's prompt no longer said what woke it. */
+  | "u4-prompt"
   /** As if hooks were no longer given CLAUDE_PID. */
   | "no-pid"
   /** As if the server crashed on start. */
@@ -48,6 +52,8 @@ export const brokenPlugin = (how: Break): string => {
   };
   if (how === "u1") edit("hooks/hooks.json", /"_hook"/g, '"_hook_that_is_not_there"');
   if (how === "u2") edit("hooks/hooks.json", "clear|compact|resume", "clear|compact");
+  if (how === "u4") edit("dist/waiter.js", "process.exitCode = 2", "process.exitCode = 0");
+  if (how === "u4-prompt") edit("hooks/hooks.json", /\$\{prompt\}/, "");
   if (how === "u3") {
     writeFileSync(
       join(root, "dist", "between.js"),

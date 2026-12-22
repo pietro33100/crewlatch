@@ -63,8 +63,8 @@ export const blockedReason = (b: Holding): string => {
   const held = ` is leased by ${holder(b)}`;
   const until = ` until ${clockTime(b.until)}.`;
   const tails = [
-    " Don't work around this: pick other work, or ask your user to talk to them.",
-    " Pick other work, or ask your user.",
+    " Don't work around this: pick other work, or use send to ask them for it.",
+    " Pick other work, or ask with send.",
   ];
   const room = BUDGET.deny - held.length - until.length;
   const tail = tails.find((t) => room - t.length >= Math.min(b.path.length, 40)) ?? tails[1];
@@ -138,6 +138,9 @@ export const pushReason = (
   }
 };
 
+export const sayReason =
+  "`crewlatch say` speaks for your user, so only they can start it, with /crewlatch:say. To write to other agents yourself, use the send tool.";
+
 export const leavingBranch = (branch: string): string =>
   `[crewlatch] You're leaving ${midTruncate(clean(branch, 200), 80)}, the branch of a task you claimed. Switch back before you work on it again.`;
 
@@ -176,7 +179,12 @@ export const tasksOf = (s: RoomState, agentId: string): Task[] =>
  * The SessionStart context (≤ 600 characters): who I am, who's here, what I
  * hold and what's ready. Without an agent, only what's true for the whole room.
  */
-export const contextText = (s: RoomState, agentId: string | null, now: number): string => {
+export const contextText = (
+  s: RoomState,
+  agentId: string | null,
+  now: number,
+  unread = 0,
+): string => {
   const me = agentId !== null && Object.hasOwn(s.agents, agentId) ? s.agents[agentId] : undefined;
   const lines: string[] = [
     me === undefined
@@ -201,6 +209,7 @@ export const contextText = (s: RoomState, agentId: string | null, now: number): 
   const ready = rankTasks(s, agentId ?? "", [], now).map((id) => safeName(id, 64));
   if (s.paused) lines.push("The room is paused: no new claims.");
   else lines.push(ready.length === 0 ? "No task is ready." : `Ready: ${listed(ready, 110)}.`);
+  if (unread > 0) lines.push(`Unread messages: ${unread}. Call inbox to read them.`);
   lines.push(
     "Claim a task before working on it. Edits to files others have leased are blocked; don't work around that.",
   );

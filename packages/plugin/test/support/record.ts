@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Writes this Claude Code version into compat.json, so `crewlatch doctor` can
 // trust it without a probe. Only after a contract run in which every test
-// passed and U1, U2 and U3 were each proved; never from a filtered run.
+// passed and U1 to U4 were each proved; never from a filtered run.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Reporter, TestModule } from "vitest/node";
+import type { Behaviour } from "../../../local/src/data.js";
 
-export type Proved = "u1" | "u2" | "u3";
+export type Proved = Behaviour;
+/** All of them: the compiler minds if one is missing. (vitest loads this file without our aliases.) */
+const EACH: Readonly<Record<Proved, true>> = { u1: true, u2: true, u3: true, u4: true };
 declare module "vitest" {
   interface TaskMeta {
     /** The behaviours this test proves, if it passes, and on which Claude Code. */
@@ -34,7 +37,8 @@ export class Recorder implements Reporter {
       }
     }
     const [version, another] = versions;
-    if (proved.size < 3 || version === undefined || another !== undefined) return;
+    if (proved.size < Object.keys(EACH).length || version === undefined || another !== undefined)
+      return;
     const path = join(this.plugin, "compat.json");
     const compat = JSON.parse(readFileSync(path, "utf8")) as {
       passed: Record<string, Record<string, string>>;

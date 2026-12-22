@@ -55,6 +55,7 @@ interface Check {
   done: Promise<Verdict>;
   /** False if Claude Code stopped waiting before it had our answer. */
   answered: boolean;
+  /** Whether it is in the metrics, where each edit counts once. */
   counted: boolean;
   after: Promise<HookOutput> | null;
 }
@@ -87,7 +88,13 @@ export class EditGate {
       if (i.id !== "") this.remember(i.id, c);
     }
     const v = await c.done;
-    if (signal?.aborted !== true) c.answered = true;
+    if (signal?.aborted !== true) {
+      c.answered = true;
+      if (v.kind === "ok") this.record(c, "checked");
+      else if (v.kind === "held" || v.kind === "lost" || v.kind === "strict") {
+        this.record(c, "refused");
+      }
+    }
     switch (v.kind) {
       case "held":
         return deny(blockedReason(this.details(path, v.by)));
@@ -255,10 +262,14 @@ export class EditGate {
   }
 
   private count(c: Check, why: string): void {
-    if (c.counted) return;
+    if (this.record(c, "unchecked", why)) this.agent.unchecked += 1;
+  }
+
+  private record(c: Check, result: "checked" | "refused" | "unchecked", why?: string): boolean {
+    if (c.counted) return false;
     c.counted = true;
-    this.agent.unchecked += 1;
-    this.metrics.flag(why);
+    this.metrics.event("edit", { result, ...(why === undefined ? {} : { why }) });
+    return true;
   }
 
   private remember(id: string, c: Check): void {

@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // The private socket between the Stop hook's waiter and the local process
-// (A4, A11). In Phase 3 it answers one question at each Stop: did this turn's
-// own Stop hook reach this process? The waiter prints only its own fixed lines, so
-// nothing read from here can reach Claude. The socket's name is random and
-// kept in a private file, so no one else can guess it or sit on it.
+// (A4, A11). At each Stop it answers one question: did this turn's own Stop hook
+// reach this process? Then a waiter that stays is kept on the line until there
+// is a reason to wake Claude, or a new turn begins. The waiter prints only its
+// own fixed lines, so nothing read from here can reach Claude. The socket's name
+// is random and kept in a private file, so no one else can guess it or sit on it.
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { Held } from "./wake.js";
 
 /** macOS allows 104 bytes for a socket path. */
 const MAX_PATH = 100;
@@ -22,6 +24,14 @@ const SAME_STOP_MS = 10_000;
 /** `deaf`: no hook has ever arrived. `lost`: they did, but this turn's didn't. */
 export type Answer = "ok" | "deaf" | "lost";
 export type Heard = "stop" | "before" | "never";
+/** How a wait on the line ends. `cut`: the other side went away without a word. */
+export type Ending = "wake" | "bye" | "cut";
+
+/** Where waiters that stay on the line go (wake.ts). */
+export interface Line {
+  hold(h: Held): void;
+  drop(h: Held): void;
+}
 
 /**
  * Which hooks have reached this process. Claude Code runs the waiter and our
@@ -56,6 +66,7 @@ export class WaitSocket {
     private readonly heard: () => Heard,
     private readonly onDeaf: () => void,
     private readonly graceMs = DEAF_GRACE_MS,
+    private readonly line: Line | null = null,
   ) {}
 
   /**
@@ -108,6 +119,7 @@ export class WaitSocket {
       if (got.length > MAX_LINE) end();
       else if (got.includes("\n")) {
         s.removeAllListeners("data");
+        s.resume(); // or its end would go unnoticed
         this.answer(s);
       }
     });
@@ -117,7 +129,8 @@ export class WaitSocket {
     const until = Date.now() + this.graceMs;
     const look = (): void => {
       const heard = this.heard();
-      if (heard === "stop") s.end('{"ok":1}\n');
+      if (s.destroyed) return;
+      if (heard === "stop") this.keep(s);
       else if (Date.now() < until) setTimeout(look, 50);
       else if (heard === "before") s.end('{"lost":1}\n');
       else {
@@ -126,6 +139,24 @@ export class WaitSocket {
       }
     };
     look();
+  }
+
+  /** All is well. A waiter that has no more to ask hangs up now; the others stay. */
+  private keep(s: Socket): void {
+    if (this.line === null) {
+      s.end('{"ok":1}\n');
+      return;
+    }
+    const { line } = this;
+    s.write('{"ok":1}\n');
+    s.setTimeout(0);
+    s.unref();
+    const h: Held = {
+      wake: () => void s.end('{"wake":1}\n'),
+      bye: () => void s.end('{"bye":1}\n'),
+    };
+    s.on("close", () => line.drop(h));
+    line.hold(h);
   }
 
   close(): void {
@@ -141,28 +172,42 @@ export class WaitSocket {
   }
 }
 
-/** The waiter's side: asks once. `gone` when nothing answers. */
+/**
+ * The waiter's side. Asks once, and with `stay` holds the line after "ok" until
+ * the process says something or goes away. `gone` when nothing answers.
+ */
 export const askFront = (
   path: string,
-  timeoutMs = DEAF_GRACE_MS + 2_000,
-): Promise<Answer | "gone"> =>
+  o: { timeoutMs?: number; stay?: boolean } = {},
+): Promise<Answer | "gone" | Ending> =>
   new Promise((resolve) => {
     let got = "";
+    let held = false;
     const s = connect(path);
-    const done = (a: Answer | "gone"): void => {
+    const done = (a: Answer | "gone" | Ending): void => {
       s.destroy();
       resolve(a);
     };
-    s.setTimeout(timeoutMs, () => done("gone"));
-    s.on("error", () => done("gone"));
-    s.on("close", () => done("gone"));
+    const lost = (): void => done(held ? "cut" : "gone");
+    s.setTimeout(o.timeoutMs ?? DEAF_GRACE_MS + 2_000, lost);
+    s.on("error", lost);
+    s.on("close", lost);
     s.on("connect", () => s.write('{"wait":1}\n'));
     s.setEncoding("utf8");
     s.on("data", (chunk: string) => {
       got = (got + chunk).slice(0, MAX_LINE);
-      if (got === '{"ok":1}\n') done("ok");
-      else if (got === '{"deaf":1}\n') done("deaf");
-      else if (got === '{"lost":1}\n') done("lost");
-      else if (got.includes("\n")) done("gone");
+      for (let end = got.indexOf("\n"); end >= 0; end = got.indexOf("\n")) {
+        const line = got.slice(0, end);
+        got = got.slice(end + 1);
+        if (line === '{"ok":1}' && !held && o.stay === true) {
+          held = true;
+          s.setTimeout(0);
+        } else if (line === '{"ok":1}' && !held) return done("ok");
+        else if (line === '{"deaf":1}' && !held) return done("deaf");
+        else if (line === '{"lost":1}' && !held) return done("lost");
+        else if (line === '{"wake":1}' && held) return done("wake");
+        else if (line === '{"bye":1}' && held) return done("bye");
+        else return lost();
+      }
     });
   });

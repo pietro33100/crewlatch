@@ -50,6 +50,15 @@ export class World {
   room!: Awaited<ReturnType<TestRelay["createRoom"]>>;
   private readonly procs: Proc[] = [];
   private pids = 1_000;
+  private skew = 0;
+  private stuck: Array<() => void> = [];
+  private readonly now = (): number => Date.now() + this.skew;
+
+  /** Time passes, here and at the relay, whose clock otherwise stands still. */
+  advance(ms: number): void {
+    this.skew += ms;
+    this.hub.relay.clock.t += ms;
+  }
 
   static async create(
     settings: Record<string, unknown> = {},
@@ -89,6 +98,11 @@ export class World {
     return root;
   }
 
+  /** The relay answers nothing more until the test is over. */
+  stick(): void {
+    this.hub.enqueue(() => new Promise((r) => this.stuck.push(r)));
+  }
+
   /** Starts a Claude Code process. `pid` lets a test restart one in place. */
   start(session: string, opts: { pid?: number; cwd?: string; openLink?: OpenLink } = {}): Proc {
     const pid = opts.pid ?? ++this.pids;
@@ -99,12 +113,13 @@ export class World {
       data: this.data,
       claudePid: pid,
       openLink: opts.openLink ?? directLink(this.hub.open),
+      now: this.now,
       onReady: () => {
         ready += 1;
       },
     });
     agent.ccVersion = "2.1.355";
-    const hooks = new Hooks(agent, new Metrics(() => null));
+    const hooks = new Hooks(agent, new Metrics(() => null), this.now);
     const proc: Proc = {
       agent,
       hooks,
@@ -142,6 +157,7 @@ export class World {
 
   async stop(): Promise<void> {
     for (const p of this.procs) p.agent.close();
+    for (const go of this.stuck) go();
     await this.hub.settle();
     rmSync(this.dir, { recursive: true, force: true });
   }

@@ -52,6 +52,10 @@ export type LaunchFile = z.output<typeof LaunchSchema>;
 const SessionSchema = z.object({ agent: IdSchema, seen: z.number() });
 const ContextSchema = z.object({ text: z.string().max(2_000), at: z.number() });
 export type SavedContext = z.output<typeof ContextSchema>;
+const Seqs = z.array(z.number().int().nonnegative()).max(2_000);
+/** Which messages an agent has heard and read (mailbox.ts). Numbers only, no text. */
+const MailSchema = z.object({ floor: z.number().int().nonnegative(), done: Seqs, unread: Seqs });
+export type MailMarks = z.output<typeof MailSchema>;
 const StateSchema = z.object({
   state: z.record(z.string(), z.unknown()),
   /** The relay's clock minus ours, when it was saved. */
@@ -60,7 +64,7 @@ const StateSchema = z.object({
 export type SavedState = z.output<typeof StateSchema>;
 
 /** The Claude Code behaviours Crewlatch relies on without documentation. */
-export const BEHAVIOURS = ["u1", "u2", "u3"] as const;
+export const BEHAVIOURS = ["u1", "u2", "u3", "u4"] as const;
 export type Behaviour = (typeof BEHAVIOURS)[number];
 const VerdictSchema = z.object({
   verdict: z.enum(["ok", "broken"]),
@@ -269,6 +273,16 @@ export class RepoData {
   }
   writeContext(agent: string | null, c: SavedContext): void {
     this.data.write(this.contextPath(agent), c);
+  }
+
+  private mailPath = (agent: string): string => join(this.dir, "mail", `${agent}.json`);
+  readMail(agent: string): MailMarks | null {
+    return IdSchema.safeParse(agent).success
+      ? this.data.read(this.mailPath(agent), MailSchema)
+      : null;
+  }
+  writeMail(agent: string, m: MailMarks): void {
+    if (IdSchema.safeParse(agent).success) this.data.write(this.mailPath(agent), m);
   }
 
   /** The last known leases, so a new process can answer hooks before it has connected. */

@@ -2,11 +2,13 @@
 // The two command hooks, as plain functions. `sessionStart` covers launches,
 // where mcp_tool hooks don't run (A2): it prints the context the local process
 // saved, and leaves a note of which session this is. `checkFront` runs at each
-// Stop and speaks up, once, if edits aren't being lease-checked (A11, U1, U3).
-import { type DataDir, isSessionId } from "./data.js";
+// Stop: it speaks up, once, if edits aren't being lease-checked (A11, U1, U3),
+// and otherwise may stay on the line to wake Claude for an urgent message (A4).
+import { type DataDir, isSessionId, type RunFile } from "./data.js";
 import { BUDGET, FORKED } from "./render.js";
 import { type LoadedRepo, loadRepo, repoKey } from "./repo.js";
 import { askFront } from "./wait.js";
+import { WAKE_LINE } from "./wake.js";
 
 export const MIN_NODE = "24.15.0";
 
@@ -132,11 +134,16 @@ export const LINES = {
 /** The server may still be starting when the first turn ends. */
 const START_WAIT_MS = 3_000;
 
-/** The line to wake Claude with, or null when all is well (or it has been said). */
+/**
+ * The line to wake Claude with, or null when all is well (or it has been said).
+ * With `stay`, all being well is not the end: it waits until the server has an
+ * urgent message for this session, or a new turn begins.
+ */
 export const checkFront = async (
   raw: string,
   env: HookEnv,
   waitMs = START_WAIT_MS,
+  stay = false,
 ): Promise<string | null> => {
   const i = parseStdin(raw);
   if (i === null || i.cwd === "" || loadRepo(i.cwd).kind !== "ready") return null;
@@ -147,13 +154,19 @@ export const checkFront = async (
     const byPid = pid === null ? null : data.readRun(pid);
     const run = byPid ?? data.findRun(i.session, env.alive ?? processAlive);
     if (run !== null) {
-      const a = await askFront(run.socket);
       if (byPid === null || byPid.session === i.session) {
         // Finding the server only by its session means its parent pid isn't CLAUDE_PID (U3).
         const verdict = byPid === null ? "broken" : "ok";
         data.noteVerdict(run.cc_version, "u3", { verdict, by: "session" }, env.now);
       }
-      if (a === "ok") return null;
+      const a = await askFront(run.socket, { stay });
+      if (a === "ok" || a === "bye") return null;
+      if (a === "wake") return WAKE_LINE;
+      if (a === "cut") {
+        if (!(await crashed(run, env, i.session, waitMs))) return null;
+        line = LINES.dead;
+        break;
+      }
       line = a === "gone" ? LINES.dead : LINES[a];
       if (a !== "gone") break;
     }
@@ -164,4 +177,28 @@ export const checkFront = async (
     await new Promise((r) => setTimeout(r, 200));
   }
   return data.claimWarning(pid === null ? i.session : String(pid)) ? line : null;
+};
+
+/**
+ * The server hung up on a waiter. In an ordinary goodbye it takes its file away
+ * (and `claude -p` holds its exit for us, so that must be quick); after a restart
+ * the file names another process. A crash changes nothing.
+ */
+const crashed = async (
+  run: RunFile,
+  env: HookEnv,
+  session: string,
+  waitMs: number,
+): Promise<boolean> => {
+  const { data, claudePid: pid } = env;
+  const until = Date.now() + waitMs;
+  for (;;) {
+    const now =
+      pid !== null
+        ? (data.readRun(pid) ?? data.runs().find((r) => r.pid === run.pid))
+        : data.runs().find((r) => r.session === session || r.pid === run.pid);
+    if (now === undefined || now === null || now.pid !== run.pid) return false;
+    if (Date.now() >= until) return true;
+    await new Promise((r) => setTimeout(r, 100));
+  }
 };

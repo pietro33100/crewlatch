@@ -11,7 +11,13 @@ import { loadRepo } from "../../../local/src/repo.js";
 import { MIN_NODE, nodeIsOldEnough, processAlive, setupLine } from "../../../local/src/shim.js";
 import { credentialsArePrivate, readSettings } from "../files.js";
 import { Fail, type Io } from "../io.js";
-import { type Outcome, type ProbeOptions, probeHooks, probeResume } from "../probe/probe.js";
+import {
+  type Outcome,
+  type ProbeOptions,
+  probeHooks,
+  probeResume,
+  probeWake,
+} from "../probe/probe.js";
 import { claudeVersion, findClaude } from "../probe/sandbox.js";
 import { asMember } from "../relay.js";
 import { ABOUT, dataDirs, homeOf, type Known, known, readCompat, settle } from "./behaviours.js";
@@ -38,6 +44,7 @@ export interface DoctorDeps {
   claudeVersion: typeof claudeVersion;
   probeHooks: typeof probeHooks;
   probeResume: typeof probeResume;
+  probeWake: typeof probeWake;
   managedDir: string;
   node: string;
 }
@@ -57,6 +64,7 @@ export const doctor = async (
     claudeVersion,
     probeHooks,
     probeResume,
+    probeWake,
     managedDir: managedDir(io.platform),
     node: process.version,
   },
@@ -189,7 +197,7 @@ const behaviours = async (
     }
     return k;
   };
-  const k = { u1: know("u1"), u2: know("u2"), u3: know("u3") };
+  const k = { u1: know("u1"), u2: know("u2"), u3: know("u3"), u4: know("u4") };
   const options: ProbeOptions = {
     claude,
     plugin: io.pluginRoot,
@@ -200,14 +208,16 @@ const behaviours = async (
   if (Object.values(k).some((x) => x.kind === "probe")) {
     c.say("  Trying it out in a throwaway session (local only: no tokens, no login)...");
   }
-  const [hooks, resume] = await Promise.all([
+  const [hooks, resume, wake] = await Promise.all([
     k.u1.kind === "probe" || k.u3.kind === "probe" ? deps.probeHooks(options) : null,
     k.u2.kind === "probe" ? deps.probeResume(options) : null,
+    k.u4.kind === "probe" ? deps.probeWake(options) : null,
   ]);
   const probed: Record<Behaviour, Outcome | null> = {
     u1: hooks?.u1 ?? null,
     u2: resume,
     u3: hooks?.u3 ?? null,
+    u4: wake,
   };
   return BEHAVIOURS.map((b): [Behaviour, Outcome] => {
     const kb = k[b];

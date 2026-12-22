@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest"
 import { DataDir } from "../../../local/src/data.js";
 import { writeCredentials } from "../../../local/src/repo.js";
 import { LINES } from "../../../local/src/shim.js";
+import { WAKE_LINE } from "../../../local/src/wake.js";
 import { McpClient } from "../../../local/test/support/mcp-client.js";
 import { PLUGIN } from "../support/plugins.js";
 import { makeRoom, type TestRoom } from "../support/room.js";
@@ -97,6 +98,25 @@ const hook = (name: string, input: object, pid = process.pid) => {
   });
   return { code: r.status, out: r.stdout, err: r.stderr };
 };
+/** The Stop waiter, which may stay. `now` says how it ended, or that it is still there. */
+const waiter = (session: string) => {
+  const c = spawn(process.execPath, [dist("waiter.js")], {
+    env: { ...process.env, CLAUDE_PLUGIN_DATA: data.root, CLAUDE_PID: String(process.pid) },
+    stdio: ["pipe", "ignore", "pipe"],
+  });
+  children.push(c);
+  let err = "";
+  c.stderr?.on("data", (d) => {
+    err += String(d);
+  });
+  c.stdin?.end(JSON.stringify({ session_id: session, cwd: repo }));
+  const end = new Promise<{ code: number | null; err: string }>((r) =>
+    c.once("close", (code) => r({ code, err })),
+  );
+  const now = (ms: number) =>
+    Promise.race([end, new Promise((r) => setTimeout(r, ms, "still waiting"))]);
+  return { end, now };
+};
 const at = (path: string): Record<string, string> => ({
   path: join(repo, path),
   session: "s-1",
@@ -110,7 +130,15 @@ describe("dist/local.js", () => {
     const bo = await room.teammate(["src/held/**"]);
     const s = serve();
     await s.mcp.initialize();
-    expect(await s.mcp.tools()).toEqual(["room_status", "claim_task", "task_update", "lease"]);
+    expect(await s.mcp.tools()).toEqual([
+      "room_status",
+      "claim_task",
+      "task_update",
+      "lease",
+      "send",
+      "inbox",
+      "contract",
+    ]);
     const context = JSON.stringify(await s.mcp.hook("prompt", { session: "s-1", cwd: repo }));
     expect(context).toContain(bo.name);
 
@@ -139,6 +167,31 @@ describe("dist/local.js", () => {
       expect(JSON.stringify(bo.client.events.at(-1))).toMatch(/agent_(offline|status)/),
     );
     expect(s.stderr()).toBe("");
+  });
+
+  it("wakes an idle session for an urgent message only, within a moment", async () => {
+    room = await makeRoom();
+    join_(room);
+    const bo = await room.teammate(["elsewhere/**"]);
+    const s = serve();
+    await s.mcp.initialize();
+    await s.mcp.hook("prompt", { session: "s-1", cwd: repo, text: "hello" });
+    const me = /You are ([a-z-]+)/.exec(await s.mcp.call("room_status"))?.[1];
+    await s.mcp.hook("stop", { session: "s-1" });
+    const w = waiter("s-1");
+    expect(await w.now(800)).toBe("still waiting");
+    const send = (text: string, priority: string) =>
+      bo.client.cmd("send", { to: `agent:${me}`, type: "question", text, priority });
+    await send("no hurry", "normal");
+    expect(await w.now(500)).toBe("still waiting");
+    const t = performance.now();
+    await send("quick, please", "urgent");
+    expect(await w.end).toEqual({ code: 2, err: `${WAKE_LINE}\n` });
+    expect(performance.now() - t).toBeLessThan(1_000);
+    const text = `<task-notification>\n<summary>${WAKE_LINE}</summary>`;
+    const told = JSON.stringify(await s.mcp.hook("prompt", { session: "s-1", cwd: repo, text }));
+    expect(told.indexOf("quick, please")).toBeGreaterThan(0);
+    expect(told.indexOf("quick, please")).toBeLessThan(told.indexOf("no hurry"));
   });
 
   it("claims a task and shows it in room_status", async () => {
@@ -198,9 +251,16 @@ describe("the command hooks", () => {
     hook("session-start.js", start("s-1")); // the note that brings the agent online
     await s.mcp.hook("prompt", { session: "s-1", cwd: repo });
     await s.mcp.hook("stop", { session: "s-1" });
-    expect(hook("waiter.js", start("s-1"))).toEqual({ code: 0, out: "", err: "" });
+    const first = waiter("s-1");
+    expect(await first.now(800)).toBe("still waiting");
+    await s.mcp.hook("prompt", { session: "s-1", cwd: repo, text: "more" });
+    expect(await first.end).toEqual({ code: 0, err: "" });
+    await s.mcp.hook("stop", { session: "s-1" });
+    const second = waiter("s-1");
+    expect(await second.now(800)).toBe("still waiting");
     s.child.stdin?.end();
     await s.exited;
+    expect(await second.now(1_000)).toEqual({ code: 0, err: "" });
     expect(hook("waiter.js", start("s-1")).code).toBe(0);
 
     // The next launch of the same session is told who it is.
@@ -267,10 +327,11 @@ describe("the command hooks", () => {
       await pause(1_200);
       expect(JSON.stringify(await s.mcp.hook("pre_edit", at("src/held/a.ts")))).toContain(bo.name);
       await s.mcp.hook("stop", { session: "s-1" });
-      expect(hook("waiter.js", start("s-1")).code).toBe(0);
+      const w = waiter("s-1");
+      expect(await w.now(800)).toBe("still waiting");
       s.child.kill("SIGTERM"); // long after: a kill, not a goodbye
       await s.exited;
-      expect(hook("waiter.js", start("s-1")).code).toBe(2);
+      expect(await w.end).toEqual({ code: 2, err: `${LINES.dead}\n` });
     });
   });
 });

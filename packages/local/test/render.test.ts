@@ -38,7 +38,7 @@ describe("blockedReason", () => {
     });
     expect(r).toBe(
       "src/auth/login.ts is leased by amber-falcon (Pietro, task auth-login) until 14:32. " +
-        "Don't work around this: pick other work, or ask your user to talk to them.",
+        "Don't work around this: pick other work, or use send to ask them for it.",
     );
   });
 

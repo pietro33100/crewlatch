@@ -21,7 +21,7 @@ let results: Record<Behaviour, Outcome>;
 beforeEach(async () => {
   b = new Bench();
   probes = [];
-  results = { u1: ok, u2: ok, u3: ok };
+  results = { u1: ok, u2: ok, u3: ok, u4: ok };
   await b.create();
 });
 afterEach(() => b.remove());
@@ -36,6 +36,10 @@ const deps = (over: Partial<DoctorDeps> = {}): DoctorDeps => ({
   probeResume: async (o) => {
     probes.push(o);
     return results.u2;
+  },
+  probeWake: async (o) => {
+    probes.push(o);
+    return results.u4;
   },
   managedDir: join(b.dir, "managed"),
   node: "v24.15.0",
@@ -55,11 +59,11 @@ const compat = (platform: string = process.platform): void =>
   );
 const lineOf = (text: string): string => b.out.split("\n").find((l) => l.includes(text)) ?? "";
 
-describe("U1, U2 and U3", () => {
+describe("U1 to U4", () => {
   it("passes a version the contract tests cover, without probing", async () => {
     compat();
     expect(await doctor()).toBe(0);
-    expect(b.out.match(/ PASS {2}U[123]/g)?.length).toBe(3);
+    expect(b.out.match(/ PASS {2}U[1234]/g)?.length).toBe(4);
     expect(b.out).toContain("contract tests passed on this version (2026-12-22)");
     expect(b.out).toContain("All good.");
     expect(probes).toEqual([]);
@@ -73,16 +77,17 @@ describe("U1, U2 and U3", () => {
     expect(probes.map((p) => [p.claude, p.listHook])).toEqual([
       ["/bin/claude", false],
       ["/bin/claude", false],
+      ["/bin/claude", false],
     ]);
     expect(d.readVerdict(V, "u2")).toMatchObject({ verdict: "ok", by: "probe" });
     probes = [];
     expect(await doctor()).toBe(0);
     expect(probes).toEqual([]);
     expect(await doctor(["--probe"])).toBe(0);
-    expect(probes.length).toBe(2);
+    expect(probes.length).toBe(3);
   });
 
-  for (const u of ["u1", "u2", "u3"] as const) {
+  for (const u of ["u1", "u2", "u3", "u4"] as const) {
     it(`is loud when ${u.toUpperCase()} is broken: top, bottom, and exit code 1`, async () => {
       results[u] = bad;
       expect(await doctor()).toBe(1);
@@ -91,7 +96,12 @@ describe("U1, U2 and U3", () => {
       expect(b.out).toContain("How to fix it:");
       const banner = "CREWLATCH IS NOT WORKING PROPERLY";
       const [top = "", middle = "", tail = ""] = b.out.split(banner);
-      const what = { u1: "NOT BEING CHECKED", u2: "PREVIOUS AGENT", u3: "AT LAUNCH" }[u];
+      const what = {
+        u1: "NOT BEING CHECKED",
+        u2: "PREVIOUS AGENT",
+        u3: "AT LAUNCH",
+        u4: "DON'T WAKE",
+      }[u];
       expect(top).not.toContain("ok   ");
       expect(top.split("\n").length).toBeLessThan(6);
       for (const part of [middle, tail]) expect(part).toContain(what);
@@ -128,7 +138,7 @@ describe("U1, U2 and U3", () => {
 
   it("trusts what your own sessions have shown", async () => {
     const d = data();
-    for (const u of ["u1", "u2", "u3"] as const) {
+    for (const u of ["u1", "u2", "u3", "u4"] as const) {
       d.noteVerdict(V, u, { verdict: "ok", by: "session" }, 1);
     }
     expect(await doctor()).toBe(0);
@@ -188,7 +198,7 @@ describe("the other checks", () => {
     expect(lineOf("2.1.300")).toContain("too old");
     expect(await doctor([], { findClaude: () => null })).toBe(1);
     expect(b.out).toContain("Claude Code wasn't found");
-    expect(b.out.match(/NOT CHECKED {2}U/g)?.length).toBe(3);
+    expect(b.out.match(/NOT CHECKED {2}U/g)?.length).toBe(4);
   });
 
   it("finds the settings that switch hooks off", async () => {

@@ -43,6 +43,7 @@ describe.concurrent("crewlatch doctor, for real", () => {
     expect(out).toContain("PASS  U1");
     expect(out).toContain("PASS  U3");
     expect(out).toContain(INTERACTIVE ? "PASS  U2" : "NOT CHECKED  U2");
+    expect(out).toContain(INTERACTIVE ? "PASS  U4" : "NOT CHECKED  U4");
     expect(code).toBe(INTERACTIVE ? 0 : 2);
   });
 

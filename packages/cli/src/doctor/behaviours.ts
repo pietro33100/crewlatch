@@ -54,6 +54,19 @@ export const ABOUT: Readonly<
     byHand:
       "Start Claude Code in this repo and, before typing anything, run `crewlatch doctor` in another terminal. It must list that session as running.",
   },
+  u4: {
+    title: "An urgent message can wake an idle session",
+    broken: [
+      "URGENT MESSAGES DON'T WAKE AN IDLE AGENT. They wait until you write to it.",
+      "Edits are still checked, and a busy agent still hears urgent messages.",
+    ],
+    fix: [
+      "Look in on idle sessions yourself when a teammate needs an answer. If that",
+      "matters to you, go back to a Claude Code version that passed.",
+    ],
+    byHand:
+      "Leave a session idle after a turn, then have a teammate run: crewlatch say --urgent hello. The session must start a turn by itself and mention the message.",
+  },
 };
 
 const CompatSchema = z.object({

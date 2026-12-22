@@ -13,17 +13,22 @@ import { branchExists, currentBranch, defaultBranches } from "./git.js";
 import type { Metrics } from "./metrics.js";
 import { deny, type HookOutput, nothing, tell } from "./output.js";
 import { type GuardContext, guardCommand } from "./push-guard.js";
-import { BUDGET, FORKED, leavingBranch, pushReason, tasksOf } from "./render.js";
+import { BUDGET, FORKED, leavingBranch, pushReason, sayReason, tasksOf } from "./render.js";
 import { findRepo } from "./repo.js";
+import { promptedBy, Waker } from "./wake.js";
 
 /** Every value arrives as a string, and a missing one as "" (F3). */
 const s = z.string().default("");
+/** What a person typed: only its start is looked at, and it never leaves this process. */
+const start = s.transform((t) => t.slice(0, 1_000));
 const HookInputSchema = z.discriminatedUnion("event", [
   z.object({ event: z.literal("session_start"), source: s, session: s, cwd: s }),
-  z.object({ event: z.literal("pre_edit"), path: s, nb: s, id: s, session: s, cwd: s }),
+  z.object({ event: z.literal("pre_edit"), path: s, nb: s, id: s, session: s, cwd: s, agent: s }),
   z.object({ event: z.literal("post_edit"), path: s, nb: s, id: s, session: s, cwd: s }),
-  z.object({ event: z.literal("pre_bash"), cmd: s, session: s, cwd: s }),
-  z.object({ event: z.literal("prompt"), text: s, session: s, cwd: s }),
+  z.object({ event: z.literal("pre_bash"), cmd: s, session: s, cwd: s, agent: s }),
+  // `first` is the batch's first tool call, which tells a repeated call from a new one.
+  z.object({ event: z.literal("post_batch"), first: s, session: s, agent: s }),
+  z.object({ event: z.literal("prompt"), text: start, session: s, cwd: s }),
   z.object({ event: z.literal("stop"), session: s }),
   z.object({ event: z.literal("session_end"), reason: s, session: s }),
 ]);
@@ -35,11 +40,23 @@ const REPEAT_MS = 1_500;
 /** How long the first prompt may wait for the relay's view of the room. */
 const FIRST_CONTEXT_WAIT_MS = 1_500;
 
+/** The person's own command, as typed. */
+const SAYING = /^\s*\/(?:crewlatch:)?say(?:\s|$)/;
+/**
+ * `crewlatch say` where a command would be, with or without a path or a runner.
+ * It speaks as the person, past the limits on agents, so an agent may not run it by itself.
+ */
+const SAY =
+  /(?:^|[\n;&|(]|\b(?:npx|exec|command|env|node|sudo)\s)\s*(?:\w+=\S*\s+)*["']?(?:[^\s"';&|]*[/\\])?crewlatch(?:\.cmd|\.js)?["']?\s+say\b/;
+
 export class Hooks {
   /** The session that has had its wait for the room context. */
   private waitedFor: string | null = null;
-  private last: { key: string; at: number; out: Promise<HookOutput> } | null = null;
+  /** The person began this turn with /crewlatch:say. */
+  private saying = false;
+  private readonly last = new Map<string, { key: string; at: number; out: Promise<HookOutput> }>();
   private readonly gate: EditGate;
+  readonly waker: Waker;
 
   constructor(
     private readonly agent: LocalAgent,
@@ -47,6 +64,16 @@ export class Hooks {
     private readonly now: () => number = Date.now,
   ) {
     this.gate = new EditGate(agent, metrics);
+    this.waker = new Waker({
+      idle: () => agent.idle,
+      urgent: () => agent.mail.hasUrgent,
+      onWake: () => metrics.event("wake"),
+      onVerdict: (verdict) =>
+        agent.data.noteVerdict(agent.ccVersion, "u4", { verdict, by: "session" }, this.now()),
+    });
+    agent.onNews = () => this.waker.check();
+    agent.wakesSpent = () => this.waker.spent;
+    agent.record = (event, more) => metrics.event(event, more);
   }
 
   /** `signal` says whether Claude Code has stopped waiting for the answer (F54). */
@@ -75,6 +102,9 @@ export class Hooks {
       if (i.event === "prompt") this.agent.adopt(i.session, "hook");
       return nothing();
     }
+    // A tool call of the main conversation means a turn is going on, even if no
+    // prompt began it (another plugin's Stop hook can do that). A subagent's doesn't.
+    if ("agent" in i && i.agent === "" && this.agent.idle) this.agent.setActivity("busy");
     switch (i.event) {
       case "pre_edit":
         this.arrive(i.session);
@@ -90,20 +120,28 @@ export class Hooks {
         this.agent.renewDue();
         return nothing();
       case "session_start":
+      case "post_batch":
       case "prompt": {
         // These speak once, so a repeated call must hear the same words.
         const key = JSON.stringify(i);
         const at = this.now();
-        if (this.last !== null && this.last.key === key && at - this.last.at < REPEAT_MS) {
-          return this.last.out;
-        }
-        const out = Promise.resolve(i.event === "prompt" ? this.prompt(i) : this.sessionStart(i));
-        this.last = { key, at, out };
+        const last = this.last.get(i.event);
+        if (last?.key === key && at - last.at < REPEAT_MS) return last.out;
+        const out = Promise.resolve(this.speak(i, signal));
+        this.last.set(i.event, { key, at, out });
         return out;
       }
       case "session_end":
         return this.sessionEnd(i);
     }
+  }
+
+  private speak(
+    i: Input<"session_start"> | Input<"post_batch"> | Input<"prompt">,
+    signal?: AbortSignal,
+  ): Promise<HookOutput> | HookOutput {
+    if (i.event === "prompt") return this.prompt(i, signal);
+    return i.event === "post_batch" ? this.postBatch(i, signal) : this.sessionStart(i);
   }
 
   /** Notes the session a hook came from, and whether its SessionStart went missing (U2). */
@@ -154,26 +192,45 @@ export class Hooks {
     return tell("SessionStart", all.slice(0, BUDGET.context));
   }
 
-  private async prompt(i: Input<"prompt">): Promise<HookOutput> {
+  private async prompt(i: Input<"prompt">, signal?: AbortSignal): Promise<HookOutput> {
     this.arrive(i.session);
     this.agent.setActivity("busy");
+    const by = promptedBy(i.text);
+    this.waker.prompt(by);
+    this.agent.turn = { prompted: by === "person", sent: 0 };
+    this.saying = SAYING.test(i.text);
     const parts: string[] = [];
     if (this.agent.shownFor !== i.session) {
       const l = this.agent.data.readLaunch(this.agent.claudePid);
       if (l?.shown !== true || l.session !== i.session) {
         if (this.waitedFor !== i.session) await this.agent.firstLook(FIRST_CONTEXT_WAIT_MS);
         this.waitedFor = i.session;
-        const text = this.agent.context();
+        // An answer nobody waits for any more would lose what it says, here and below.
+        if (signal?.aborted === true) return nothing();
+        const text = this.agent.context(false); // the messages themselves follow
         if (text !== null) parts.push(text);
       } else this.agent.shownFor = i.session;
       if (parts.length > 0) this.agent.shownFor = i.session; // or else the next prompt tries again
     }
-    parts.push(...this.agent.takeNotices(BUDGET.digest - parts.join("").length));
+    if (signal?.aborted === true) return nothing();
+    const left = (): number => BUDGET.digest - parts.join("\n").length - 1;
+    parts.push(...this.agent.takeNotices(left()));
+    const digest = this.agent.mail.takeDigest(left());
+    if (digest !== null) parts.push(digest);
     return parts.length === 0 ? nothing() : tell("UserPromptSubmit", parts.join("\n"));
+  }
+
+  /** Urgent messages in the middle of a turn, for the main conversation only (F53). */
+  private postBatch(i: Input<"post_batch">, signal?: AbortSignal): HookOutput {
+    this.arrive(i.session);
+    if (i.agent !== "" || signal?.aborted === true) return nothing();
+    const lines = [...this.agent.takeNotices(BUDGET.event + 1), ...this.agent.mail.takeUrgent()];
+    return lines.length === 0 ? nothing() : tell("PostToolBatch", lines.join("\n"));
   }
 
   private preBash(i: Input<"pre_bash">): HookOutput {
     this.arrive(i.session);
+    if (!this.saying && SAY.test(i.cmd)) return deny(sayReason);
     if (!/git/i.test(i.cmd) || this.agent.repo.kind !== "ready") return nothing();
     const { agent } = this;
     const { repo } = this.agent.repo;
