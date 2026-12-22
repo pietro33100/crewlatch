@@ -219,6 +219,16 @@ describe("writing tasks.yaml", () => {
 `);
   });
 
+  it.each([" \n", "\n \n", "  \n\n", " \t\n", "\n", " ", " \n \na", "a\n \n"])(
+    "gives back blank lines as they were: %j",
+    (notes) => {
+      const spec = TaskSpecSchema.parse({ id: "a", title: "T", goal: "G", done_when: "x", notes });
+      const back = parseTasks(renderTasks([spec]));
+      expect(back.problems).toEqual([]);
+      expect(back.tasks[0]?.spec).toEqual(spec);
+    },
+  );
+
   it("gives back exactly the same tasks, whatever they say", async () => {
     const text = (max: number) =>
       fc.oneof(

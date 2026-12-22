@@ -240,6 +240,8 @@ export const renderTasks = (tasks: readonly TaskSpec[]): string => {
       if (!always && JSON.stringify(v) === JSON.stringify(usual[f])) continue;
       const node = doc.createNode(v);
       if (node instanceof YAMLSeq) node.flow = true;
+      // As a block, which is how the library writes it, a blank text loses its spaces.
+      if (isScalar(node) && typeof v === "string" && v.trim() === "") node.type = "QUOTE_DOUBLE";
       map.set(f, node);
     }
     map.spaceBefore = i > 0;
