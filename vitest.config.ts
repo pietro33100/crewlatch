@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     projects: [
       "packages/core",
+      "packages/local",
       "packages/relay-cloudflare/vitest.node.config.ts",
       "packages/relay-cloudflare/vitest.workerd.config.ts",
     ],
@@ -14,6 +15,7 @@ export default defineConfig({
       reporter: ["text-summary", "text"],
       thresholds: {
         "packages/core/src/**/*.ts": { lines: 90 },
+        "packages/local/src/**/*.ts": { lines: 90 },
         // The engine is measured on Node (relay-node) and on workerd; the
         // Durable Object adapter and the Worker, which import cloudflare:workers,
         // only on workerd (plugin 1.13 reports v8 coverage from there).

@@ -1,0 +1,16 @@
+{
+  "name": "@crewlatch/local",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Crewlatch local agent process: the MCP front with the lease gate, and the worker that holds the relay connection.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@crewlatch/core": "workspace:*",
+    "@modelcontextprotocol/server": "2.6.0",
+    "zod": "4.6.7"
+  }
+}
