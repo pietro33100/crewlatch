@@ -23,7 +23,7 @@ It takes about a minute, runs three short haiku sessions on your login (a few ce
 pnpm demo
 ```
 
-This starts the relay, makes a repo in a temporary folder with worktrees `a` and `b`, creates a room, and imports two tasks. It then prints the exact commands for two terminals and what to type in each:
+This starts the relay, makes a repo in a temporary folder with worktrees `a` and `b`, creates a room, and imports two tasks from a `tasks.yaml`. It then prints the exact commands for two terminals and what to type in each:
 
 | | Type | What happens |
 |---|---|---|
@@ -62,5 +62,17 @@ crewlatch join <invite> --name Bo                                     # everyone
 crewlatch doctor                                                      # does all of it work here?
 crewlatch doctor --stats                                              # checked and unchecked edits, hook times, messages
 ```
+
+Then give the room some work, in a session or a terminal:
+
+```sh
+/crewlatch:plan <goals>                  # Claude drafts tasks.yaml and shows you the plan
+crewlatch tasks check                    # what's wrong with the file, and what an import would do
+/crewlatch:tasks import --approve        # admins only; agents can claim the tasks from here on
+/crewlatch:tasks                         # the board: who is on what, what's ready, what waits
+/crewlatch:pause and /crewlatch:resume   # stop new claims, and allow them again
+```
+
+`tasks check` prints the steps that put `tasks.yaml` on `hack/main`, where merges will read each task's finish condition. Claude can draft and check a plan, but importing, cancelling, pausing and inviting are yours to start: by typing the command, in a terminal, or with `! crewlatch …`.
 
 `crewlatch` is `packages/plugin/bin/crewlatch`; inside a session with the plugin it is on the Bash tool's PATH. `room create` asks for the relay's create secret, which for the dev relay is in `packages/relay-cloudflare/.dev.vars`. It never commits or pushes: it writes `.crewlatch.json` and prints the steps that put it on `hack/main`, where everyone else gets it. Do those before anyone joins.

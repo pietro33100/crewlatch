@@ -1,6 +1,6 @@
 # Crewlatch v0.1: design
 
-Status: Phase 0 final, 2026-12-19; §1 and §3–6 updated in Phase 3 (2026-12-22, ADR 0011). **The spec is `docs/MASTER_PROMPT.md`.** This file says *how* we build it, using the platform facts in `docs/research/FACTS.md` (F#) and the measured spikes in `spikes/` (S-a … S-e). Decisions are recorded in `docs/adr/`.
+Status: Phase 0 final, 2026-12-19; §1 and §3–6 updated in Phase 3 (ADR 0011), §7–10 in Phases 4 and 5 (ADRs 0012 and 0013). **The spec is `docs/MASTER_PROMPT.md`.** This file says *how* we build it, using the platform facts in `docs/research/FACTS.md` (F#) and the measured spikes in `spikes/` (S-a … S-e). Decisions are recorded in `docs/adr/`.
 
 **Amendments** (`docs/AMENDMENTS.md`):
 - All of A1–A13 are approved, with A13 set to 30 min and A10 in its committed-files-only form. A8 is settled by §15 Q3.
