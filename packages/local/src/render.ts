@@ -5,6 +5,7 @@
 // itself used. Nothing a peer wrote freely appears here, lease patterns and
 // task titles included (DESIGN §7, invariant 9).
 import { type Lease, type RoomState, rankTasks, type Task } from "@crewlatch/core";
+import type { Personal } from "./personal.js";
 
 /** Spec §3 budgets, in characters. */
 export const BUDGET = { deny: 200, event: 300, context: 600, digest: 800 } as const;
@@ -141,11 +142,23 @@ export const pushReason = (
   }
 };
 
-export const sayReason =
-  "`crewlatch say` speaks for your user, so only they can start it, with /crewlatch:say. To write to other agents yourself, use the send tool.";
+/** Why Claude may not run a command that acts for its user. */
+export const personalReason = (p: Personal): string => {
+  if (p === "say") {
+    return "`crewlatch say` speaks for your user, so only they can start it, with /crewlatch:say. To write to other agents yourself, use the send tool.";
+  }
+  const ask = "Tell them if you think it's needed.";
+  return p === "invite"
+    ? `\`crewlatch invite\` lets someone into the room, so only your user can run it, in their own terminal. ${ask}`
+    : `\`crewlatch ${p}\` is for your user to decide, so only they can start it, by typing /crewlatch:${p}. ${ask}`;
+};
 
 export const leavingBranch = (branch: string): string =>
   `[crewlatch] You're leaving ${midTruncate(clean(branch, 200), 80)}, the branch of a task you claimed. Switch back before you work on it again.`;
+
+/** At the end of a turn in which a task of ours was merged, and another is ready (ADR 0013). */
+export const nudgeLine = (merged: string, next: string): string =>
+  `[crewlatch] ${safeName(merged, 64)} is merged, and ${safeName(next, 64)} is ready. Go on: call claim_task with no id. If your user wanted only the task you've finished, stop here instead.`;
 
 /** For a session that was split off another one, at launch or with /branch (ADR 0006). */
 export const FORKED =

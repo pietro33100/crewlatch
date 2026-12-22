@@ -97,3 +97,9 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 - F62: **A plugin's `bin/` isn't always on the Bash tool's PATH.** If Claude Code can't take its snapshot of the shell, because `~/.zshrc` ends with an error or takes more than 10 s, the whole session runs without it: `command not found`. `${CLAUDE_PLUGIN_ROOT}` in a command's text is replaced by the full path, which always works.
 - F63: **The last message of a request isn't always the tool result.** After a slow command (45 s in our test) Claude Code adds a `system` message of its own behind it. A test that asks what Claude was told has to read everything since the last assistant message. (Contract test, 2.1.356)
 - F64: **On Windows, Claude Code writes the project keys in `.claude.json` with forward slashes** (`C:/Users/…`), and `claude purge` finds them from a path with backslashes. Older entries, or those of the desktop app, may have backslashes, according to bug reports. (Contract test in CI, 2.1.355)
+
+**Phase 5 additions** (Claude Code 2.1.356 against the token-free stub, 2026-12-22; `spikes/h-tasks`):
+
+- F65: **A Stop hook can keep Claude going.** `additionalContext` from an `mcp_tool` Stop hook continues the turn, with `-p` and in a session. Claude reads `Stop hook additional context: …` in a system reminder, and the person sees `Stop hook says: …`. No UserPromptSubmit hook runs for that continuation, so whatever a prompt resets has to be reset at the Stop.
+- F66: `${stop_hook_active}` is `"false"` at the first Stop of a turn and `"true"` at every later one. Continuations with a tool call in between went on 10 times out of 10. Without one, 8 went on and the ninth Stop ended the turn.
+- F67: **`!command` runs no hooks.** Neither PreToolUse nor UserPromptSubmit sees a shell command that a person types with `!`.

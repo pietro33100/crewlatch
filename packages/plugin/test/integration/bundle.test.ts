@@ -201,7 +201,9 @@ describe("dist/local.js", () => {
     await room.import([spec]);
     const s = serve();
     await s.mcp.initialize();
-    expect(await s.mcp.call("claim_task")).toContain("Claimed t1. Work on branch task/t1");
+    expect(await s.mcp.call("claim_task")).toContain(
+      "Claimed t1. Its branch couldn't be made here. Before you edit, make task/t1",
+    );
     expect(await s.mcp.call("room_status")).toMatch(/Your tasks:\n- t1 /);
   });
 

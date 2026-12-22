@@ -19,6 +19,10 @@ const symref = (path: string, prefix: string): string | null => {
   return ref?.startsWith(prefix) === true ? ref.slice(prefix.length) : null;
 };
 
+/** The branch names Crewlatch puts into a command or sends: a safe part of what git allows. */
+export const isBranchName = (name: string): boolean =>
+  /^(?![-/.])(?!.*\.\.)(?!.*\/\/)(?!.*[/.]$)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}$/.test(name);
+
 /** The checked-out branch of this worktree, or null when detached. */
 export const currentBranch = (repo: RepoRoot): string | null =>
   symref(join(repo.gitDir, "HEAD"), "refs/heads/");

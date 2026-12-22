@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: Apache-2.0
+// The `crewlatch` commands that act for the person: they speak in the person's
+// name, let someone in, or decide what everyone's agents may work on. Claude
+// may run one only in a turn that the person began by typing it (ADR 0013).
+// Like the push guard, this reads the command line. It isn't a sandbox: scripts
+// and aliases go unseen.
+import { splitCommands, unwrap } from "./push-guard.js";
+
+export type Personal =
+  | "say"
+  | "invite"
+  | "pause"
+  | "resume"
+  | "tasks import"
+  | "tasks import --approve"
+  | "tasks cancel";
+
+/** What `crewlatch` would do with these arguments, if that's a person's to start. */
+const personal = (args: readonly string[]): Personal | null => {
+  const [a] = args;
+  if (a === "say" || a === "invite" || a === "pause" || a === "resume") return a;
+  if (a !== "tasks") return null;
+  const sub = args.slice(1).find((w) => !w.startsWith("-"));
+  if (sub === "import")
+    return args.includes("--approve") ? "tasks import --approve" : "tasks import";
+  return sub === "cancel" ? "tasks cancel" : null;
+};
+
+const CLI = /(?:^|[/\\])crewlatch(?:\.(?:cmd|js|mjs|ps1))?(?:@[\w.-]+)?$|crewlatch.*[/\\]cli\.js$/i;
+/** Commands that only mention it. Anything else with the CLI among its words may run it. */
+const TALK_ABOUT = /^(?:echo|printf|git|gh|grep|egrep|rg|man|which|type)$/;
+
+/** The personal commands that a shell command line runs. */
+export const personalCommands = (line: string): Personal[] => {
+  if (!/crewlatch/i.test(line)) return [];
+  const found = new Set<Personal>();
+  for (const step of splitCommands(line)) {
+    if (typeof step === "string") continue;
+    const words = unwrap(step);
+    const program = /[^/\\]*$/.exec(words[0] ?? "")?.[0].replace(/\.exe$/i, "") ?? "";
+    if (TALK_ABOUT.test(program)) continue;
+    words.forEach((w, i) => {
+      // A name only the shell knows, or our script by its bare name, in a line that mentions us.
+      const ours = CLI.test(w) || (i === 0 && w.includes("$")) || /^(?:\.[/\\])?cli\.js$/.test(w);
+      const p = ours ? personal(words.slice(i + 1)) : null;
+      if (p !== null) found.add(p);
+    });
+  }
+  return [...found];
+};
+
+/** Our slash commands. Without the plugin's name, /tasks and /resume are Claude Code's own. */
+const TYPED = /^\s*\/(?:(?:crewlatch:)?(say|pause)|crewlatch:(resume|tasks))(?=\s|$)([^\n]*)/;
+
+/** What the person allowed by typing `text`. An import they didn't approve isn't approved. */
+export const typedCommands = (text: string): Personal[] => {
+  const m = TYPED.exec(text);
+  if (m === null) return [];
+  const args = (m[3] ?? "").split(/\s+/).filter((w) => w !== "");
+  const p = personal([m[1] ?? m[2] ?? "", ...args]);
+  if (p === null) return [];
+  return p === "tasks import --approve" ? ["tasks import", p] : [p];
+};

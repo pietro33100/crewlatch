@@ -5,6 +5,7 @@
 // result lines.
 import {
   type Lease,
+  own,
   PEER_MESSAGE_TYPES,
   PRIORITIES,
   parsePattern,
@@ -19,6 +20,7 @@ import { PEER_LABEL, peerText } from "./peer.js";
 import { clean, clockTime, safeName, tasksOf } from "./render.js";
 import { type Ask, cap, problem, refused, say, type ToolResult } from "./results.js";
 import { contract, inbox, send } from "./talk.js";
+import { prepareBranch, type TaskBranch } from "./task-branch.js";
 
 export { PEER_LABEL, type ToolResult };
 
@@ -69,7 +71,7 @@ type ToolName = keyof typeof Inputs;
 const DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   room_status: "Who is online, your tasks and leases, and what's ready. Filter for the full list.",
   claim_task:
-    "Claim a ready task, or let the scheduler pick one. Returns its spec, leases and branch.",
+    "Claim a ready task, or let the scheduler pick one. Leases its files, makes its branch and returns its spec.",
   task_update: "Report on a task you claimed. submit queues it for merging once done_when passes.",
   lease:
     "Hold files outside a claimed task. A pattern is an exact path or dir/**. Default: exclusive.",
@@ -151,25 +153,70 @@ export const callTool = async (
 // --------------------------------------------------------------- claim_task
 
 const claim = async (agent: LocalAgent, ask: Ask, i: Input<"claim_task">): Promise<ToolResult> => {
+  const before = agent.cache.state; // claiming wipes the last claimant's note
   const r = await ask("claim_task", {
     ...(i.id === undefined ? {} : { id: i.id }),
     recent_paths: [...agent.recentPaths],
   });
   if (!r.ok) return refused(r);
   const done = r.result as { task_id: string; branch: string };
-  const t = await taskSoon(agent, done.task_id);
-  const branch = clean(done.branch, 200);
-  const lines = [
-    `Claimed ${safeName(done.task_id, 64)}. Work on branch ${branch}; if it doesn't exist, create it from ${clean(agent.integrationBranch, 200)}.`,
-  ];
+  const [t, git] = await Promise.all([
+    taskSoon(agent, done.task_id),
+    makeBranch(agent, done.branch),
+  ]);
+  const lines = [`Claimed ${safeName(done.task_id, 64)}. ${git}`];
   if (t !== undefined) {
     lines.push(PEER_LABEL);
     if (t.touches.length > 0) lines.push(`Leased for you: ${paths(t.touches)}.`);
     lines.push(`Title: ${peerText(t.title, 200)}`, `Goal: ${peerText(t.goal, 1000)}`);
     lines.push(`Done when: ${peerText(t.done_when, 1000)}`);
     if (t.notes !== null) lines.push(`Notes: ${peerText(t.notes, 1000)}`);
+    const left = own(before?.tasks ?? {}, t.id)?.note ?? null;
+    if (left !== null) lines.push(`Left by the last claimant: ${peerText(left, 1000)}`);
+    lines.push(...contractLines(agent, t));
   }
   return say(lines.join("\n"));
+};
+
+/** Makes the task's branch, and says what is left to do about it. Our own words. */
+const makeBranch = async (agent: LocalAgent, name: string): Promise<string> => {
+  const integration = agent.integrationBranch;
+  const b: TaskBranch =
+    agent.repo.kind === "ready"
+      ? await prepareBranch(agent.repo.repo, { branch: name, integration })
+      : { kind: "failed" };
+  const branch = clean(name, 200);
+  if (b.kind === "failed") {
+    return `Its branch couldn't be made here. Before you edit, make ${branch} yourself from the newest ${clean(integration, 200)} and switch to it.`;
+  }
+  const go = `Before you edit: git switch ${branch}`;
+  if (b.kind === "made") {
+    const from = `Its branch ${branch} is made, from ${b.from}`;
+    if (!b.fresh) {
+      return `${from} as last fetched: origin can't be reached, so newer work may be missing. ${go}`;
+    }
+    return b.from === `origin/${branch}`
+      ? `${from}, which holds an earlier claimant's work. ${go}`
+      : `${from} as it is now. ${go}`;
+  }
+  const behind = b.behind ? ` origin/${branch} has commits that it lacks: merge them first.` : "";
+  return b.current
+    ? `You're on its branch, ${branch}.${behind}`
+    : `Its branch ${branch} was here already, and is as you left it.${behind} ${go}`;
+};
+
+/** A teammate's words, like the rest of the task. */
+const contractLines = (agent: LocalAgent, t: Task): string[] => {
+  const contracts = agent.cache.state?.contracts ?? {};
+  return [
+    ...t.contracts_in.map((name) => {
+      const c = own(contracts, name);
+      return c === undefined || c.version === 0
+        ? `Builds on contract ${safeName(name, 64)}, which isn't published yet. You'll hear when it is.`
+        : `Builds on contract ${safeName(name, 64)} v${c.version}, at ${peerText(c.pointer ?? "", 300)}`;
+    }),
+    ...t.contracts_out.map((name) => `Publishes contract ${safeName(name, 64)}. Do so early.`),
+  ];
 };
 
 /** The ack can arrive just before the events that go with it. */

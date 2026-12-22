@@ -3,7 +3,7 @@
 // There is no way to say "allow": Crewlatch never approves a tool call.
 
 type Speaking =
-  "PreToolUse" | "PostToolUse" | "PostToolBatch" | "SessionStart" | "UserPromptSubmit";
+  "PreToolUse" | "PostToolUse" | "PostToolBatch" | "SessionStart" | "UserPromptSubmit" | "Stop";
 
 export type HookOutput =
   | Record<string, never>

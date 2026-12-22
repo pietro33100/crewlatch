@@ -4,7 +4,13 @@
 // tools are thin layers over this. Methods here don't throw: a failure means
 // the edit gate knows less, never that a hook breaks.
 import { homedir } from "node:os";
-import { MINUTE_MS, normalizePath, type RoomEvent } from "@crewlatch/core";
+import {
+  MINUTE_MS,
+  normalizePath,
+  type RoomEvent,
+  type RoomState,
+  rankTasks,
+} from "@crewlatch/core";
 import { RoomCache } from "./cache.js";
 import type {
   AgentHello,
@@ -16,7 +22,7 @@ import type {
   Welcome,
 } from "./client/client.js";
 import { type DataDir, isSessionId, type RepoData } from "./data.js";
-import { currentBranch } from "./git.js";
+import { currentBranch, isBranchName } from "./git.js";
 import { Mailbox } from "./mailbox.js";
 import { BUDGET, contextText, safeName, tasksOf } from "./render.js";
 import { findRepo, type LoadedRepo, loadRepo, repoKey } from "./repo.js";
@@ -63,7 +69,6 @@ const LAUNCH_POLL_MS = 200;
 const LAUNCH_POLLS = 50;
 /** How long a successful request for a lease stands in for the event that should follow it. */
 const ACQUIRED_MS = 2_000;
-const BRANCH = /^(?![-/.])(?!.*\.\.)(?!.*\/\/)(?!.*[/.]$)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}$/;
 
 const STOPPED: Readonly<Record<StopReason, string | null>> = {
   unauthorized:
@@ -115,6 +120,8 @@ export class LocalAgent {
   private readonly used = new Map<string, number>();
   private recent: string[] = [];
   private notices: string[] = [];
+  /** The last of my tasks to be merged since the last Stop. */
+  private merged: string | null = null;
   private readonly acquiring = new Map<string, Promise<Reply>>();
   private readonly lapsed = new Set<string>();
   /** How many requests for a lease in a row the relay hasn't answered in time. */
@@ -257,6 +264,7 @@ export class LocalAgent {
     this.lapsed.clear();
     this.acquiring.clear();
     this.notices = [];
+    this.merged = null;
     this.slow = 0;
     this.onSwitch();
     const current = (f: () => void): void => {
@@ -328,8 +336,10 @@ export class LocalAgent {
   }
 
   private onWelcome(w: Welcome): void {
+    const before = this.cache.live ? this.cache.state : null;
     this.cache.welcome(w);
     this.agentId = w.agent?.id ?? null;
+    this.noteMerged(before);
     if (this.agentId !== null && this.session !== null) {
       this.repoData?.remember(this.session, this.agentId, this.now());
     }
@@ -341,7 +351,9 @@ export class LocalAgent {
   }
 
   private onEvents(events: RoomEvent[]): void {
+    const before = this.cache.state;
     this.cache.apply(events);
+    if (events.some((e) => e.type === "task_merged")) this.noteMerged(before);
     for (const e of events) {
       // The cache knows about it now, and about its end when that comes.
       if (e.type !== "lease_acquired" || e.payload.lease.holder !== this.agentId) continue;
@@ -350,6 +362,32 @@ export class LocalAgent {
     this.mail.sort();
     this.saveSoon();
     this.onNews();
+  }
+
+  /** Looks for tasks of mine that were merged since `before`, if we knew the room then. */
+  private noteMerged(before: RoomState | null): void {
+    const s = this.cache.state;
+    if (before === null || s === null || this.agentId === null) return;
+    for (const t of Object.values(s.tasks)) {
+      if (t.claimant !== this.agentId || t.status !== "merged") continue;
+      const was = Object.hasOwn(before.tasks, t.id) ? before.tasks[t.id]?.status : undefined;
+      if (was !== "merged") this.merged = t.id;
+    }
+  }
+
+  /**
+   * What to go on with, asked at the end of a turn: if a task of mine was merged
+   * since the last one, I hold no other, and the scheduler has one for me. Only
+   * a merge brings another nudge, so a turn that ends without one is the end.
+   */
+  takeNext(): { merged: string; ready: string } | null {
+    const s = this.cache.state;
+    const { merged, agentId: me } = this;
+    this.merged = null;
+    if (merged === null || s === null || me === null || !this.online || s.paused) return null;
+    if (tasksOf(s, me).length > 0) return null;
+    const ready = rankTasks(s, me, this.recent, this.cache.now())[0];
+    return ready === undefined ? null : { merged, ready };
   }
 
   /** Whether the relay has told us the room's state, and which agent we are in it. */
@@ -387,7 +425,7 @@ export class LocalAgent {
   private branch(): string | null {
     if (this.repo.kind !== "ready") return null;
     const b = currentBranch(this.repo.repo);
-    return b !== null && BRANCH.test(b) ? b : null;
+    return b !== null && isBranchName(b) ? b : null;
   }
 
   setActivity(a: "busy" | "idle"): void {

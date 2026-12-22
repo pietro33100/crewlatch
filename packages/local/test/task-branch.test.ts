@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: Apache-2.0
+// The branch made when a task is claimed, with real git in every state it may
+// find: newer work on origin, no origin, one that doesn't answer, and so on.
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { findRepo, type RepoRoot } from "../src/repo.js";
+import { prepareBranch } from "../src/task-branch.js";
+
+const posix = process.platform !== "win32";
+let dir: string;
+let repo: RepoRoot;
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  }).trim();
+const at = (name: string): string => join(dir, name);
+/** A commit on a branch of the teammate's clone, pushed. Returns its hash. */
+const theyPush = (branch: string, file: string, from = "origin/hack/main"): string => {
+  git(at("theirs"), "fetch", "-q");
+  git(at("theirs"), "switch", "-q", "--detach", from);
+  writeFileSync(join(at("theirs"), file), file);
+  git(at("theirs"), "add", file);
+  git(at("theirs"), "commit", "-q", "-m", file);
+  git(at("theirs"), "push", "-q", "origin", `HEAD:refs/heads/${branch}`);
+  return git(at("theirs"), "rev-parse", "HEAD");
+};
+const sha = (ref: string): string => git(at("mine"), "rev-parse", ref);
+const make = (more: Partial<Parameters<typeof prepareBranch>[1]> = {}) =>
+  prepareBranch(repo, { branch: "task/x", integration: "hack/main", ...more });
+
+beforeEach(() => {
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), "crewlatch-branch-")));
+  git(dir, "init", "-q", "--bare", "-b", "main", "origin");
+  git(dir, "clone", "-q", at("origin"), "mine");
+  git(at("mine"), "switch", "-q", "-c", "main");
+  git(at("mine"), "commit", "-q", "--allow-empty", "-m", "first");
+  git(at("mine"), "push", "-q", "origin", "main", "main:hack/main");
+  git(at("mine"), "fetch", "-q");
+  git(dir, "clone", "-q", at("origin"), "theirs");
+  repo = findRepo(at("mine")) as RepoRoot;
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+
+describe("the branch of a claimed task", () => {
+  it("starts from the integration branch as it is on origin now", async () => {
+    const newest = theyPush("hack/main", "merged-just-now");
+    expect(sha("origin/hack/main")).not.toBe(newest);
+    writeFileSync(join(at("mine"), "unsaved"), "work in progress");
+    const fetchHead = readFileSync(join(at("mine"), ".git", "FETCH_HEAD"), "utf8");
+    expect(await make()).toEqual({ kind: "made", from: "origin/hack/main", fresh: true });
+    expect(sha("task/x")).toBe(newest);
+    // Nothing else moved: that's for Claude to do, and for the person to allow.
+    expect(git(at("mine"), "branch", "--show-current")).toBe("main");
+    expect(git(at("mine"), "status", "--short")).toBe("?? unsaved");
+    expect(() => git(at("mine"), "config", "branch.task/x.merge")).toThrow();
+    // `git merge FETCH_HEAD` still means what the person fetched last.
+    expect(readFileSync(join(at("mine"), ".git", "FETCH_HEAD"), "utf8")).toBe(fetchHead);
+  });
+
+  it("goes on from what an earlier claimant pushed", async () => {
+    const theirs = theyPush("task/x", "half-done");
+    theyPush("hack/main", "other-work");
+    theyPush("task/x-2", "another task");
+    expect(await make()).toEqual({ kind: "made", from: "origin/task/x", fresh: true });
+    expect(sha("task/x")).toBe(theirs);
+  });
+
+  it("doesn't go back to a pushed branch that has been merged already", async () => {
+    const old = theyPush("task/x", "done");
+    git(at("theirs"), "push", "-q", "origin", `${old}:refs/heads/hack/main`);
+    const newest = theyPush("hack/main", "more");
+    expect(await make()).toMatchObject({ kind: "made", from: "origin/hack/main" });
+    expect(sha("task/x")).toBe(newest);
+  });
+
+  it("leaves a branch alone that is already here, and says if origin has more", async () => {
+    git(at("mine"), "switch", "-q", "-c", "task/x");
+    git(at("mine"), "commit", "-q", "--allow-empty", "-m", "mine");
+    git(at("mine"), "push", "-q", "origin", "task/x");
+    const mine = sha("task/x");
+    expect(await make()).toEqual({ kind: "here", current: true, behind: false, fresh: true });
+    git(at("mine"), "switch", "-q", "main");
+    theyPush("task/x", "by-the-next-one", "origin/task/x");
+    expect(await make()).toEqual({ kind: "here", current: false, behind: true, fresh: true });
+    expect(sha("task/x")).toBe(mine);
+  });
+
+  it("works without an origin", async () => {
+    git(at("mine"), "branch", "hack/main");
+    git(at("mine"), "remote", "remove", "origin");
+    expect(await make()).toEqual({ kind: "made", from: "hack/main", fresh: true });
+    expect(sha("task/x")).toBe(sha("hack/main"));
+  });
+
+  it("makes do with what is here when origin can't be reached, and says so", async () => {
+    const known = sha("origin/hack/main");
+    theyPush("hack/main", "unseen");
+    git(at("mine"), "remote", "set-url", "origin", at("gone"));
+    expect(await make()).toEqual({ kind: "made", from: "origin/hack/main", fresh: false });
+    expect(sha("task/x")).toBe(known);
+  });
+
+  it.runIf(posix)("gives up on an origin that hangs, and leaves nothing running", async () => {
+    const pid = at("pid");
+    const ssh = at("ssh.sh");
+    writeFileSync(ssh, `#!/bin/sh\necho $$ > '${pid}'\nexec sleep 60\n`);
+    chmodSync(ssh, 0o755);
+    git(at("mine"), "config", "core.sshCommand", ssh);
+    git(at("mine"), "remote", "set-url", "origin", "ssh://nobody@relay.invalid/x");
+    const start = performance.now();
+    const r = await make({ fetchMs: 1_000 });
+    expect(performance.now() - start).toBeLessThan(5_000);
+    expect(r).toMatchObject({ kind: "made", fresh: false });
+    const alive = (): boolean => {
+      try {
+        process.kill(Number(readFileSync(pid, "utf8")), 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let n = 0; n < 40 && alive(); n++) await new Promise((done) => setTimeout(done, 50));
+    expect(alive()).toBe(false);
+  });
+
+  it.runIf(posix)("can't ask for a password in the person's terminal", async () => {
+    const seen = at("seen");
+    const ssh = at("ssh.sh");
+    const env = "$GIT_TERMINAL_PROMPT $GCM_INTERACTIVE $SSH_ASKPASS_REQUIRE";
+    writeFileSync(
+      ssh,
+      `#!/bin/sh\necho "${env}" > '${seen}'\n(: < /dev/tty) 2>/dev/null && echo terminal >> '${seen}'\nexit 1\n`,
+    );
+    chmodSync(ssh, 0o755);
+    git(at("mine"), "config", "core.sshCommand", ssh);
+    git(at("mine"), "remote", "set-url", "origin", "ssh://nobody@relay.invalid/x");
+    expect(await make()).toMatchObject({ kind: "made", fresh: false });
+    expect(readFileSync(seen, "utf8")).toBe("0 never never\n");
+  });
+
+  it.runIf(posix)("runs none of the repo's hooks", async () => {
+    const hooks = join(at("mine"), ".git", "hooks");
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, "reference-transaction"), `#!/bin/sh\necho ran >> '${at("ran")}'\n`);
+    chmodSync(join(hooks, "reference-transaction"), 0o755);
+    theyPush("hack/main", "newer");
+    expect(await make()).toMatchObject({ kind: "made", fresh: true });
+    expect(existsSync(at("ran"))).toBe(false);
+  });
+
+  it("isn't led astray by git's own environment variables", async () => {
+    process.env.GIT_DIR = join(at("theirs"), ".git");
+    try {
+      expect(await make()).toMatchObject({ kind: "made" });
+    } finally {
+      delete process.env.GIT_DIR;
+    }
+    expect(git(at("mine"), "branch", "--list", "task/x")).toContain("task/x");
+    expect(git(at("theirs"), "branch", "--list", "task/x")).toBe("");
+  });
+
+  it("serves a linked worktree as well", async () => {
+    git(at("mine"), "worktree", "add", "-q", "--detach", at("linked"));
+    repo = findRepo(at("linked")) as RepoRoot;
+    expect(await make()).toMatchObject({ kind: "made" });
+    expect(sha("task/x")).toBe(sha("origin/hack/main"));
+  });
+
+  it("says so when it can't be done", async () => {
+    const failed = { kind: "failed" };
+    git(at("mine"), "branch", "task"); // so refs/heads/task/x can't be
+    expect(await make()).toMatchObject(failed);
+    git(at("mine"), "branch", "-D", "task");
+    expect(await make({ integration: "no/such" })).toMatchObject(failed);
+    for (const branch of ["-D", "a b", "../x", "x..y", "task/*", ""]) {
+      expect(await make({ branch }), branch).toMatchObject(failed);
+      expect(await make({ integration: branch }), branch).toMatchObject(failed);
+    }
+    expect(git(at("mine"), "branch", "--format=%(refname:short)")).toBe("main");
+  });
+});

@@ -12,8 +12,17 @@ import { EditGate } from "./gate.js";
 import { branchExists, currentBranch, defaultBranches } from "./git.js";
 import type { Metrics } from "./metrics.js";
 import { deny, type HookOutput, nothing, tell } from "./output.js";
-import { type GuardContext, guardCommand, speaksForPerson } from "./push-guard.js";
-import { BUDGET, FORKED, leavingBranch, pushReason, sayReason, tasksOf } from "./render.js";
+import { type Personal, personalCommands, typedCommands } from "./personal.js";
+import { type GuardContext, guardCommand } from "./push-guard.js";
+import {
+  BUDGET,
+  FORKED,
+  leavingBranch,
+  nudgeLine,
+  personalReason,
+  pushReason,
+  tasksOf,
+} from "./render.js";
 import { findRepo } from "./repo.js";
 import { promptedBy, Waker } from "./wake.js";
 
@@ -40,13 +49,11 @@ const REPEAT_MS = 1_500;
 /** How long the first prompt may wait for the relay's view of the room. */
 const FIRST_CONTEXT_WAIT_MS = 1_500;
 
-/** The person's own command, as typed. */
-const SAYING = /^\s*\/(?:crewlatch:)?say(?:\s|$)/;
 export class Hooks {
   /** The session that has had its wait for the room context. */
   private waitedFor: string | null = null;
-  /** The person began this turn with /crewlatch:say. */
-  private saying = false;
+  /** What the person allowed by beginning this turn with a command of ours. */
+  private allowed: readonly Personal[] = [];
   private readonly last = new Map<string, { key: string; at: number; out: Promise<HookOutput> }>();
   private readonly gate: EditGate;
   readonly waker: Waker;
@@ -109,9 +116,7 @@ export class Hooks {
         return this.preBash(i);
       case "stop":
         this.arrive(i.session);
-        this.agent.setActivity("idle");
-        this.agent.renewDue();
-        return nothing();
+        return this.stop();
       case "session_start":
       case "post_batch":
       case "prompt": {
@@ -191,8 +196,7 @@ export class Hooks {
     const by = promptedBy(i.text);
     this.waker.prompt(by);
     this.agent.turn = { prompted: by === "person", sent: 0 };
-    this.saying = SAYING.test(i.text);
-    this.agent.mail.speaking = this.saying;
+    this.allow(typedCommands(i.text));
     const parts: string[] = [];
     if (this.agent.shownFor !== i.session) {
       const l = this.agent.data.readLaunch(this.agent.claudePid);
@@ -224,7 +228,8 @@ export class Hooks {
 
   private preBash(i: Input<"pre_bash">): HookOutput {
     this.arrive(i.session);
-    if (!this.saying && speaksForPerson(i.cmd)) return deny(sayReason);
+    const personal = personalCommands(i.cmd).find((p) => !this.allowed.includes(p));
+    if (personal !== undefined) return deny(personalReason(personal));
     if (!/git/i.test(i.cmd) || this.agent.repo.kind !== "ready") return nothing();
     const { agent } = this;
     const { repo } = this.agent.repo;
@@ -252,6 +257,27 @@ export class Hooks {
     return r.kind === "deny"
       ? deny(pushReason(r.why, integration))
       : tell("PreToolUse", leavingBranch(r.leaving));
+  }
+
+  private allow(what: readonly Personal[]): void {
+    this.allowed = what;
+    this.agent.mail.speaking = what.includes("say");
+  }
+
+  /**
+   * The end of a turn, or the start of the next: after a merge, Claude hears of
+   * the task it could go on with. A repeated call finds nothing left to say.
+   */
+  private stop(): HookOutput {
+    this.allow([]);
+    const next = this.agent.takeNext();
+    this.agent.setActivity(next === null ? "idle" : "busy");
+    this.agent.renewDue();
+    if (next === null) return nothing();
+    // No prompt will announce this turn, and no person began it (F65).
+    this.agent.turn = { prompted: false, sent: 0 };
+    this.metrics.event("nudge");
+    return tell("Stop", nudgeLine(next.merged, next.ready));
   }
 
   private async sessionEnd(i: Input<"session_end">): Promise<HookOutput> {

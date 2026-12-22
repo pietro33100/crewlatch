@@ -85,7 +85,9 @@ describe("claim_task and task_update", () => {
     );
     const out = await call(a, "claim_task", { id: "t1" });
     const [ours, theirs] = out.split(PEER_LABEL);
-    expect(ours).toContain("Claimed t1. Work on branch task/t1; if it doesn't exist, create it");
+    expect(ours).toContain(
+      "Claimed t1. Its branch couldn't be made here. Before you edit, make task/t1",
+    );
     expect(ours).not.toMatch(/Login|src\/auth/); // whoever wrote the task wrote its paths too
     expect(theirs?.trim().split("\n").slice(0, 2)).toEqual([
       "Leased for you: src/auth/**.",
