@@ -124,6 +124,7 @@ export const LINES = {
   dead: "[crewlatch] the Crewlatch server is not running, so edits aren't lease-checked. Ask your user to reconnect plugin:crewlatch:crewlatch in /mcp.",
   missing:
     "[crewlatch] the Crewlatch server can't be found, so edits may not be lease-checked. Ask your user to look at plugin:crewlatch:crewlatch in /mcp, then to run: crewlatch doctor",
+  lost: "[crewlatch] Claude Code no longer calls the Crewlatch server, so edits aren't lease-checked. Ask your user to reconnect plugin:crewlatch:crewlatch in /mcp.",
   deaf: "[crewlatch] hooks aren't reaching the Crewlatch server, so edits aren't lease-checked. Ask your user to run: crewlatch doctor",
 } as const;
 
@@ -152,8 +153,8 @@ export const checkFront = async (
         data.noteVerdict(run.cc_version, "u3", { verdict, by: "session" }, env.now);
       }
       if (a === "ok") return null;
-      line = a === "deaf" ? LINES.deaf : LINES.dead;
-      if (a === "deaf") break;
+      line = a === "gone" ? LINES.dead : LINES[a];
+      if (a !== "gone") break;
     }
     // Claude Code closed the server itself: the session is over, or the user
     // turned the server off. Waiting would hold up the end of every `claude -p`.

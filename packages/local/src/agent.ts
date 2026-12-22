@@ -19,6 +19,7 @@ import { type DataDir, isSessionId, type RepoData } from "./data.js";
 import { currentBranch } from "./git.js";
 import { contextText, safeName, tasksOf } from "./render.js";
 import { findRepo, type LoadedRepo, loadRepo, repoKey } from "./repo.js";
+import { HookLog } from "./wait.js";
 
 /** What a link needs to know. Plain data, so it can be handed to a worker thread. */
 export interface LinkConfig {
@@ -84,8 +85,8 @@ export class LocalAgent {
   /** Null until the relay has named us, unless the session was already known. */
   agentId: string | null = null;
   status: ClientStatus = { kind: "connecting" };
-  /** Hook calls received: none at all means hooks can't reach us (U1). */
-  hooksSeen = 0;
+  /** Which hooks have reached us, for the waiter (U1, A11). */
+  readonly heard = new HookLog();
   /** Edits let through because the relay couldn't be asked in time. */
   unchecked = 0;
   /** The Claude Code version, once it has introduced itself. */

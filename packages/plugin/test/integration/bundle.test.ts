@@ -197,6 +197,7 @@ describe("the command hooks", () => {
     await s.mcp.initialize();
     hook("session-start.js", start("s-1")); // the note that brings the agent online
     await s.mcp.hook("prompt", { session: "s-1", cwd: repo });
+    await s.mcp.hook("stop", { session: "s-1" });
     expect(hook("waiter.js", start("s-1"))).toEqual({ code: 0, out: "", err: "" });
     s.child.stdin?.end();
     await s.exited;
@@ -265,6 +266,7 @@ describe("the command hooks", () => {
       s.child.kill("SIGINT");
       await pause(1_200);
       expect(JSON.stringify(await s.mcp.hook("pre_edit", at("src/held/a.ts")))).toContain(bo.name);
+      await s.mcp.hook("stop", { session: "s-1" });
       expect(hook("waiter.js", start("s-1")).code).toBe(0);
       s.child.kill("SIGTERM"); // long after: a kill, not a goodbye
       await s.exited;

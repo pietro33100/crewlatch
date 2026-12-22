@@ -63,7 +63,7 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
   );
   const hooks = new Hooks(agent, metrics);
   const waiting = new WaitSocket(
-    () => agent.hooksSeen,
+    () => agent.heard.take(),
     () => data.noteVerdict(agent.ccVersion, "u1", { verdict: "broken", by: "session" }, Date.now()),
   );
 

@@ -220,7 +220,15 @@ describe("the Stop waiter (A11, U1, U3)", () => {
   it("is silent when hooks arrive, and in repos without Crewlatch", async () => {
     const { mcp } = await up();
     await mcp.hook("prompt", { session: "s-1" });
-    expect(await checkFront(stdinOf("s-1"), env(), 0)).toBeNull();
+    for (let turn = 0; turn < 3; turn++) {
+      await mcp.hook("stop", { session: "s-1" });
+      expect(await checkFront(stdinOf("s-1"), env(), 0)).toBeNull();
+    }
+    // Two turns can end before either waiter has started.
+    await mcp.hook("stop", { session: "s-1" });
+    await mcp.hook("stop", { session: "s-1" });
+    const both = [0, 1].map(() => checkFront(stdinOf("s-1"), env(), 0));
+    expect(await Promise.all(both)).toEqual([null, null]);
     expect(w.data.readVerdict("2.1.355", "u3")).toMatchObject({ verdict: "ok" });
     expect(await checkFront(stdinOf("s-1", "", w.dir), env({ claudePid: 1 }), 0)).toBeNull();
     expect(await checkFront("", env(), 0)).toBeNull();
@@ -231,6 +239,17 @@ describe("the Stop waiter (A11, U1, U3)", () => {
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBe(LINES.deaf);
     expect(w.data.readVerdict("2.1.355", "u1")).toMatchObject({ verdict: "broken" });
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBeNull();
+  });
+
+  it("speaks up when hooks used to arrive and no longer do", async () => {
+    // Claude Code restarts a server that dies during a call, for that call only (F7).
+    const { mcp } = await up();
+    await mcp.hook("stop", { session: "s-1" });
+    expect(await checkFront(stdinOf("s-1"), env(), 0)).toBeNull();
+    expect(await checkFront(stdinOf("s-1"), env(), 0)).toBe(LINES.lost);
+    expect(await checkFront(stdinOf("s-1"), env(), 0)).toBeNull(); // once
+    // That says nothing about whether hooks can reach a hidden tool.
+    expect(w.data.readVerdict("2.1.355", "u1")).toMatchObject({ verdict: "ok" });
   });
 
   it("waits for a hook that is only a moment late", async () => {
@@ -289,7 +308,7 @@ describe("the Stop waiter (A11, U1, U3)", () => {
 
   it("finds a server filed under another pid by its session, and records U3", async () => {
     const { mcp } = await up(999);
-    await mcp.hook("prompt", { session: "s-1" });
+    await mcp.hook("stop", { session: "s-1" });
     await vi.waitFor(() => expect(w.data.readRun(999)?.session).toBe("s-1"));
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBeNull();
     expect(w.data.readVerdict("2.1.355", "u3")).toMatchObject({ verdict: "broken" });
@@ -311,7 +330,7 @@ describe("the Stop waiter (A11, U1, U3)", () => {
 describe("the waiter's socket", () => {
   it("drops clients that talk too much, and treats strange answers as no answer", async () => {
     const s = new WaitSocket(
-      () => 1,
+      () => "stop",
       () => {},
       10,
     );

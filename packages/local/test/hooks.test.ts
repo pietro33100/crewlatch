@@ -438,6 +438,22 @@ describe("prompt, stop and context", () => {
     expect(await p.hooks.handle(input)).toEqual({});
   });
 
+  it("gives the context later if the relay was too slow for the first prompt", async () => {
+    w = await World.create();
+    w.hub.down = true;
+    const p = w.start("s-1");
+    const t = performance.now();
+    expect(await p.hook("prompt")).toEqual({});
+    expect(performance.now() - t).toBeLessThan(1_900); // the hook's own timeout is 2 s
+    const t2 = performance.now();
+    expect(await p.hook("prompt", { cwd: `${w.root}/` })).toEqual({});
+    expect(performance.now() - t2).toBeLessThan(200); // it waits only once
+    w.hub.down = false;
+    await vi.waitFor(() => expect(p.agent.online).toBe(true), 8_000);
+    expect(contextOf(await p.hook("prompt"))).toContain("You are ");
+    expect(await p.hook("prompt", { cwd: `${w.root}//` })).toEqual({});
+  }, 12_000);
+
   it("reports busy and idle, and only changes", async () => {
     w = await World.create();
     const p = await w.online("s-1");

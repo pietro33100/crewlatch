@@ -68,11 +68,13 @@ type Input<E extends HookInput["event"]> = Extract<HookInput, { event: E }>;
 /** A repeat of the same call within this long gets the first answer again. */
 const REPEAT_MS = 1_500;
 /** How long the first prompt may wait for the relay's view of the room. */
-const FIRST_CONTEXT_WAIT_MS = 800;
+const FIRST_CONTEXT_WAIT_MS = 1_500;
 /** Everything a prompt may add, notices included. */
 const PROMPT_BUDGET = 800;
 
 export class Hooks {
+  /** The session that has had its wait for the room context. */
+  private waitedFor: string | null = null;
   private last: { key: string; at: number; out: Promise<HookOutput> } | null = null;
 
   constructor(
@@ -83,13 +85,13 @@ export class Hooks {
 
   async handle(raw: unknown): Promise<HookOutput> {
     const t = performance.now();
-    this.agent.hooksSeen += 1;
     let event = "invalid";
     let out = nothing();
     try {
       const r = HookInputSchema.safeParse(raw);
       if (r.success) {
         event = r.data.event;
+        this.agent.heard.note(event);
         out = await this.dispatch(r.data);
       }
     } catch {
@@ -188,11 +190,12 @@ export class Hooks {
     if (this.agent.shownFor !== i.session) {
       const l = this.agent.data.readLaunch(this.agent.claudePid);
       if (l?.shown !== true || l.session !== i.session) {
-        await this.agent.whenLive(FIRST_CONTEXT_WAIT_MS);
+        if (this.waitedFor !== i.session) await this.agent.whenLive(FIRST_CONTEXT_WAIT_MS);
+        this.waitedFor = i.session;
         const text = this.agent.context();
         if (text !== null) parts.push(text);
-      }
-      this.agent.shownFor = i.session;
+      } else this.agent.shownFor = i.session;
+      if (parts.length > 0) this.agent.shownFor = i.session; // or else the next prompt tries again
     }
     parts.push(...this.agent.takeNotices(PROMPT_BUDGET - parts.join("").length));
     return parts.length === 0 ? nothing() : tell("UserPromptSubmit", parts.join("\n"));

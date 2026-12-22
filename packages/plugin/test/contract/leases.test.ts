@@ -31,6 +31,16 @@ const world = async (
   answer = script(w);
   try {
     await use(w);
+  } catch (e) {
+    // What Claude Code itself says about our hooks and server, for a failure seen only in CI.
+    const log = w.sb.debug().split("\n");
+    console.error(
+      log
+        .filter((l) => /hook|crewlatch|rewake/i.test(l))
+        .slice(-80)
+        .join("\n"),
+    );
+    throw e;
   } finally {
     await w.stub.close();
     w.sb.remove();
@@ -42,6 +52,11 @@ const write = (w: World, path: string) => ({
   input: { file_path: join(w.sb.proj, path), content: "mine\n" },
 });
 const texts = (b: Body | undefined): string => JSON.stringify(b?.messages ?? []);
+/** Claude has been told. If the kill met a hook call, Claude Code started another server for it. */
+const saysSo = (w: World): boolean => {
+  const all = texts(w.stub.requests.at(-1));
+  return all.includes(LINES.dead) || all.includes(LINES.lost);
+};
 const count = (s: string, part: string): number => s.split(part).length - 1;
 
 describe.concurrent("in the real Claude Code", () => {
@@ -83,7 +98,7 @@ describe.concurrent("in the real Claude Code", () => {
         ]);
         expect(JSON.stringify(rest)).not.toMatch(/crewlatch\]|hook|lease/i);
         // The end of `claude -p` isn't a crash, so nobody was woken to hear of one.
-        expect(JSON.stringify(w.stub.requests)).not.toContain(LINES.dead.slice(0, 40));
+        expect(JSON.stringify(w.stub.requests)).not.toContain("reconnect plugin:crewlatch");
         const bo = await w.room.teammate(["elsewhere/**"]);
         const taken = await bo.client.cmd("lease_acquire", {
           patterns: ["src/b.ts"],
@@ -146,7 +161,7 @@ describe.concurrent("in the real Claude Code", () => {
             const path = join(w.sb.proj, "src/after.ts");
             expect(await until(() => existsSync(path), 10_000)).toBe(true);
             // No new prompt from the user: the waiter wakes Claude by itself.
-            const told = (): boolean => texts(w.stub.requests.at(-1)).includes(LINES.dead);
+            const told = (): boolean => saysSo(w);
             expect(await until(told, 10_000)).toBe(true);
           } finally {
             await s.quit();
@@ -155,4 +170,28 @@ describe.concurrent("in the real Claude Code", () => {
       );
     },
   );
+
+  // The likeliest crash is one while a hook is being answered. Claude Code then starts a new
+  // server for that one call, and never calls it again: alive, but of no use.
+  it.runIf(INTERACTIVE)("says so when the server dies as a hook calls it", async () => {
+    await world(
+      (w) => (_, n) => {
+        const run = w.sb.data.runs()[0];
+        // The Stop hook comes right after this answer.
+        if (n === 0 && run !== undefined) process.kill(run.pid, "SIGKILL");
+        return [{ text: "ok" }];
+      },
+      async (w) => {
+        const s = w.sb.interactive(ACCEPT);
+        try {
+          expect(await s.open(() => w.sb.data.runs().length > 0)).toBe(true);
+          expect(await s.say("hello", () => w.stub.requests.length > 0)).toBe(true);
+          expect(await s.say("and again", () => w.stub.requests.length > 1)).toBe(true);
+          expect(await until(() => saysSo(w), 10_000)).toBe(true);
+        } finally {
+          await s.quit();
+        }
+      },
+    );
+  });
 });

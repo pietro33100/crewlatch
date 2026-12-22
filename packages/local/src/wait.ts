@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The private socket between the Stop hook's waiter and the local process
-// (A4, A11). In Phase 3 it answers one question at each Stop: are hooks
-// reaching this process? The waiter prints only its own fixed lines, so
+// (A4, A11). In Phase 3 it answers one question at each Stop: did this turn's
+// own Stop hook reach this process? The waiter prints only its own fixed lines, so
 // nothing read from here can reach Claude. The socket's name is random and
 // kept in a private file, so no one else can guess it or sit on it.
 import { randomBytes } from "node:crypto";
@@ -16,7 +16,36 @@ const MAX_LINE = 1_024;
 /** The Stop hook runs beside the waiter, so its own call may be a moment behind. */
 export const DEAF_GRACE_MS = 2_000;
 
-export type Answer = "ok" | "deaf";
+/** A Stop hook this old belongs to an earlier turn. */
+const SAME_STOP_MS = 10_000;
+
+/** `deaf`: no hook has ever arrived. `lost`: they did, but this turn's didn't. */
+export type Answer = "ok" | "deaf" | "lost";
+export type Heard = "stop" | "before" | "never";
+
+/**
+ * Which hooks have reached this process. Claude Code runs the waiter and our
+ * Stop hook together, so each waiter must find a Stop of its own. An older hook
+ * proves nothing: when the server dies during a call, Claude Code starts another
+ * one for that call, and may never call it again (F7).
+ */
+export class HookLog {
+  private seen = false;
+  private stops: number[] = [];
+  constructor(private readonly now: () => number = Date.now) {}
+
+  note(event: string): void {
+    this.seen = true;
+    if (event === "stop") this.stops.push(this.now());
+  }
+  /** Answers one waiter. */
+  take(): Heard {
+    const from = this.now() - SAME_STOP_MS;
+    this.stops = this.stops.filter((t) => t >= from);
+    if (this.stops.shift() !== undefined) return "stop";
+    return this.seen ? "before" : "never";
+  }
+}
 
 export class WaitSocket {
   private server: Server | null = null;
@@ -24,8 +53,7 @@ export class WaitSocket {
   private readonly open = new Set<Socket>();
 
   constructor(
-    /** How many hook calls this process has received. */
-    private readonly hooksSeen: () => number,
+    private readonly heard: () => Heard,
     private readonly onDeaf: () => void,
     private readonly graceMs = DEAF_GRACE_MS,
   ) {}
@@ -88,8 +116,10 @@ export class WaitSocket {
   private answer(s: Socket): void {
     const until = Date.now() + this.graceMs;
     const look = (): void => {
-      if (this.hooksSeen() > 0) s.end('{"ok":1}\n');
+      const heard = this.heard();
+      if (heard === "stop") s.end('{"ok":1}\n');
       else if (Date.now() < until) setTimeout(look, 50);
+      else if (heard === "before") s.end('{"lost":1}\n');
       else {
         this.onDeaf();
         s.end('{"deaf":1}\n');
@@ -132,6 +162,7 @@ export const askFront = (
       got = (got + chunk).slice(0, MAX_LINE);
       if (got === '{"ok":1}\n') done("ok");
       else if (got === '{"deaf":1}\n') done("deaf");
+      else if (got === '{"lost":1}\n') done("lost");
       else if (got.includes("\n")) done("gone");
     });
   });
