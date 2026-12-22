@@ -308,9 +308,10 @@ const byItself = async (claude: string): Promise<void> => {
     process.kill(server.pid, "SIGKILL");
     await s.say('In src/title.js, change the title to "Ciao".', wrote("Ciao"), 1);
     check(await until(wrote("Ciao"), 60_000), "after a kill -9, edits still go through");
-    // The screen is read without spaces. Nothing we typed contains these words.
+    // Claude words this freely, so look for the two things our line tells it: edits aren't
+    // checked, and how to reconnect. Neither we nor Claude Code itself put those on the screen.
     const told = (): RegExpExecArray | null =>
-      /.{0,80}(?:n'tlease-?checked|n'tbeinglease-?checked|servernotrunning|serverisnotrunning|serverisn'trunning).{0,120}/i.exec(
+      /.{0,80}(?:(?:lease|check).{0,300}reconnect|reconnect.{0,300}(?:lease|check)).{0,120}/is.exec(
         s.seen().slice(shown),
       );
     check(await until(() => told() !== null, 40_000), "and Claude says so without being asked:");
