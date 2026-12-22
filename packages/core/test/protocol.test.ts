@@ -44,6 +44,9 @@ describe("client frames", () => {
       ok: true,
       frame: { v: 1, kind: "cmd", id: "c1", type: "claim_task", payload: {} },
     });
+    // A member's own connection may name the agent it acts for (A19).
+    const as = { v: 1, kind: "cmd", id: "c1", type: "slot_renew", payload: {}, as: "a_1" };
+    expect(parseClientFrame(JSON.stringify(as))).toEqual({ ok: true, frame: as });
   });
 
   it("refuses bad JSON, unknown kinds, extra keys and bad fields with bad_request", () => {
@@ -61,6 +64,8 @@ describe("client frames", () => {
       JSON.stringify({ v: 1, kind: "cmd", id: "", type: "x", payload: {} }),
       JSON.stringify({ v: 1, kind: "cmd", id: "x".repeat(129), type: "x", payload: {} }),
       JSON.stringify({ v: 1, kind: "cmd", id: "c", type: "x" }),
+      JSON.stringify({ v: 1, kind: "cmd", id: "c", type: "x", payload: {}, as: "" }),
+      JSON.stringify({ v: 1, kind: "cmd", id: "c", type: "x", payload: {}, as: null }),
     ];
     for (const text of bad) {
       const r = parseClientFrame(text);

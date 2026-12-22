@@ -74,7 +74,7 @@ const DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   send: "A message of one or two sentences to an agent or person by name, task:<id>, path:<path> (whoever holds it) or all. No code or logs. urgent interrupts them: only if they must act now. Don't wait for an answer.",
   inbox: "Your unread messages, or one whole thread.",
   contract:
-    "A versioned pointer to a shared type or API. publish (needs summary, and pointer as path#Symbol) tells its subscribers; subscribe; get.",
+    "A versioned pointer to a shared type or API. publish (needs summary, and pointer as path#Symbol) tells its followers; subscribe; get. Your tasks' contracts_in are followed for you.",
 };
 /** The tools that change nothing. */
 const READS: ReadonlySet<ToolName> = new Set(["room_status", "inbox"]);

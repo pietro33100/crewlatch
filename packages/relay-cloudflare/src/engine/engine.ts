@@ -447,10 +447,16 @@ export class RoomEngine {
       this.out.send(conn, errFrame("rate_limited", "too many commands; slow down", f.id));
       return;
     }
-    const actor: Actor =
-      m.agent_id === null
-        ? { kind: "member", member_id: m.member_id }
-        : { kind: "member", member_id: m.member_id, agent_id: m.agent_id };
+    if (m.agent_id !== null && f.as !== undefined) {
+      this.out.send(conn, errFrame("bad_request", "this connection acts for its own agent", f.id));
+      return;
+    }
+    const agentId = m.agent_id ?? f.as;
+    const actor: Actor = {
+      kind: "member",
+      member_id: m.member_id,
+      ...(agentId === undefined ? {} : { agent_id: agentId }),
+    };
     await this.command(actor, { id: f.id, type: f.type, payload: f.payload }, now, true, conn);
   }
 

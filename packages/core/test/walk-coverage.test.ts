@@ -37,6 +37,8 @@ const MUST_SEE_EVENTS = [
   "contract_subscribed",
 ];
 const MUST_SEE_LEASE_ENDS = ["released", "merged", "cancelled", "abandoned", "taken_over"];
+/** A contract's news reached someone who subscribed, and someone whose task builds on it. */
+const MUST_SEE_NOTICES = ["contract:subscriber", "contract:claimant"];
 const MUST_SEE_OUTCOMES = [
   "bad_request",
   "unauthorized",
@@ -60,6 +62,14 @@ describe("walk coverage", () => {
           for (const e of st.result.events) {
             seen.add(e.type);
             if (e.type === "lease_released") seen.add(`lease:${e.payload.reason}`);
+            if (e.type === "message_sent" && e.payload.message.type === "contract_changed") {
+              const { to, refs } = e.payload.message;
+              const c = room.state.contracts[refs.contracts[0] ?? ""];
+              const asked = c?.subscribers.some(
+                (id) => `agent:${room.state.agents[id]?.name}` === to,
+              );
+              seen.add(asked === true ? "contract:subscriber" : "contract:claimant");
+            }
           }
           if (st.result.replayed) seen.add("replayed");
           else if (!st.result.outcome.ok) seen.add(st.result.outcome.error.code);
@@ -69,6 +79,7 @@ describe("walk coverage", () => {
     );
     expect(MUST_SEE_EVENTS.filter((t) => !seen.has(t))).toEqual([]);
     expect(MUST_SEE_LEASE_ENDS.filter((t) => !seen.has(`lease:${t}`))).toEqual([]);
+    expect(MUST_SEE_NOTICES.filter((t) => !seen.has(t))).toEqual([]);
     expect(MUST_SEE_OUTCOMES.filter((t) => !seen.has(t))).toEqual([]);
   });
 });

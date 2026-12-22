@@ -4,6 +4,7 @@
 // refusal is quick and costs the relay nothing.
 import {
   type Contract,
+  followersOf,
   holdersOf,
   type Message,
   own,
@@ -223,8 +224,9 @@ const describe = (s: RoomState, c: Contract, me: string): string => {
   const owner =
     c.owner_agent === me ? "you" : safeName(own(s.agents, c.owner_agent ?? "")?.name ?? "");
   const task = c.owner_task === null ? "" : ` for task ${safeName(c.owner_task, 64)}`;
-  const n = c.subscribers.length;
-  const head = `${safeName(c.name, 100)} v${c.version}, published by ${owner}${task}. ${n} subscriber${n === 1 ? "" : "s"}${c.subscribers.includes(me) ? ", you among them" : ""}.`;
+  const followers = followersOf(s, c.name);
+  const n = followers.length;
+  const head = `${safeName(c.name, 100)} v${c.version}, published by ${owner}${task}. ${n} follower${n === 1 ? "" : "s"}${followers.includes(me) ? ", you among them" : ""}.`;
   return [
     head,
     PEER_LABEL,
@@ -279,10 +281,10 @@ export const contract = async (
   });
   if (!r.ok) return refused(r);
   const d = r.result as { version: number };
-  const n = (c?.subscribers ?? []).filter((x) => x !== me).length;
+  const n = followersOf(s, i.name).filter((x) => x !== me).length;
   const told =
     n === 0
-      ? "It has no other subscribers yet."
-      : `${n} subscriber${n === 1 ? " hears" : "s hear"} of it with the next prompt.`;
+      ? "Nobody else follows it yet."
+      : `${n} other agent${n === 1 ? " hears" : "s hear"} of it with the next prompt.`;
   return say(`Published ${safeName(i.name, 100)} v${d.version}. ${told}`);
 };

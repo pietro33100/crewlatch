@@ -494,12 +494,12 @@ describe("contracts", () => {
       "Nobody has published it yet",
     );
     expect(await publish(a)).toBe(
-      "Published user-api v1. 1 subscriber hears of it with the next prompt.",
+      "Published user-api v1. 1 other agent hears of it with the next prompt.",
     );
     expect(await prompt(b)).toContain("contract user-api changed to v1.");
     const seen = await call(b, "contract", { action: "get", name: "user-api" });
     const [ours, theirs] = seen.split(PEER_LABEL);
-    expect(ours).toContain(`user-api v1, published by ${name(a)}. 1 subscriber, you among them.`);
+    expect(ours).toContain(`user-api v1, published by ${name(a)}. 1 follower, you among them.`);
     expect(theirs).toContain("GET /users returns User[]");
     expect(theirs).toContain("src/api.ts#User");
     expect(await call(b, "contract", { action: "subscribe", name: "user-api" })).toContain(
@@ -518,5 +518,26 @@ describe("contracts", () => {
     await call(a, "claim_task", { id: "t1" });
     await publish(a);
     expect(w.state.contracts["user-api"]).toMatchObject({ owner_task: "t1", version: 1 });
+  });
+
+  it("reaches whoever works on a task that builds on it, without their asking", async () => {
+    const page = task("page", { contracts_in: ["user-api"] });
+    await a.agent.cmd("task_import", { tasks: [page], approve: true });
+    await w.hub.settle();
+    await call(b, "claim_task", { id: "page" });
+    expect(await publish(a)).toContain("1 other agent hears of it");
+    expect(await prompt(b)).toContain("contract user-api changed to v1.");
+    expect(await call(b, "contract", { action: "get", name: "user-api" })).toContain(
+      "1 follower, you among them.",
+    );
+    // News about it counts too, while the task is in hand.
+    const c = await w.online("s-c", { cwd: await w.clone("Cy") });
+    const about = (text: string) => send(a, name(c), text, { refs: { contracts: ["user-api"] } });
+    await about("NONCE-DURING");
+    expect(await prompt(b)).toContain("NONCE-DURING");
+    await call(b, "task_update", { id: "page", action: "release" });
+    await w.hub.settle();
+    await about("NONCE-AFTER");
+    expect((await prompt(b)) ?? "").not.toContain("NONCE-AFTER");
   });
 });

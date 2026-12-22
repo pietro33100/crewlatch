@@ -92,6 +92,8 @@ export {
 } from "./schemas.js";
 export {
   addressed,
+  followersOf,
+  follows,
   holdersOf,
   reaches,
   type SendQuery,

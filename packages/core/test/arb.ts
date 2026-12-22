@@ -90,6 +90,7 @@ export const universeArb: fc.Arbitrary<Universe> = fc
         touches: fc.subarray([...PATTERNS], { maxLength: 2 }),
         priority: fc.integer({ min: 0, max: 3 }),
         size: fc.constantFrom("S", "M", "L"),
+        uses: fc.subarray([...CONTRACTS], { maxLength: 1 }),
       }),
       { minLength: 8, maxLength: 8 },
     ),
@@ -107,6 +108,7 @@ export const universeArb: fc.Arbitrary<Universe> = fc
         touches: s.touches,
         priority: s.priority,
         size: s.size,
+        contracts_in: s.uses,
       }),
     ),
   }));

@@ -5,6 +5,8 @@ import {
   CrewlatchJsonSchema,
   checkEdit,
   emptyState,
+  followersOf,
+  follows,
   LIMITS,
   RoomSettingsSchema,
 } from "../src/index.js";
@@ -395,6 +397,51 @@ describe("contracts", () => {
         }),
       ),
     ).toBe("forbidden");
+  });
+
+  it("whoever works on a task that builds on a contract follows it, for as long as they do", () => {
+    const room = new Room();
+    room.tasks([
+      task("api", { contracts_out: ["User"] }),
+      task("page", { contracts_in: ["User"] }),
+      task("mail", { contracts_in: ["User"] }),
+    ]);
+    const publish = () =>
+      room.okAs("a1", "contract_publish", { name: "User", summary: "s", pointer: "src/u.ts#User" });
+    const told = () => {
+      const from = room.state.messages.at(-1)?.seq ?? 0;
+      publish();
+      return room.state.messages
+        .filter((m) => m.seq > from && m.type === "contract_changed")
+        .map((m) => Object.values(room.state.agents).find((a) => `agent:${a.name}` === m.to)?.id);
+    };
+    expect(told()).toEqual([]);
+    expect(followersOf(room.state, "User")).toEqual([]);
+    room.okAs("a4", "claim_task", { id: "page" });
+    room.okAs("a2", "contract_subscribe", { name: "User" });
+    expect(followersOf(room.state, "User")).toEqual(["a2", "a4"]);
+    expect(told()).toEqual(["a2", "a4"]);
+    // Following twice over still means one notice, and the publisher gets none.
+    room.okAs("a2", "claim_task", { id: "mail" });
+    room.okAs("a1", "contract_subscribe", { name: "User" });
+    expect(told()).toEqual(["a2", "a4"]);
+    expect(follows(room.state, "User", "a4")).toBe(true);
+    // Nothing is stored, so it ends with the task. A subscription doesn't.
+    room.okAs("a4", "task_update", { id: "page", action: "release" });
+    room.okAs("a2", "task_update", { id: "mail", action: "release" });
+    expect(follows(room.state, "User", "a4")).toBe(false);
+    expect(told()).toEqual(["a2"]);
+    expect(room.state.contracts.User?.subscribers).toEqual(["a2", "a1"]);
+  });
+
+  it("a contract nobody has published yet can be followed through a task", () => {
+    const room = new Room();
+    room.tasks([task("page", { contracts_in: ["User"] })]);
+    room.okAs("a4", "claim_task", { id: "page" });
+    expect(followersOf(room.state, "User")).toEqual(["a4"]);
+    expect(followersOf(room.state, "constructor")).toEqual([]);
+    room.okAs("a1", "contract_publish", { name: "User", summary: "s", pointer: "src/u.ts#User" });
+    expect(room.state.messages.at(-1)).toMatchObject({ type: "contract_changed", from: null });
   });
 });
 

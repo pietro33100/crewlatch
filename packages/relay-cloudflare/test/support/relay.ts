@@ -89,8 +89,9 @@ export class TestRelay {
     type: string,
     payload: unknown,
     id: string = this.nextId(),
+    as?: string,
   ): Promise<Frame> {
-    await this.engine.onFrame(conn, JSON.stringify({ v: 1, kind: "cmd", id, type, payload }));
+    await this.engine.onFrame(conn, JSON.stringify({ v: 1, kind: "cmd", id, type, payload, as }));
     const reply = conn
       .frames()
       .reverse()

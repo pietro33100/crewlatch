@@ -4,6 +4,7 @@ import { type Caller, callerAgent } from "../authz.js";
 import { fail } from "../errors.js";
 import { LIMITS } from "../limits.js";
 import type { Payload } from "../schemas.js";
+import { followersOf } from "../sending.js";
 import { ACTIVE_STATUSES, own } from "../state.js";
 import type { Tx } from "../tx.js";
 import { sendSystem } from "./messages.js";
@@ -43,9 +44,8 @@ export const contractPublish = (tx: Tx, p: Payload<"contract_publish">, c: Calle
     owner_agent: agent.id,
     owner_task,
   });
-  const notified: string[] = [];
-  for (const sub of [...(cur?.subscribers ?? [])].sort()) {
-    const a = own(tx.s.agents, sub);
+  for (const id of followersOf(tx.s, p.name)) {
+    const a = own(tx.s.agents, id);
     if (a === undefined || a.id === agent.id) continue;
     sendSystem(
       tx,
@@ -58,7 +58,6 @@ export const contractPublish = (tx: Tx, p: Payload<"contract_publish">, c: Calle
         contracts: [p.name],
       },
     );
-    notified.push(a.name);
   }
   return { name: p.name, version };
 };

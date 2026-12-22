@@ -95,6 +95,11 @@ export const CmdFrameSchema = z.strictObject({
   id: z.string().min(1).max(128),
   type: z.string().min(1).max(64),
   payload: z.unknown().refine((p) => p !== undefined),
+  /**
+   * The agent a member's own connection acts for (A19). Core checks that it is
+   * that member's. An agent's connection always speaks for itself.
+   */
+  as: IdSchema.optional(),
 });
 export type CmdFrame = z.output<typeof CmdFrameSchema>;
 

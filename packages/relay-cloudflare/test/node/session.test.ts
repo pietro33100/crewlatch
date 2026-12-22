@@ -275,6 +275,49 @@ describe("commands and fan-out", () => {
       expect(await r.cmd(conn, type, {})).toMatchObject({ kind: "err", code: "forbidden" });
     }
   });
+
+  it("a member's own connection may act for one of that member's agents, and only those (A19)", async () => {
+    const r = new TestRelay();
+    const c = await r.createRoom();
+    const bo = await r.join(c.invite.code);
+    const admin = await r.connect(c.token, {});
+    const mine = await r.connect(bo.token);
+    const id = (mine.welcome.agent as { id: string }).id;
+    const cli = await r.connect(bo.token, {});
+    await r.ok(admin.conn, "task_import", { tasks: [task("t1"), task("t2")], approve: true });
+    const claim = (conn: typeof cli.conn, as: string, task_id = "t1", cmd?: string) =>
+      r.cmd(conn, "claim_task", { id: task_id }, cmd, as);
+
+    // Someone else's agent, even for an admin, and one that doesn't exist.
+    expect(await claim(admin.conn, id)).toMatchObject({ kind: "err", code: "unauthorized" });
+    expect(await claim(cli.conn, "a_nobody")).toMatchObject({ kind: "err", code: "unauthorized" });
+    // An agent's connection speaks for that agent, whichever name it gives.
+    expect(await claim(mine.conn, id)).toMatchObject({ kind: "err", code: "bad_request" });
+    expect(r.engine.state.tasks.t1?.status).toBe("ready");
+
+    const done = await claim(cli.conn, id, "t1", "once");
+    expect(done).toMatchObject({ kind: "ack" });
+    expect(r.engine.state.tasks.t1).toMatchObject({ status: "claimed", claimant: id });
+    // The agent stays connected, and hears of it as of any event.
+    expect(mine.conn.closed).toBeNull();
+    expect(evts(mine.conn.take()).map((e) => e.type)).toContain("task_claimed");
+    // A retry gets the first answer; the same id for another command is refused.
+    const { seq } = r.engine.state;
+    expect(await claim(cli.conn, id, "t1", "once")).toEqual(done);
+    expect(await claim(cli.conn, id, "t2", "once")).toMatchObject({ code: "idempotency_conflict" });
+    expect(r.engine.state.seq).toBe(seq);
+
+    // `as` lends an agent's name, not a role.
+    expect(await r.cmd(cli.conn, "room_pause", {}, undefined, id)).toMatchObject({
+      code: "forbidden",
+    });
+    await r.engine.onClose(mine.conn, 1000);
+    r.clock.t += HOUR;
+    await r.engine.onAlarm();
+    expect(r.engine.state.agents[id]?.status).toBe("offline");
+    const later = await r.connect(bo.token, {});
+    expect(await claim(later.conn, id, "t2")).toMatchObject({ kind: "err", code: "conflict" });
+  });
 });
 
 describe("resume (no loss, no duplicates)", () => {

@@ -48,6 +48,24 @@ export const addressed = (s: RoomState, m: Message, agentId: string): boolean =>
   byHolding(m.to) ? m.reached.includes(agentId) : reaches(s, m.to, agentId, m.at);
 
 /**
+ * Who hears that a contract changed: its subscribers, and whoever has a task in
+ * hand that builds on it (A19). The second part is read off the claims and never
+ * stored, so it ends with the task.
+ */
+export const followersOf = (s: RoomState, contract: string): string[] => {
+  const ids = new Set(own(s.contracts, contract)?.subscribers);
+  for (const t of Object.values(s.tasks)) {
+    if (t.claimant !== null && ACTIVE_STATUSES.has(t.status) && t.contracts_in.includes(contract)) {
+      ids.add(t.claimant);
+    }
+  }
+  return [...ids].sort();
+};
+
+export const follows = (s: RoomState, contract: string, agentId: string): boolean =>
+  followersOf(s, contract).includes(agentId);
+
+/**
  * The thread `agentId` is in with those it writes to, unless it has gone quiet.
  * New messages continue it, whichever way the two sides address each other, so
  * a conversation can't outrun its limit by starting over.
