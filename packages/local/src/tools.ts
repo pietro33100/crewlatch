@@ -90,13 +90,15 @@ const refused = (r: Extract<Reply, { ok: false }>): ToolResult => {
   return problem(`${r.code}: ${clean(r.message, 300)}`);
 };
 
-/** How long a tool waits for the relay's first word after a start. */
-const FIRST_STATE_WAIT_MS = 5_000;
+/** How long a tool waits for a connection before it says there is none. */
+const CONNECT_WAIT_MS = 5_000;
+type Ask = (type: string, payload: unknown) => Promise<Reply>;
 
 export const callTool = async (
   agent: LocalAgent,
   name: string,
   args: unknown,
+  waitMs = CONNECT_WAIT_MS,
 ): Promise<ToolResult> => {
   if (!agent.ready || !Object.hasOwn(Inputs, name)) return problem("Unknown tool.");
   const tool = name as ToolName;
@@ -106,16 +108,19 @@ export const callTool = async (
     return problem(`Invalid input${at === "" ? "" : ` at ${clean(at, 60)}`}.`);
   }
   agent.ensureLink();
-  await agent.whenLive(FIRST_STATE_WAIT_MS);
+  await agent.whenLive(waitMs);
+  if (agent.stopped !== null) return problem(agent.stopped);
+  const ask: Ask = (type, payload) =>
+    agent.cmd(type, payload, agent.online ? {} : { timeoutMs: waitMs });
   switch (tool) {
     case "room_status":
       return status(agent, (input.data as z.output<typeof Inputs.room_status>).filter ?? "summary");
     case "claim_task":
-      return claim(agent, input.data as z.output<typeof Inputs.claim_task>);
+      return claim(agent, ask, input.data as z.output<typeof Inputs.claim_task>);
     case "task_update":
-      return update(agent, input.data as z.output<typeof Inputs.task_update>);
+      return update(ask, input.data as z.output<typeof Inputs.task_update>);
     case "lease":
-      return lease(agent, input.data as z.output<typeof Inputs.lease>);
+      return lease(agent, ask, input.data as z.output<typeof Inputs.lease>);
   }
 };
 
@@ -123,9 +128,10 @@ export const callTool = async (
 
 const claim = async (
   agent: LocalAgent,
+  ask: Ask,
   i: z.output<typeof Inputs.claim_task>,
 ): Promise<ToolResult> => {
-  const r = await agent.cmd("claim_task", {
+  const r = await ask("claim_task", {
     ...(i.id === undefined ? {} : { id: i.id }),
     recent_paths: [...agent.recentPaths],
   });
@@ -162,11 +168,8 @@ const paths = (ps: readonly string[], max = 600): string => clean(ps.join(", "),
 
 // -------------------------------------------------------------- task_update
 
-const update = async (
-  agent: LocalAgent,
-  i: z.output<typeof Inputs.task_update>,
-): Promise<ToolResult> => {
-  const r = await agent.cmd("task_update", {
+const update = async (ask: Ask, i: z.output<typeof Inputs.task_update>): Promise<ToolResult> => {
+  const r = await ask("task_update", {
     id: i.id,
     action: i.action,
     ...(i.note === undefined ? {} : { note: i.note }),
@@ -179,10 +182,14 @@ const update = async (
 
 // -------------------------------------------------------------------- lease
 
-const lease = async (agent: LocalAgent, i: z.output<typeof Inputs.lease>): Promise<ToolResult> => {
+const lease = async (
+  agent: LocalAgent,
+  ask: Ask,
+  i: z.output<typeof Inputs.lease>,
+): Promise<ToolResult> => {
   const minutes = i.minutes === undefined ? {} : { minutes: i.minutes };
   if (i.action === "acquire") {
-    const r = await agent.cmd("lease_acquire", {
+    const r = await ask("lease_acquire", {
       patterns: i.patterns,
       mode: i.mode ?? "exclusive",
       ...minutes,
@@ -205,7 +212,7 @@ const lease = async (agent: LocalAgent, i: z.output<typeof Inputs.lease>): Promi
     .filter((l) => l.patterns.some((p) => wanted.some((w) => same(p, w))));
   if (mine.length === 0) return problem("You hold no lease on those patterns.");
   const type = i.action === "renew" ? "lease_renew" : "lease_release";
-  const r = await agent.cmd(type, {
+  const r = await ask(type, {
     lease_ids: mine.map((l) => l.id),
     ...(i.action === "renew" ? minutes : {}),
   });
@@ -298,6 +305,9 @@ const leases = (
   return [full ? "Leases:" : "Your leases:", ...shown.map(line), ...more];
 };
 
+/** Spec §5: 0 is low, 3 is urgent. A bare number reads backwards to anyone used to P0. */
+const PRIORITY = ["low", "normal", "high", "urgent"] as const;
+
 const tasks = (
   agent: LocalAgent,
   st: RoomState,
@@ -308,7 +318,7 @@ const tasks = (
   const line = (t: RoomState["tasks"][string]): string => {
     const q = st.slot.queue.indexOf(t.id);
     const who = t.claimant === null ? "" : `, ${t.claimant === me ? "you" : nameOf(t.claimant)}`;
-    return `- ${safeName(t.id, 64)} [${t.status}${q < 0 ? "" : ` #${q + 1}`}, P${t.priority} ${t.size}${who}] ${clean(t.title, 100)}`;
+    return `- ${safeName(t.id, 64)} [${t.status}${q < 0 ? "" : ` #${q + 1}`}, ${PRIORITY[t.priority] ?? "low"} priority, size ${t.size}${who}] ${clean(t.title, 100)}`;
   };
   if (full) {
     const all = Object.values(st.tasks).sort((a, b) => (a.id < b.id ? -1 : 1));

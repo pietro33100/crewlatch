@@ -15,7 +15,7 @@ export class EngineSocket implements ClientSocket {
   /** While true, nothing gets through either way: a half-open connection. */
   stalled = false;
   private read = 0;
-  private done = false;
+  done = false;
 
   constructor(
     private readonly hub: EngineRelay,
@@ -78,12 +78,19 @@ export class EngineRelay {
     const s = new EngineSocket(this, url);
     this.sockets.push(s);
     this.enqueue(async () => {
+      if (s.done) return; // closed while still connecting, which aborts it
       if (this.down) {
         s.onerror?.();
         s.cut();
         return;
       }
-      s.conn = await this.relay.open();
+      const c = await this.relay.open();
+      if (s.done) {
+        c.closed ??= { code: 1006, reason: "" };
+        await this.relay.engine.onClose(c, 1006);
+        return;
+      }
+      s.conn = c;
       s.onopen?.();
     });
     return s;

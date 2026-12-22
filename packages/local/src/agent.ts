@@ -47,6 +47,8 @@ export interface AgentOptions {
   openLink: OpenLink;
   /** Called when the repo becomes joined while running, so the tools can appear. */
   onReady?: () => void;
+  /** Called when the session this process serves changes. */
+  onSession?: () => void;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -130,6 +132,11 @@ export class LocalAgent {
   get online(): boolean {
     return this.status.kind === "online";
   }
+  /** Why the connection is off for good, if it is. */
+  get stopped(): string | null {
+    if (this.status.kind !== "stopped") return null;
+    return STOPPED[this.status.reason] ?? "The connection to the relay is closed.";
+  }
   get recentPaths(): readonly string[] {
     return this.recent;
   }
@@ -182,6 +189,7 @@ export class LocalAgent {
     if (!isSessionId(session) || session === this.session) return false;
     const first = this.session === null;
     this.session = session;
+    this.o.onSession?.();
     if (!this.ready || this.repoData === null) return false;
     const known = this.repoData.agentOf(session);
     if (this.link === null) {
@@ -267,6 +275,7 @@ export class LocalAgent {
     if (s.kind !== "stopped") return;
     const text = STOPPED[s.reason];
     if (text !== null) this.notices.push(text);
+    for (const f of this.liveWaiters.splice(0)) f();
   }
 
   private onWelcome(w: Welcome): void {
@@ -287,12 +296,12 @@ export class LocalAgent {
 
   /** Waits up to `ms` for the relay's own view of the room. */
   whenLive(ms: number): Promise<boolean> {
-    if (this.cache.live) return Promise.resolve(true);
+    if (this.cache.live || this.stopped !== null) return Promise.resolve(this.cache.live);
     return new Promise((resolve) => {
       const t = setTimeout(() => resolve(this.cache.live), ms);
       this.liveWaiters.push(() => {
         clearTimeout(t);
-        resolve(true);
+        resolve(this.cache.live);
       });
     });
   }

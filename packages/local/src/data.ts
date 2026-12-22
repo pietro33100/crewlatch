@@ -3,7 +3,15 @@
 // shim, the waiter and doctor. Each fact has its own file, replaced in one
 // step, so processes can't overwrite each other's entries. A missing or
 // damaged file reads as "nothing known". Nothing here leaves the machine.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { IdSchema, type RoomState } from "@crewlatch/core";
 import { z } from "zod";
@@ -18,6 +26,9 @@ const RunSchema = z.object({
   socket: z.string().min(1).max(200),
   /** The Claude Code version, as it introduced itself. */
   cc_version: z.string().max(64).nullable(),
+  /** The session it serves, once known: a second way to find it if pids don't match (U3). */
+  session: SessionIdSchema.nullable(),
+  started: z.number(),
 });
 export type RunFile = z.output<typeof RunSchema>;
 
@@ -89,14 +100,26 @@ export class DataDir {
 
   // ------------------------------------------------- one Claude Code process
 
-  private runPath(pid: number, kind: "json" | "session.json" | "warned"): string {
-    return join(this.root, "run", `${pid}.${kind}`);
+  private runPath(key: number | string, kind: "json" | "session.json" | "warned"): string {
+    return join(this.root, "run", `${key}.${kind}`);
   }
   readRun = (pid: number): RunFile | null => this.read(this.runPath(pid, "json"), RunSchema);
   writeRun = (pid: number, r: RunFile): boolean => this.write(this.runPath(pid, "json"), r);
-  /** Removes the run file, but only if it is still this process's. */
+  /** Removes this process's files, unless another process has taken the pid over. */
   removeRun(pid: number, own: number): void {
-    if (this.readRun(pid)?.pid === own) this.remove(this.runPath(pid, "json"));
+    if (this.readRun(pid)?.pid !== own) return;
+    this.remove(this.runPath(pid, "json"));
+    this.remove(this.runPath(pid, "session.json"));
+  }
+  /** The running local process that serves a session, whatever pid it filed itself under. */
+  findRun(session: string, alive: (pid: number) => boolean): RunFile | null {
+    if (session === "") return null;
+    for (const n of this.runNames()) {
+      if (!/^\d+\.json$/.test(n)) continue;
+      const r = this.read(join(this.root, "run", n), RunSchema);
+      if (r !== null && r.session === session && alive(r.pid)) return r;
+    }
+    return null;
   }
   readLaunch = (pid: number): LaunchFile | null =>
     this.read(this.runPath(pid, "session.json"), LaunchSchema);
@@ -104,30 +127,42 @@ export class DataDir {
     this.write(this.runPath(pid, "session.json"), l);
 
   /** True for the first caller only: the user is warned once per process. */
-  claimWarning(pid: number): boolean {
-    const path = this.runPath(pid, "warned");
+  claimWarning(key: string): boolean {
+    if (!isSessionId(key)) return false;
+    const path = this.runPath(key, "warned");
     try {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       writeFileSync(path, "", { flag: "wx", mode: 0o600 });
       return true;
-    } catch (e) {
-      // Already warned. If the file can't be made at all, a repeat beats silence.
-      return (e as NodeJS.ErrnoException).code !== "EEXIST";
+    } catch {
+      // Already said; or it can't be noted, and repeating it at every Stop
+      // would keep waking Claude.
+      return false;
     }
   }
-  clearWarning = (pid: number): void => this.remove(this.runPath(pid, "warned"));
+  clearWarning(key: string): void {
+    if (isSessionId(key)) this.remove(this.runPath(key, "warned"));
+  }
 
-  /** Forgets Claude Code processes that are gone. */
-  sweepRuns(alive: (pid: number) => boolean): void {
-    let names: string[];
+  private runNames(): string[] {
     try {
-      names = readdirSync(join(this.root, "run"));
+      return readdirSync(join(this.root, "run"));
     } catch {
-      return;
+      return [];
     }
-    for (const n of names) {
-      const pid = Number(/^(\d+)\./.exec(n)?.[1]);
-      if (Number.isInteger(pid) && !alive(pid)) this.remove(join(this.root, "run", n));
+  }
+
+  /** Forgets Claude Code processes that are gone, and old notes filed by session. */
+  sweepRuns(alive: (pid: number) => boolean, now: number): void {
+    for (const n of this.runNames()) {
+      const path = join(this.root, "run", n);
+      const pid = /^(\d+)\./.exec(n)?.[1];
+      try {
+        const old = pid === undefined && now - statSync(path).mtimeMs > 7 * 86_400_000;
+        if (old || (pid !== undefined && !alive(Number(pid)))) this.remove(path);
+      } catch {
+        // Gone already.
+      }
     }
   }
 

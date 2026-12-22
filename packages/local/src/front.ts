@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+// The front: the MCP server Claude Code starts, on the main thread. It answers
+// `initialize` before doing anything else, never touches the network itself,
+// and keeps running whatever goes wrong, because in an interactive session a
+// crash here switches the edit gate off until the user reconnects it (F7, A11).
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { Readable, Writable } from "node:stream";
+import { type CallToolResult, Server } from "@modelcontextprotocol/server";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { LocalAgent, type OpenLink } from "./agent.js";
+import { DataDir } from "./data.js";
+import { Hooks } from "./hooks.js";
+import { Metrics } from "./metrics.js";
+import { repoKey } from "./repo.js";
+import { callTool, INSTRUCTIONS, listTools } from "./tools.js";
+import { WaitSocket } from "./wait.js";
+
+export interface FrontOptions {
+  env: Readonly<Record<string, string | undefined>>;
+  cwd: string;
+  /** The Claude Code process: this process's parent (U3). */
+  claudePid: number;
+  version: string;
+  openLink: OpenLink;
+  stdin?: Readable;
+  stdout?: Writable;
+  log?: (line: string) => void;
+  /** Called once everything is flushed and closed. */
+  onClosed?: () => void;
+}
+
+export interface Front {
+  agent: LocalAgent;
+  close(): void;
+}
+
+/** Where state lives if Claude Code doesn't say, which it always has so far. */
+export const dataRoot = (env: FrontOptions["env"]): string =>
+  env.CLAUDE_PLUGIN_DATA ?? join(homedir(), ".crewlatch", "data");
+
+export const startFront = async (o: FrontOptions): Promise<Front> => {
+  const log = o.log ?? (() => {});
+  const started = Date.now();
+  const data = new DataDir(dataRoot(o.env), log);
+  let closed = false;
+  let announced = false;
+  let heard = false;
+  let socketPath: string | null = null;
+
+  const agent = new LocalAgent({
+    cwd: o.env.CLAUDE_PROJECT_DIR ?? o.cwd,
+    data,
+    claudePid: o.claudePid,
+    openLink: o.openLink,
+    log,
+    onReady: () => {
+      void server.sendToolListChanged().catch(() => {});
+      void announce();
+    },
+    onSession: () => writeRun(),
+  });
+  const metrics = new Metrics(() =>
+    agent.repo.kind === "ready"
+      ? join(data.repo(repoKey(agent.repo.repo.commonDir)).dir, "metrics.jsonl")
+      : null,
+  );
+  const hooks = new Hooks(agent, metrics);
+  const waiting = new WaitSocket(
+    () => agent.hooksSeen,
+    () => data.noteVerdict(agent.ccVersion, "u1", { verdict: "broken", by: "session" }, Date.now()),
+  );
+
+  const writeRun = (): void => {
+    if (closed || socketPath === null) return;
+    data.writeRun(o.claudePid, {
+      pid: process.pid,
+      socket: socketPath,
+      cc_version: agent.ccVersion,
+      session: agent.session,
+      started,
+    });
+  };
+  /** Tells the shim and the waiter where we are. Only in a joined repo. */
+  const announce = async (): Promise<void> => {
+    if (!agent.ready || announced) return;
+    announced = true;
+    data.clearWarning(String(o.claudePid)); // a reconnected server may need to be missed again
+    socketPath = await waiting.listen();
+    writeRun();
+  };
+
+  const server = new Server(
+    { name: "crewlatch", version: o.version },
+    {
+      capabilities: { tools: { listChanged: true } },
+      ...(agent.ready ? { instructions: INSTRUCTIONS } : {}),
+    },
+  );
+  server.setRequestHandler("tools/list", () => ({
+    tools: listTools(agent).map((t) => ({
+      ...t,
+      inputSchema: t.inputSchema as { type: "object" },
+    })),
+  }));
+  server.setRequestHandler("tools/call", async (req): Promise<CallToolResult> => {
+    const { name, arguments: args } = req.params;
+    if (name === "_hook") {
+      const out = await hooks.handle(args);
+      if (agent.ready && !heard && !data.listHook) {
+        heard = true;
+        data.noteVerdict(agent.ccVersion, "u1", { verdict: "ok", by: "session" }, Date.now());
+      }
+      return { content: [{ type: "text", text: JSON.stringify(out) }] };
+    }
+    try {
+      return { ...(await callTool(agent, name, args)) };
+    } catch {
+      log("a tool call failed");
+      return {
+        content: [{ type: "text", text: "Crewlatch had an internal problem." }],
+        isError: true,
+      };
+    }
+  });
+  server.oninitialized = () => {
+    agent.ccVersion = server.getClientVersion()?.version ?? null;
+    void announce();
+    // Connecting waits for this, so a short probe of the server costs the relay nothing.
+    agent.begin();
+  };
+  server.onerror = (e) => log(`mcp: ${e.name}`);
+
+  const close = (): void => {
+    if (closed) return;
+    closed = true;
+    agent.close();
+    metrics.flush();
+    waiting.close();
+    data.removeRun(o.claudePid, process.pid);
+    o.onClosed?.();
+  };
+  server.onclose = close;
+  await server.connect(new StdioServerTransport(o.stdin, o.stdout));
+  return { agent, close };
+};
