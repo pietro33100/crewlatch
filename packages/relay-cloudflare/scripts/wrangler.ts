@@ -4,10 +4,11 @@
 // on 127.0.0.1 only.
 // Used by scripts/dev.ts and bench/latency.ts; Phase 3's `crewlatch relay dev`
 // does the same until Phase 7 replaces it with the Node relay.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,6 +28,17 @@ export const devSecret = (): string => {
   if (m === null) throw new Error(".dev.vars has no ROOM_CREATE_SECRET line");
   return m[1] as string;
 };
+
+/** A loopback port that is free right now. */
+export const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const a = s.address();
+      s.close(() => resolve(a !== null && typeof a === "object" ? a.port : 0));
+    });
+  });
 
 export interface DevRelay {
   url: string;
@@ -53,6 +65,10 @@ export const startDev = async (opts: {
     "127.0.0.1",
     "--port",
     String(opts.port),
+    // Left alone, every wrangler dev goes for the same inspector port, and two
+    // that start together can both pick it: "Address already in use".
+    "--inspector-port",
+    String(await freePort()),
     "--persist-to",
     opts.persistTo,
     "--show-interactive-dev-session=false",
@@ -67,7 +83,12 @@ export const startDev = async (opts: {
   const url = `http://127.0.0.1:${opts.port}`;
   const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   const stop = async () => {
-    if (child.exitCode === null) child.kill("SIGTERM");
+    if (child.exitCode === null && child.signalCode === null) {
+      if (process.platform === "win32") {
+        // There are no signals there: a kill would leave workerd running.
+        spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      } else child.kill("SIGTERM");
+    }
     await exited;
   };
   // Ready when the Worker answers (any route; unknown ones are 404).
