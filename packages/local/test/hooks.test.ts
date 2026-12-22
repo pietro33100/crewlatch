@@ -6,8 +6,9 @@ import { join } from "node:path";
 import * as fc from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClientHandlers } from "../src/client/client.js";
-import type { HookOutput } from "../src/hooks.js";
+import { GATE_MS, LEASE_MS } from "../src/gate.js";
 import { directLink } from "../src/link.js";
+import type { HookOutput } from "../src/output.js";
 import { BUDGET } from "../src/render.js";
 import { task } from "./support/relay-imports.js";
 import { contextOf, git, type Proc, reasonOf, World } from "./support/world.js";
@@ -75,9 +76,9 @@ describe("the edit gate", () => {
     expect(await timed(a)).toBeLessThan(500);
     w.hub.down = false;
     const b = w.start("s-b");
-    w.hub.enqueue(() => new Promise((r) => setTimeout(r, 1_500)));
-    expect(await timed(b)).toBeLessThan(1_000); // the hook's own timeout
-  });
+    w.hub.enqueue(() => new Promise((r) => setTimeout(r, 6_000)));
+    expect(await timed(b)).toBeLessThan(GATE_MS); // inside the hook's own 5 s (A17)
+  }, 20_000);
 
   it("leases an unleased file on first edit, once, and says nothing", async () => {
     w = await World.create();
@@ -191,8 +192,8 @@ describe("the edit gate", () => {
     const t = performance.now();
     expect(await b.edit("src/slow.ts")).toEqual({});
     const waited = performance.now() - t;
-    expect(waited).toBeGreaterThan(250);
-    expect(waited).toBeLessThan(600);
+    expect(waited).toBeGreaterThan(LEASE_MS - 50);
+    expect(waited).toBeLessThan(LEASE_MS + 400);
     w.hub.down = true;
     s.cut();
     const t2 = performance.now();

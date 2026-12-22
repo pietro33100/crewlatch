@@ -17,7 +17,7 @@ import type {
 } from "./client/client.js";
 import { type DataDir, isSessionId, type RepoData } from "./data.js";
 import { currentBranch } from "./git.js";
-import { contextText, safeName, tasksOf } from "./render.js";
+import { BUDGET, contextText, safeName, tasksOf } from "./render.js";
 import { findRepo, type LoadedRepo, loadRepo, repoKey } from "./repo.js";
 import { HookLog } from "./wait.js";
 
@@ -57,13 +57,11 @@ export interface AgentOptions {
 /** How a session id reached us. `hook` means no SessionStart announced it. */
 export type Arrival = "launch" | "clear" | "compact" | "resume" | "fork" | "hook";
 
-export const AUTO_LEASE_WAIT_MS = 300;
 const SAVE_DELAY_MS = 1_000;
 const LAUNCH_POLL_MS = 200;
 const LAUNCH_POLLS = 50;
 /** How long a successful request for a lease stands in for the event that should follow it. */
 const ACQUIRED_MS = 2_000;
-const NOTICE_BUDGET = 200;
 const BRANCH = /^(?![-/.])(?!.*\.\.)(?!.*\/\/)(?!.*[/.]$)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}$/;
 
 const STOPPED: Readonly<Record<StopReason, string | null>> = {
@@ -93,6 +91,10 @@ export class LocalAgent {
   ccVersion: string | null = null;
   /** The session whose context Claude already has. */
   shownFor: string | null = null;
+  /** Called whenever the relay is reachable again, with the room's state known. */
+  onOnline: () => void = () => {};
+  /** Called when this process starts to speak for an agent. */
+  onSwitch: () => void = () => {};
 
   private link: RelayLink | null = null;
   private gen = 0;
@@ -105,6 +107,8 @@ export class LocalAgent {
   private notices: string[] = [];
   private readonly acquiring = new Map<string, Promise<Reply>>();
   private readonly lapsed = new Set<string>();
+  /** How many requests for a lease in a row the relay hasn't answered in time. */
+  slow = 0;
   private liveWaiters: Array<{ patient: boolean; done: () => void }> = [];
   /** Whether this link's first attempt to connect has ended, well or badly. */
   private tried = false;
@@ -230,6 +234,8 @@ export class LocalAgent {
     this.lapsed.clear();
     this.acquiring.clear();
     this.notices = [];
+    this.slow = 0;
+    this.onSwitch();
     const current = (f: () => void): void => {
       if (gen !== this.gen) return; // an agent we've since left
       try {
@@ -281,11 +287,12 @@ export class LocalAgent {
       this.sendStatus();
       this.renewDue();
       this.reacquire();
+      this.onOnline();
     }
     if (s.kind === "offline") this.wake(false);
     if (s.kind !== "stopped") return;
     const text = STOPPED[s.reason];
-    if (text !== null) this.notices.push(text);
+    if (text !== null) this.notify(`[crewlatch] ${text}`);
     this.wake(true);
   }
 
@@ -386,7 +393,7 @@ export class LocalAgent {
    * `unknown` when the relay can't be asked or doesn't answer in time, and
    * `refused` for a name that can't be leased (A14).
    */
-  async autoLease(path: string): Promise<"held" | "conflict" | "unknown" | "refused"> {
+  async autoLease(path: string, ms: number): Promise<"held" | "conflict" | "unknown" | "refused"> {
     if (!this.online) return "unknown";
     let ask = this.acquiring.get(path);
     if (ask === undefined) {
@@ -401,15 +408,22 @@ export class LocalAgent {
       const forget = (): void => {
         if (this.acquiring.get(path) === mine) this.acquiring.delete(path);
       };
-      void mine.then((r) => (r.ok ? setTimeout(forget, ACQUIRED_MS).unref() : forget()));
+      void mine.then((r) => {
+        if (r.ok || (r.code !== "offline" && r.code !== "timeout")) this.slow = 0;
+        if (r.ok) setTimeout(forget, ACQUIRED_MS).unref();
+        else forget();
+      });
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), AUTO_LEASE_WAIT_MS);
+      timer = setTimeout(() => resolve(null), Math.max(0, ms));
     });
     const r = await Promise.race([ask, late]);
     clearTimeout(timer);
-    if (r === null) return "unknown";
+    if (r === null) {
+      this.slow += 1;
+      return "unknown";
+    }
     if (r.ok) return "held";
     if (r.code === "conflict") return "conflict";
     return r.code === "bad_request" ? "refused" : "unknown";
@@ -477,8 +491,8 @@ export class LocalAgent {
         .then((r) => {
           if (r.ok) this.lapsed.delete(t.id);
           else if (r.code === "conflict") {
-            this.notices.push(
-              `Your lease for task ${id} ran out while offline, and another agent now holds some of its files. Check room_status before editing.`,
+            this.notify(
+              `[crewlatch] Your lease for task ${id} ran out while offline, and another agent now holds some of its files. Check room_status before editing.`,
             );
           }
         });
@@ -498,15 +512,19 @@ export class LocalAgent {
     return contextText(s, this.agentId, this.cache.now());
   }
 
-  /** One-time notices for the next prompt, within `max` characters. The rest wait their turn. */
+  /** Something Claude should hear once, at the next hook that can say it. One line. */
+  notify(line: string): void {
+    this.notices.push(line.slice(0, BUDGET.event));
+  }
+
+  /** One-time notices, within `max` characters. The rest wait their turn. */
   takeNotices(max: number): string[] {
     const out: string[] = [];
     let left = max;
     for (let n = this.notices[0]; n !== undefined; n = this.notices[0]) {
-      const line = `[crewlatch] ${n}`.slice(0, NOTICE_BUDGET);
-      left -= line.length + 1;
+      left -= n.length + 1;
       if (left < 0) break;
-      out.push(line);
+      out.push(n);
       this.notices.shift();
     }
     return out;

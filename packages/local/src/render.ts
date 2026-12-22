@@ -7,7 +7,7 @@
 import { type Lease, type RoomState, rankTasks, type Task } from "@crewlatch/core";
 
 /** Spec §3 budgets, in characters. */
-export const BUDGET = { deny: 200, context: 600 } as const;
+export const BUDGET = { deny: 200, event: 300, context: 600, digest: 800 } as const;
 
 // Control, line-separator and bidirectional-override characters.
 const UNPRINTABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu;
@@ -37,11 +37,11 @@ export const clockTime = (ms: number): string => {
   return `${two(d.getHours())}:${two(d.getMinutes())}`;
 };
 
-/** `path` plus fixed text, shortening the path so the whole fits the deny budget. */
-const withPath = (path: string, rest: string): string =>
-  `${midTruncate(clean(path, 512), Math.max(12, BUDGET.deny - rest.length))}${rest}`;
+/** `path` plus fixed text, shortening the path so the whole fits the budget. */
+const withPath = (path: string, rest: string, max: number = BUDGET.deny): string =>
+  `${midTruncate(clean(path, 512), Math.max(12, max - rest.length))}${rest}`;
 
-export const blockedReason = (b: {
+export interface Holding {
   /** The path being edited (ours), not the holder's pattern (theirs). */
   path: string;
   lease: Lease;
@@ -49,12 +49,18 @@ export const blockedReason = (b: {
   member: string | null;
   /** When it runs out, on this machine's clock. */
   until: number;
-}): string => {
+}
+
+const holder = (b: Holding): string => {
   const who = [
     ...(b.member === null ? [] : [safeName(b.member, 24)]),
     ...(b.lease.task === null ? [] : [`task ${safeName(b.lease.task, 24)}`]),
   ].join(", ");
-  const held = ` is leased by ${safeName(b.name, 28)}${who === "" ? "" : ` (${who})`}`;
+  return `${safeName(b.name, 28)}${who === "" ? "" : ` (${who})`}`;
+};
+
+export const blockedReason = (b: Holding): string => {
+  const held = ` is leased by ${holder(b)}`;
   const until = ` until ${clockTime(b.until)}.`;
   const tails = [
     " Don't work around this: pick other work, or ask your user to talk to them.",
@@ -74,6 +80,46 @@ export const strictReason = (path: string): string =>
     path,
     " isn't leased by you, and this room requires it. Claim a task that covers it, or use the lease tool.",
   );
+
+// ----------------------------------------- edits that went on unchecked (A17)
+
+/** Why an edit's lease wasn't checked first. `missed`: our hook was never called. */
+export type UncheckedWhy = "no_state" | "offline" | "lease_timeout" | "hook_timeout" | "missed";
+
+const WHY: Readonly<Record<UncheckedWhy, string>> = {
+  no_state: "the room wasn't connected yet",
+  offline: "the relay can't be reached",
+  lease_timeout: "the relay was too slow",
+  hook_timeout: "the check took too long",
+  missed: "Crewlatch was still starting",
+};
+const line = (path: string, rest: string): string =>
+  `[crewlatch] ${withPath(path, rest, BUDGET.event - 12)}`;
+const UNCHECKED = " was edited before its lease could be checked";
+
+/** Still not known. Claude can check it with the lease tool; we do once the relay is back. */
+export const uncheckedLine = (path: string, why: UncheckedWhy): string =>
+  line(
+    path,
+    `${UNCHECKED} (${WHY[why]}). Re-check it: call the lease tool with acquire on it. If that's refused, stop editing it and tell your user.`,
+  );
+
+/** Someone else holds it, by name if we know them. */
+export const heldLine = (b: Holding | { path: string }): string =>
+  line(
+    b.path,
+    `${UNCHECKED}, and ${"lease" in b ? `${holder(b)} holds it until ${clockTime(b.until)}` : "another agent holds it"}. Stop editing it, and tell your user that the two edits may clash.`,
+  );
+
+export const strictLine = (path: string): string =>
+  line(
+    path,
+    `${UNCHECKED}. You don't hold one, and this room requires it: claim a task that covers it, or use the lease tool, before you go on.`,
+  );
+
+/** All is well after all. */
+export const lateLine = (path: string): string =>
+  line(path, `${UNCHECKED}. It has been checked now, and nobody else holds it.`);
 
 export const pushReason = (
   why: "protected" | "force" | "mirror" | "delete",

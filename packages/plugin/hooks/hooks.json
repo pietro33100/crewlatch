@@ -42,10 +42,11 @@
               "event": "pre_edit",
               "path": "${tool_input.file_path}",
               "nb": "${tool_input.notebook_path}",
+              "id": "${tool_use_id}",
               "session": "${session_id}",
               "cwd": "${cwd}"
             },
-            "timeout": 1
+            "timeout": 5
           }
         ]
       },
@@ -62,7 +63,28 @@
               "session": "${session_id}",
               "cwd": "${cwd}"
             },
-            "timeout": 1
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:crewlatch:crewlatch",
+            "tool": "_hook",
+            "input": {
+              "event": "post_edit",
+              "path": "${tool_input.file_path}",
+              "nb": "${tool_input.notebook_path}",
+              "id": "${tool_use_id}",
+              "session": "${session_id}",
+              "cwd": "${cwd}"
+            },
+            "timeout": 2
           }
         ]
       }
@@ -74,7 +96,11 @@
             "type": "mcp_tool",
             "server": "plugin:crewlatch:crewlatch",
             "tool": "_hook",
-            "input": { "event": "prompt", "session": "${session_id}", "cwd": "${cwd}" },
+            "input": {
+              "event": "prompt",
+              "session": "${session_id}",
+              "cwd": "${cwd}"
+            },
             "timeout": 2
           }
         ]
@@ -87,7 +113,10 @@
             "type": "mcp_tool",
             "server": "plugin:crewlatch:crewlatch",
             "tool": "_hook",
-            "input": { "event": "stop", "session": "${session_id}" },
+            "input": {
+              "event": "stop",
+              "session": "${session_id}"
+            },
             "timeout": 2
           },
           {
@@ -108,7 +137,11 @@
             "type": "mcp_tool",
             "server": "plugin:crewlatch:crewlatch",
             "tool": "_hook",
-            "input": { "event": "session_end", "reason": "${reason}", "session": "${session_id}" },
+            "input": {
+              "event": "session_end",
+              "reason": "${reason}",
+              "session": "${session_id}"
+            },
             "timeout": 1
           }
         ]

@@ -105,10 +105,13 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
       inputSchema: t.inputSchema as { type: "object" },
     })),
   }));
-  server.setRequestHandler("tools/call", async (req): Promise<CallToolResult> => {
+  server.setRequestHandler("tools/call", async (req, ctx): Promise<CallToolResult> => {
     const { name, arguments: args } = req.params;
     if (name === "_hook") {
-      const out = await hooks.handle(args);
+      // If this process was held up, Claude Code may have given up on the call
+      // already, and its cancellation (F54) is next in line behind the call.
+      await new Promise((r) => setImmediate(r));
+      const out = await hooks.handle(args, ctx.mcpReq.signal);
       if (agent.ready && !heard && !data.listHook) {
         heard = true;
         data.noteVerdict(agent.ccVersion, "u1", { verdict: "ok", by: "session" }, Date.now());

@@ -3,7 +3,7 @@
 // (Phase 4). It holds event names, times and sizes: no paths, commands or text.
 import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import type { HookOutput } from "./hooks.js";
+import type { HookOutput } from "./output.js";
 
 const MAX_BYTES = 1_000_000;
 const FLUSH_MS = 1_000;

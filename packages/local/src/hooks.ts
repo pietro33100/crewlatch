@@ -8,57 +8,22 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { LocalAgent } from "./agent.js";
+import { EditGate } from "./gate.js";
 import { branchExists, currentBranch, defaultBranches } from "./git.js";
 import type { Metrics } from "./metrics.js";
-import { resolveEdit, standIn } from "./paths.js";
+import { deny, type HookOutput, nothing, tell } from "./output.js";
 import { type GuardContext, guardCommand } from "./push-guard.js";
-import {
-  BUDGET,
-  blockedReason,
-  FORKED,
-  leavingBranch,
-  lostRaceReason,
-  pushReason,
-  strictReason,
-  tasksOf,
-} from "./render.js";
+import { BUDGET, FORKED, leavingBranch, pushReason, tasksOf } from "./render.js";
 import { findRepo } from "./repo.js";
-
-export type HookOutput =
-  | Record<string, never>
-  | {
-      hookSpecificOutput:
-        | {
-            hookEventName: "PreToolUse";
-            permissionDecision: "deny";
-            permissionDecisionReason: string;
-          }
-        | {
-            hookEventName: "PreToolUse" | "SessionStart" | "UserPromptSubmit";
-            additionalContext: string;
-          };
-    };
-
-const nothing = (): HookOutput => ({});
-const deny = (reason: string): HookOutput => ({
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    permissionDecision: "deny",
-    permissionDecisionReason: reason,
-  },
-});
-const tell = (
-  hookEventName: "PreToolUse" | "SessionStart" | "UserPromptSubmit",
-  additionalContext: string,
-): HookOutput => ({ hookSpecificOutput: { hookEventName, additionalContext } });
 
 /** Every value arrives as a string, and a missing one as "" (F3). */
 const s = z.string().default("");
 const HookInputSchema = z.discriminatedUnion("event", [
   z.object({ event: z.literal("session_start"), source: s, session: s, cwd: s }),
-  z.object({ event: z.literal("pre_edit"), path: s, nb: s, session: s, cwd: s }),
+  z.object({ event: z.literal("pre_edit"), path: s, nb: s, id: s, session: s, cwd: s }),
+  z.object({ event: z.literal("post_edit"), path: s, nb: s, id: s, session: s, cwd: s }),
   z.object({ event: z.literal("pre_bash"), cmd: s, session: s, cwd: s }),
-  z.object({ event: z.literal("prompt"), session: s, cwd: s }),
+  z.object({ event: z.literal("prompt"), text: s, session: s, cwd: s }),
   z.object({ event: z.literal("stop"), session: s }),
   z.object({ event: z.literal("session_end"), reason: s, session: s }),
 ]);
@@ -69,23 +34,23 @@ type Input<E extends HookInput["event"]> = Extract<HookInput, { event: E }>;
 const REPEAT_MS = 1_500;
 /** How long the first prompt may wait for the relay's view of the room. */
 const FIRST_CONTEXT_WAIT_MS = 1_500;
-/** The same for an edit, whose hook has 1 s in all and may need a lease too. */
-const FIRST_EDIT_WAIT_MS = 600;
-/** Everything a prompt may add, notices included. */
-const PROMPT_BUDGET = 800;
 
 export class Hooks {
   /** The session that has had its wait for the room context. */
   private waitedFor: string | null = null;
   private last: { key: string; at: number; out: Promise<HookOutput> } | null = null;
+  private readonly gate: EditGate;
 
   constructor(
     private readonly agent: LocalAgent,
     private readonly metrics: Metrics,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.gate = new EditGate(agent, metrics);
+  }
 
-  async handle(raw: unknown): Promise<HookOutput> {
+  /** `signal` says whether Claude Code has stopped waiting for the answer (F54). */
+  async handle(raw: unknown, signal?: AbortSignal): Promise<HookOutput> {
     const t = performance.now();
     let event = "invalid";
     let out = nothing();
@@ -94,7 +59,7 @@ export class Hooks {
       if (r.success) {
         event = r.data.event;
         this.agent.heard.note(event);
-        out = await this.dispatch(r.data);
+        out = await this.dispatch(r.data, signal);
       }
     } catch {
       out = nothing();
@@ -104,7 +69,7 @@ export class Hooks {
     return out;
   }
 
-  private dispatch(i: HookInput): Promise<HookOutput> | HookOutput {
+  private dispatch(i: HookInput, signal?: AbortSignal): Promise<HookOutput> | HookOutput {
     // The user may have joined since; a prompt is a cheap moment to look again.
     if (!this.agent.ready && !(i.event === "prompt" && this.agent.reload())) {
       if (i.event === "prompt") this.agent.adopt(i.session, "hook");
@@ -112,7 +77,11 @@ export class Hooks {
     }
     switch (i.event) {
       case "pre_edit":
-        return this.preEdit(i);
+        this.arrive(i.session);
+        return this.gate.before(i, signal);
+      case "post_edit":
+        this.arrive(i.session);
+        return this.gate.after(i, signal);
       case "pre_bash":
         return this.preBash(i);
       case "stop":
@@ -199,58 +168,8 @@ export class Hooks {
       } else this.agent.shownFor = i.session;
       if (parts.length > 0) this.agent.shownFor = i.session; // or else the next prompt tries again
     }
-    parts.push(...this.agent.takeNotices(PROMPT_BUDGET - parts.join("").length));
+    parts.push(...this.agent.takeNotices(BUDGET.digest - parts.join("").length));
     return parts.length === 0 ? nothing() : tell("UserPromptSubmit", parts.join("\n"));
-  }
-
-  private async preEdit(i: Input<"pre_edit">): Promise<HookOutput> {
-    this.arrive(i.session);
-    const { agent } = this;
-    if (agent.repo.kind !== "ready") return nothing();
-    const raw = i.path === "" ? i.nb : i.path;
-    const target = resolveEdit(raw, i.cwd === "" ? agent.cwd : i.cwd, agent.repo.repo);
-    if (target.kind === "outside") return nothing();
-    const { path } = target;
-    await agent.firstLook(FIRST_EDIT_WAIT_MS);
-    const check = (p: string) => agent.cache.check(agent.agentId ?? "", p);
-    const odd = check(path)?.kind === "invalid";
-    const known = odd ? standIn(path) : path;
-    const blocked = (): HookOutput | null => {
-      const c = check(known);
-      if (c?.kind !== "blocked") return null;
-      return deny(
-        blockedReason({
-          path,
-          lease: c.lease,
-          name: c.holder.name,
-          member: c.holder.member_name,
-          until: agent.cache.toLocal(c.lease.expires_at),
-        }),
-      );
-    };
-    const c = check(known);
-    if (c === null) return this.unchecked("no_state");
-    if (c.kind === "blocked") return blocked() ?? nothing();
-    if (c.kind === "mine") agent.touch(path, c.lease.id);
-    if (c.kind === "invalid") return this.unchecked("lease_refused");
-    if (c.kind !== "free" || c.policy === "open") return nothing();
-    if (c.policy === "strict") return deny(strictReason(path));
-    if (odd) return this.unchecked("lease_refused");
-    const got = await agent.autoLease(path);
-    if (got === "held") {
-      agent.touch(path, null);
-      return nothing();
-    }
-    if (got === "conflict") return blocked() ?? deny(lostRaceReason(path));
-    if (got === "refused") return this.unchecked("lease_refused");
-    return this.unchecked(agent.online ? "lease_timeout" : "offline");
-  }
-
-  /** Fails open, and counts it so room_status and doctor can say so. */
-  private unchecked(why: string): HookOutput {
-    this.agent.unchecked += 1;
-    this.metrics.flag(why);
-    return nothing();
   }
 
   private preBash(i: Input<"pre_bash">): HookOutput {

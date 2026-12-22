@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinkConfig } from "../src/agent.js";
+import { LEASE_MS } from "../src/gate.js";
 import { directLink, serveLink, type WorkerHandle, workerLink } from "../src/link.js";
 import { task } from "./support/relay-imports.js";
 import { reasonOf, World } from "./support/world.js";
@@ -131,7 +132,7 @@ describe("a link in a worker", () => {
     if (workers[0] !== undefined) workers[0].wedged = true;
     const t = performance.now();
     expect(await a.edit("src/x.ts")).toEqual({});
-    expect(performance.now() - t).toBeLessThan(600);
+    expect(performance.now() - t).toBeLessThan(LEASE_MS + 400);
     const r = await a.agent.cmd("agent_status", { status: "idle" }, { timeoutMs: 100 });
     expect(r).toMatchObject({ code: "timeout" });
   });
