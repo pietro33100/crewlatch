@@ -115,11 +115,13 @@ export class DataDir {
   /**
    * An ordinary goodbye: the file goes, unless another process has taken the
    * pid over, and the launch note says so. A crash leaves the file behind,
-   * which is how the waiter tells the two apart.
+   * which is how the waiter tells the two apart. Without `goodbye`, the process
+   * lives on but can't be asked anything, and the waiter should say so.
    */
-  removeRun(pid: number, own: number): void {
+  removeRun(pid: number, own: number, goodbye = true): void {
     if (this.readRun(pid)?.pid !== own) return;
     this.remove(this.runPath(pid, "json"));
+    if (!goodbye) return;
     const l = this.readLaunch(pid);
     if (l !== null) this.writeLaunch(pid, { ...l, closed: true });
   }

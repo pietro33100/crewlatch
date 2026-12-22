@@ -30,21 +30,24 @@ export class WaitSocket {
     private readonly graceMs = DEAF_GRACE_MS,
   ) {}
 
-  /** Starts listening and returns the socket's address, or null if it can't. */
-  listen(): Promise<string | null> {
+  /**
+   * Picks the socket's address and starts listening on it. The address comes
+   * back at once, so it can be on file before this process answers its first
+   * hook. Returns null, or calls `onFail` later, if there can't be a socket.
+   */
+  listen(onFail: () => void = () => {}): string | null {
     const path = this.choose();
-    if (path === null) return Promise.resolve(null);
+    if (path === null) return null;
     this.path = path;
     const server = createServer((s) => this.serve(s));
     this.server = server;
-    return new Promise((resolve) => {
-      server.once("error", () => resolve(null));
-      server.listen(path, () => {
-        server.on("error", () => {});
-        resolve(path);
-      });
-      server.unref();
+    server.once("error", onFail);
+    server.listen(path, () => {
+      server.removeListener("error", onFail);
+      server.on("error", () => {});
     });
+    server.unref();
+    return path;
   }
 
   private choose(): string | null {

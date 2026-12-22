@@ -257,6 +257,29 @@ describe("the Stop waiter (A11, U1, U3)", () => {
     expect(await checkFront(stdinOf("s-1"), env(), 0)).toBe(LINES.dead);
   });
 
+  it("is on file before it answers anything, so even an early crash is told as one", async () => {
+    const r = await start();
+    await r.mcp.initialize();
+    await r.mcp.hook("stop", { session: "s-1" });
+    expect(w.data.readRun(PID)?.pid).toBe(process.pid);
+  });
+
+  it("speaks up when the server runs but can't open its socket", async () => {
+    sessionStart(stdinOf("s-1"), env());
+    const listen = vi.spyOn(WaitSocket.prototype, "listen").mockImplementation((fail) => {
+      setImmediate(() => fail?.());
+      return "/nowhere";
+    });
+    const r = await start();
+    await r.mcp.initialize();
+    await vi.waitFor(() => expect(listen).toHaveBeenCalled());
+    await vi.waitFor(() => expect(w.data.readRun(PID)).toBeNull());
+    await r.mcp.hook("stop", { session: "s-1" }); // must not put the dead address back
+    expect(w.data.readRun(PID)).toBeNull();
+    expect(await checkFront(stdinOf("s-1"), env(), 0)).toBe(LINES.missing);
+    listen.mockRestore();
+  });
+
   it("finds a server filed under another pid by its session, and records U3", async () => {
     const { mcp } = await up(999);
     await mcp.hook("prompt", { session: "s-1" });
@@ -285,7 +308,7 @@ describe("the waiter's socket", () => {
       () => {},
       10,
     );
-    const path = (await s.listen()) ?? "";
+    const path = s.listen() ?? "";
     const closed = new Promise((resolve) => {
       const c = connect(path, () => c.write("x".repeat(2_000)));
       c.on("error", () => {});

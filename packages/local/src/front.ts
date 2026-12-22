@@ -51,7 +51,7 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
     log,
     onReady: () => {
       void server.sendToolListChanged().catch(() => {});
-      void announce();
+      announce();
     },
     onSession: () => writeRun(),
   });
@@ -76,12 +76,18 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
       started,
     });
   };
-  /** Tells the shim and the waiter where we are. Only in a joined repo. */
-  const announce = async (): Promise<void> => {
+  /**
+   * Tells the shim and the waiter where we are. Only in a joined repo, and in
+   * one go: if we crash right after our first answer, the note must be there.
+   */
+  const announce = (): void => {
     if (!agent.ready || announced) return;
     announced = true;
     data.clearWarning(String(o.claudePid)); // a reconnected server may need to be missed again
-    socketPath = await waiting.listen();
+    socketPath = waiting.listen(() => {
+      socketPath = null;
+      data.removeRun(o.claudePid, process.pid, false);
+    });
     writeRun();
   };
 
@@ -120,7 +126,7 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
   });
   server.oninitialized = () => {
     agent.ccVersion = server.getClientVersion()?.version ?? null;
-    void announce();
+    announce();
     // Connecting waits for this, so a short probe of the server costs the relay nothing.
     agent.begin();
   };
