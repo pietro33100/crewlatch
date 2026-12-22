@@ -69,7 +69,7 @@ Every `mcp_tool` hook uses `server: "plugin:crewlatch:crewlatch"` and `tool: "_h
 
 | Event | Matcher | Type | `input` (substituted) | timeout | Behavior |
 |---|---|---|---|---|---|
-| SessionStart | `startup\|resume\|fork` | command `session-start.js` | stdin | 3 s | Launch context, ≤ 600 chars. Silent if `run/<CLAUDE_PID>.json` names a live local process, which means an in-session `/resume` or `/branch`. Leaves a note of the session and source, which is how a broken U2 is noticed. (A2, ADR 0011) |
+| SessionStart | `startup\|resume\|fork` | command `session-start.js` | stdin | 10 s | Launch context, ≤ 600 chars. Silent if `run/<CLAUDE_PID>.json` names a live local process, which means an in-session `/resume` or `/branch`. Leaves a note of the session and source, which is how a broken U2 is noticed. (A2, ADR 0011) |
 | SessionStart | `clear\|compact\|resume\|fork` | mcp_tool | `{event:"session_start", source:"${source}", session:"${session_id}", cwd:"${cwd}"}` | 2 s | Identity rules (§6), then ≤ 600 chars. Skipped by Claude Code at launch (F8), so `fork` here is `/branch`. |
 | PreToolUse | `Edit\|Write\|NotebookEdit` | mcp_tool | `{event:"pre_edit", path:"${tool_input.file_path}", nb:"${tool_input.notebook_path}", session:"${session_id}", cwd:"${cwd}"}` | **1 s** | Lease gate (§5). Returns `{}` or a deny. |
 | PreToolUse | `Bash\|PowerShell` | mcp_tool | `{event:"pre_bash", cmd:"${tool_input.command}", session:"${session_id}", cwd:"${cwd}"}` | 1 s | Git push guard (§8). Returns `{}`, a deny, or a warning via `additionalContext`. |

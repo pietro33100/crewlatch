@@ -39,6 +39,18 @@ describe.concurrent("the checks can fail", () => {
     expect(r.u1).toMatchObject({ result: "pass" });
   });
 
+  it("U3 fails when hooks aren't given CLAUDE_PID", async () => {
+    const r = await probeHooks(options({ plugin: brokenPlugin("no-pid") }));
+    expect(r.u3).toEqual({ result: "fail", detail: "hooks aren't given CLAUDE_PID any more" });
+  });
+
+  it("a slow machine isn't a broken Claude Code", async () => {
+    // Found in CI on Windows: a late launch hook was reported as a missing CLAUDE_PID.
+    const r = await probeHooks(options({ plugin: brokenPlugin("slow") }));
+    expect(r.u3).toMatchObject({ result: "pass" });
+    expect(r.u1).toMatchObject({ result: "pass" });
+  });
+
   it("says when the server didn't start at all", async () => {
     const r = await probeHooks(options({ plugin: brokenPlugin("dead") }));
     expect(r.u1).toEqual({ result: "fail", detail: "the plugin's server didn't start" });

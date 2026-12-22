@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // The front as Claude Code sees it (MCP over streams), with the two command
 // hooks beside it: the SessionStart shim and the Stop waiter.
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { dataRoot } from "../src/data.js";
+import { dataRoot, NO_PID } from "../src/data.js";
 import { type Front, startFront } from "../src/front.js";
 import { directLink } from "../src/link.js";
 import {
@@ -164,6 +164,15 @@ describe("the SessionStart shim", () => {
       expect(w.data.readLaunch(PID)).toMatchObject({ session: "s-2", source, shown: false });
     },
   );
+
+  it("leaves a note when it wasn't given a pid, and only then", () => {
+    const note = join(w.data.root, "run", NO_PID);
+    sessionStart(stdinOf("s-1"), env());
+    expect(existsSync(note)).toBe(false);
+    sessionStart(stdinOf("s-1"), env({ claudePid: null }));
+    expect(existsSync(note)).toBe(true);
+    expect(w.data.runs()).toEqual([]); // not taken for a process
+  });
 
   it("clears away what dead processes left, and nothing else", () => {
     const f = { socket: "/x", cc_version: "2.1.355", session: "s", started: 1 };

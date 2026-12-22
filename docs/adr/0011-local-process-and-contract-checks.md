@@ -1,7 +1,7 @@
 # ADR 0011: The local process, and how we notice when Claude Code changes under us
 
 - Status: Accepted with the Phase 3 plan on 2026-12-22. One open proposal: A16.
-- Date: 2026-12-22. Tested on Claude Code 2.1.355, macOS.
+- Date: 2026-12-22. Tested on Claude Code 2.1.355: macOS, Ubuntu, and Windows without U2.
 
 ## Context
 The lease gate rests on three Claude Code behaviours that its documentation doesn't promise. If one stops holding, nothing crashes: edits just go through unchecked, or under the wrong agent's name. Claude Code ships almost daily, so this has to be noticed by itself.
@@ -33,6 +33,8 @@ The lease gate rests on three Claude Code behaviours that its documentation does
 | `PASS` | The version is in `compat.json`, or worked in this user's sessions, or passes the probe | 0 |
 | `FAIL` | The probe, or a real session, showed it broken. A banner at the top and bottom says what isn't protected and how to fix it | 1 |
 | `NOT CHECKED` | The probe couldn't run. It says how to check by hand, and is never shown as a pass | 2 |
+
+**A `FAIL` for U3 needs evidence**: two different pids, or a launch hook that ran and had none (it leaves a note). If something merely hasn't reported within 12 s, the answer is `NOT CHECKED`. On a busy Windows runner the launch hook hit its 3 s limit, and doctor called Claude Code broken. The hook's limit is now 10 s.
 
 For a version it doesn't know, doctor runs the probe itself; it is the contract tests' own code. A recorded failure beats `compat.json`, and only a fresh probe clears it. `--list-hook` turns on the fallback for U1.
 

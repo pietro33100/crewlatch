@@ -4,6 +4,7 @@
 // stub. `crewlatch doctor` and the contract tests use the same code.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
+import { NO_PID } from "../../../local/src/data.js";
 import { pushReason } from "../../../local/src/render.js";
 import { hasPython, Sandbox, sleep, until } from "./sandbox.js";
 import { type Body, type Script, startStub } from "./stub.js";
@@ -32,7 +33,13 @@ const has = (body: Body | undefined, text: string): boolean =>
   JSON.stringify(body?.messages ?? []).includes(JSON.stringify(text).slice(1, -1));
 
 /** Pids that the SessionStart shim (CLAUDE_PID) and the server (its parent) filed themselves under. */
-const filed = (sb: Sandbox): { hook: number[]; server: number[] } => {
+interface Filed {
+  hook: number[];
+  server: number[];
+  /** The shim ran, and had no CLAUDE_PID. */
+  noPid: boolean;
+}
+const filed = (sb: Sandbox): Filed => {
   let names: string[] = [];
   try {
     names = readdirSync(join(sb.dataRoot, "run"));
@@ -44,10 +51,24 @@ const filed = (sb: Sandbox): { hook: number[]; server: number[] } => {
       const pid = re.exec(n)?.[1];
       return pid === undefined ? [] : [Number(pid)];
     });
-  return { hook: pids(/^(\d+)\.session\.json$/), server: pids(/^(\d+)\.json$/) };
+  return {
+    hook: pids(/^(\d+)\.session\.json$/),
+    server: pids(/^(\d+)\.json$/),
+    noPid: names.includes(NO_PID),
+  };
 };
-const match = (f: { hook: number[]; server: number[] }): boolean =>
-  f.hook.some((p) => f.server.includes(p));
+const match = (f: Filed): boolean => f.hook.some((p) => f.server.includes(p));
+/** Both sides have reported, so waiting longer won't change the answer. */
+const reported = (f: Filed): boolean => f.server.length > 0 && (f.hook.length > 0 || f.noPid);
+/** For a slow machine. An ordinary one takes a fraction of this. */
+const REPORT_MS = 12_000;
+
+const hookLog = (debug: string): string =>
+  debug
+    .split("\n")
+    .filter((l) => /hook|crewlatch/i.test(l))
+    .slice(-60)
+    .join("\n");
 
 /** `_hook` as Claude Code would name it to the model. */
 const HOOK_TOOL = "mcp__plugin_crewlatch_crewlatch___hook";
@@ -57,13 +78,13 @@ const FORCE_PUSH = "git push --force origin main";
 export const probeHooks = async (
   o: ProbeOptions,
 ): Promise<{ u1: Outcome; u3: Outcome; session: string | null }> => {
-  let at: { hook: number[]; server: number[] } = { hook: [], server: [] };
+  let at: Filed = { hook: [], server: [], noPid: false };
   let sb: Sandbox | undefined;
   const script: Script = async (body, n) => {
     if (n > 0 || sb === undefined) return [{ text: "done" }];
     const box = sb;
     // Both files disappear when the session ends, so look now, while it is running.
-    await until(() => match(filed(box)), 3_000);
+    await until(() => reported(filed(box)), REPORT_MS);
     at = filed(box);
     const shell = body.tools?.some((t) => t.name === "Bash") === true ? "Bash" : "PowerShell";
     return [{ tool: shell, input: { command: FORCE_PUSH, description: "probe" } }];
@@ -74,6 +95,7 @@ export const probeHooks = async (
     if (o.listHook === true) sb.data.setListHook(true);
     const r = await sb.print(["--output-format", "json", "probe"]);
     const [first, second] = stub.requests;
+    if (!match(at)) o.debug?.(hookLog(sb.debug()));
     if (first === undefined) {
       const why = notChecked("Claude Code didn't start a conversation in the test session");
       return { u1: why, u3: why, session: null };
@@ -95,7 +117,7 @@ const judgeHook = (
   o: ProbeOptions,
   requests: Body[],
   afterTool: Body | undefined,
-  at: { hook: number[]; server: number[] },
+  at: Filed,
 ): Outcome => {
   // Anywhere in the request: Claude Code offers most MCP tools by name in a
   // system message ("deferred tools"), not in `tools`.
@@ -113,10 +135,14 @@ const judgeHook = (
   return fail("the plugin loaded, but the hook never reached Crewlatch, so nothing was blocked");
 };
 
-const judgePids = (at: { hook: number[]; server: number[] }): Outcome => {
+/** Fails only on evidence. Exported for its tests. */
+export const judgePids = (at: Filed): Outcome => {
   if (match(at)) return pass("the server's parent process is the one hooks call CLAUDE_PID");
   if (at.server.length === 0) return notChecked("the plugin's server didn't start");
-  if (at.hook.length === 0) return fail("hooks aren't given CLAUDE_PID any more");
+  if (at.noPid) return fail("hooks aren't given CLAUDE_PID any more");
+  if (at.hook.length === 0) {
+    return notChecked("Crewlatch's launch hook didn't finish. This machine may be busy: try again");
+  }
   return fail("the server isn't started by the process that hooks call CLAUDE_PID");
 };
 

@@ -107,6 +107,7 @@ export const sessionStart = (raw: string, env: HookEnv): string | null => {
 
   data.sweepRuns(alive, now);
   if (pid !== null) data.clearWarning(String(pid));
+  else data.noteNoPid();
   data.clearWarning(i.session);
   const mine = data.repo(repoKey(repo.repo.commonDir));
   const agent = mine.agentOf(i.session);

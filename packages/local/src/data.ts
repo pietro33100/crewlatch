@@ -72,6 +72,9 @@ export type Verdict = z.output<typeof VerdictSchema>;
 const VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
 const SESSION_DAYS = 30;
 
+/** Left in `run/` by a launch hook that wasn't given CLAUDE_PID (U3). */
+export const NO_PID = "no-pid.json";
+
 export class DataDir {
   constructor(
     readonly root: string,
@@ -140,6 +143,14 @@ export class DataDir {
     this.read(this.runPath(pid, "session.json"), LaunchSchema);
   writeLaunch = (pid: number, l: LaunchFile): boolean =>
     this.write(this.runPath(pid, "session.json"), l);
+
+  /**
+   * The launch hook ran, but Claude Code gave it no pid to file its note under.
+   * Without this, that would look the same as a hook that was merely too slow.
+   */
+  noteNoPid(): void {
+    this.write(join(this.root, "run", NO_PID), {});
+  }
 
   /** True for the first caller only: the user is warned once per process. */
   claimWarning(key: string): boolean {

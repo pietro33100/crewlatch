@@ -15,8 +15,12 @@ export type Break =
   | "u2"
   /** As if something stood between Claude Code and the server it starts. */
   | "u3"
+  /** As if hooks were no longer given CLAUDE_PID. */
+  | "no-pid"
   /** As if the server crashed on start. */
-  | "dead";
+  | "dead"
+  /** Nothing is broken, but the machine is slow: our launch hook takes 4 s. */
+  | "slow";
 
 const made: string[] = [];
 
@@ -53,6 +57,9 @@ c.on("exit", (code) => process.exit(code ?? 1));`,
     );
     edit(".mcp.json", "dist/local.js", "dist/between.js");
   }
+  const first = (line: string): void => edit("dist/session-start.js", /^/, `${line}\n`);
+  if (how === "no-pid") first("delete process.env.CLAUDE_PID;");
+  if (how === "slow") first("await new Promise((r) => setTimeout(r, 4_000));");
   if (how === "dead") writeFileSync(join(root, "dist", "local.js"), "process.exit(1);\n");
   return root;
 };
