@@ -8,7 +8,7 @@
 - **Sizes (A15):** inbound frames are ≤ 16 KiB until a `hello` succeeds (larger: `too_large`, close 1009) and ≤ 1 MiB after (larger: `too_large`, the socket stays open). Binary frames get `bad_request` and close 1003. An outbound frame over 1 MiB is sent as ordered parts.
 - Client → relay:
   - `{v, kind:"hello", token, agent_id?, agent:{machine_label, cc_version, branch?}, last_seq?}`
-  - `{v, kind:"cmd", id:<uuid v4>, type, payload}`
+  - `{v, kind:"cmd", id:<uuid v4>, type, payload, as?}`. `as` names one of the member's agents to act for, on a connection that has no agent of its own (A19).
 - Relay → client:
   - `{v, kind:"welcome", agent:{id, name}, room:{id, settings_hash}, mode:"events"|"snapshot", events?|snapshot?, seq}`
   - `{v, kind:"ack", id, result}`

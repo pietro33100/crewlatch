@@ -124,7 +124,7 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
   - A subscription can come before the first publish; it creates a version-0 placeholder. Subscribers are agents, so `contract_subscribe` needs an agent (DESIGN §9 says "Anyone"; corrected there).
   - A room holds at most 200 contracts, placeholders included.
   - Anyone may publish a new contract. Changing an existing one takes its owner agent, or the active claimant of its owning task.
-  - Every publish bumps the version and sends `contract_changed` to the other subscribers.
+  - Every publish bumps the version and sends `contract_changed` to the other followers: subscribers, and claimants of active tasks that list the contract in `contracts_in` (ADR 0013).
 
 ### Idempotency (invariant 6)
 - **The store** is `execute()`'s, kept outside room state. It maps `(member, or system) + command id` to `{canonical JSON of {type, payload}, outcome, first-run time}`, for 24 h from the first run.

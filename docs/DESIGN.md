@@ -59,7 +59,7 @@ packages/plugin/
 ├── .mcp.json                       # { "crewlatch": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/dist/local.js"] } }
 ├── hooks/hooks.json
 ├── skills/crewlatch/SKILL.md       # about 60 lines
-├── commands/{status,join,say}.md   # tasks, plan, pause and resume come with their phases
+├── commands/{status,join,say,tasks,plan,pause,resume}.md
 ├── bin/crewlatch, crewlatch.cmd    # the CLI, on the Bash tool's PATH (ADR 0008)
 ├── compat.json                     # Claude Code versions the contract tests passed on, per platform
 └── dist/{local.js, cli.js, session-start.js, waiter.js}   # bundled; no npx, no network at start (ADR 0008)
@@ -72,11 +72,11 @@ Every `mcp_tool` hook uses `server: "plugin:crewlatch:crewlatch"` and `tool: "_h
 | SessionStart | `startup\|resume\|fork` | command `session-start.js` | stdin | 10 s | Launch context, ≤ 600 chars. Silent if `run/<CLAUDE_PID>.json` names a live local process, which means an in-session `/resume` or `/branch`. Leaves a note of the session and source, which is how a broken U2 is noticed. (A2, ADR 0011) |
 | SessionStart | `clear\|compact\|resume\|fork` | mcp_tool | `{event:"session_start", source:"${source}", session:"${session_id}", cwd:"${cwd}"}` | 2 s | Identity rules (§6), then ≤ 600 chars. Skipped by Claude Code at launch (F8), so `fork` here is `/branch`. |
 | PreToolUse | `Edit\|Write\|NotebookEdit` | mcp_tool | `{event:"pre_edit", path:"${tool_input.file_path}", nb:"${tool_input.notebook_path}", session:"${session_id}", cwd:"${cwd}"}`, plus `id:"${tool_use_id}"` and `agent:"${agent_id}"` | **5 s** | Lease gate (§5). Returns `{}` or a deny. (A17) |
-| PreToolUse | `Bash\|PowerShell` | mcp_tool | `{event:"pre_bash", cmd:"${tool_input.command}", session:"${session_id}", cwd:"${cwd}", agent:"${agent_id}"}` | 5 s | Git push guard (§8), and no `crewlatch say` unless the person started it (§7). Returns `{}`, a deny, or a warning via `additionalContext`. |
+| PreToolUse | `Bash\|PowerShell` | mcp_tool | `{event:"pre_bash", cmd:"${tool_input.command}", session:"${session_id}", cwd:"${cwd}", agent:"${agent_id}"}` | 5 s | Git push guard (§8), and no command that acts for the person unless they started it (§7). Returns `{}`, a deny, or a warning via `additionalContext`. |
 | PostToolUse | `Edit\|Write\|NotebookEdit` | mcp_tool | as `pre_edit`, with `event:"post_edit"` | 2 s | Names the file if this edit wasn't checked first (§5), or `{}`. (A17) |
 | PostToolBatch | (none) | mcp_tool | `{event:"post_batch", first:"${tool_calls.0.tool_use_id}", session:"${session_id}", agent:"${agent_id}"}` | 2 s | Urgent relevant messages, ≤ 300 chars each and at most 3, or `{}`. Nothing for a subagent. (A5) |
 | UserPromptSubmit | (none) | mcp_tool | `{event:"prompt", text:"${prompt}", session:"${session_id}", cwd:"${cwd}"}` | 2 s | Digest ≤ 800 chars, or `{}`. The prompt's start tells a person's from our own wake (F55), and stays in this process. Marks the agent busy. The first prompt after a launch carries room context if the shim had no snapshot; if the relay was too slow for it, a later prompt does. Also fires on every wake (F23). |
-| Stop | (none) | mcp_tool | `{event:"stop", session:"${session_id}"}` | 2 s | Marks the agent idle and renews leases. The nudge for the next task comes in Phase 5, guarded by `stop_hook_active`. |
+| Stop | (none) | mcp_tool | `{event:"stop", session:"${session_id}"}` | 2 s | Marks the agent idle and renews leases. If a task of ours was merged and another is ready, one line points to it and the turn goes on (F65, ADR 0013). |
 | Stop | (none) | command `waiter.js`, `async`+`asyncRewake` | stdin | 14400 s | First asks the local process one question: did this turn's own Stop hook reach you? Exits 2 with a fixed line, once, if the process is dead, missing, deaf (no hook ever arrived) or lost (they used to, F51). (A11, ADR 0011) Then it stays on the line, and wakes Claude for urgent messages (§7). (A4) |
 | SessionEnd | (none) | mcp_tool | `{event:"session_end", reason:"${reason}", session:"${session_id}"}` | 1 s | `clear` and `resume` follow §6. Exit reasons would send one `agent_offline` frame, but Claude Code skips this hook at exit (F44); there the closing socket marks the agent offline. (A6) |
 
@@ -189,7 +189,7 @@ Steps 1–4 are cache-only. They are `core.checkEdit`, which the pre-commit guar
 - **`machine_label`** is chosen by the human at `join`, defaulting to `machine-<4 hex>`. It is never the hostname, since that usually contains the user's name. Absolute paths and usernames never leave the machine (§12).
 
 ## 7. Delivery
-- **Relevance**, as spec §8: an event is relevant if it is addressed to me, refs my claimed task, overlaps my leases, concerns a contract I subscribe to, or is a room-wide system event. It is decided in the front, once, when the event arrives. For a `task:` or `path:` address, who held it when the message was sent counts. The room's own messages count only by their address. (ADR 0012)
+- **Relevance**, as spec §8: an event is relevant if it is addressed to me, refs my claimed task, overlaps my leases, concerns a contract I follow (by subscribing, or because my claimed task lists it in `contracts_in`), or is a room-wide system event. It is decided in the front, once, when the event arrives. For a `task:` or `path:` address, who held it when the message was sent counts. The room's own messages count only by their address. (ADR 0012)
 - **Classes:**
   - Urgent and relevant: busy, inject at the next **PostToolBatch** (A5); idle, wake through the waiter and inject at the UserPromptSubmit the wake fires.
   - Normal and high, relevant: the next UserPromptSubmit digest, ≤ 800 chars, urgent first and then the newest, with "+N more: call inbox".
@@ -205,10 +205,11 @@ Steps 1–4 are cache-only. They are `core.checkEdit`, which the pre-commit guar
   - Core, so every relay, and checked locally first (A18): 3 messages in 10 s and 6 a minute per sender; no identical text to the same recipient within 60 s; no `urgent` to `all` from an agent.
   - After 6 messages between agents in a thread, with no person involved, it waits for a person or for 30 quiet minutes. A message counts as a person's if they sent it, or if their prompt started the turn it was sent in.
   - Local: at most 3 `send` calls per turn, counted from UserPromptSubmit.
-- **A person's messages** come from `crewlatch say` or a typed `/crewlatch:say`. An agent that runs the command in any other turn is refused, since it would speak as its person.
+- **Commands that act for the person:** `crewlatch say`, `invite`, `pause`, `resume`, `tasks import` and `tasks cancel`. Claude may run one only in a turn that the person began by typing the matching slash command, and `invite` never. (A19, ADR 0013)
 
 ## 8. Git integration
 This is as spec §9, with these clarifications:
+- **Claiming makes the task's branch** from the newest integration branch, or from what an earlier claimant pushed. It never switches to it, and a claim stands if git fails. (ADR 0013)
 - **The Bash guard (`pre_bash`, for Bash and PowerShell)** splits the command into simple commands as a shell does, and looks for `git … push …` in each. It reads quotes, comments, heredocs, redirections, subshells, `$(…)`, `sh -c`, `eval`, and wrappers such as `sudo`, `timeout` and `xargs`, and it follows `cd`. A test compares it with a real bash and a stand-in git. It denies:
   - a push whose refspec targets the integration or default branch;
   - any `--force`, `-f`, `--force-with-lease` or `+refspec`;
@@ -228,6 +229,7 @@ This is as spec §9, with these clarifications:
 ## 9. Relay, protocol and authorization (ADRs 0003, 0005)
 - **Frames:** WebSocket text frames holding JSON with `v: 1`. The kinds are `hello`, `welcome`, `cmd`, `ack`, `err` and `evt`, as spec §7, plus `part` for outbound frames over 1 MiB. Inbound frames are ≤ 16 KiB until `hello` succeeds and ≤ 1 MiB after (A15).
   - `err.code` is one of `bad_request|unauthorized|forbidden|conflict|not_found|rate_limited|too_large|paused|idempotency_conflict|internal`.
+- **`as`:** a `cmd` on a member's own connection may name one of that member's online agents to act for. On an agent's connection it is refused. (A19)
 - **Idempotency:** `(member_id, cmd.id) → result` is kept for 24 h from the first run (invariant 6, ADR 0009).
   - A retry with the same type and payload, compared as canonical JSON, returns the stored result, errors included.
   - A retry with the same id and a **different** payload gets `idempotency_conflict`, and the stored original stays.
@@ -285,9 +287,11 @@ This is as spec §9, with these clarifications:
 - **The scheduler** is a pure function of the state and the agent's recent paths. It ranks by priority, then by the number of tasks unblocked, then by warm paths, then by smaller size, then by `id`.
 - **tasks.yaml:**
   - `crewlatch tasks import` validates against the zod task schema and sends `task_import`. Unknown ids are created as `proposed`, or as `todo` with `--approve`. Existing ids get metadata updates only while the task is `proposed`, `todo` or `ready`. An import that changes nothing is refused with `conflict`.
-  - `export` writes the relay's view back.
+  - `tasks check` dry-runs the import with core's own code and adds warnings. `export` writes the relay's view back.
+  - The file has no `status` field (A19).
   - The relay is the source of truth for status. The **committed** `tasks.yaml` on the integration branch is the only source of `done_when` (A10). `tasks import` warns about any task whose `done_when` isn't committed there, because that task can't merge.
-- **The planner** (`/crewlatch:plan <goals>`) runs in a human's session. Claude drafts tasks into `tasks.yaml` with `status: proposed`. The human reviews the diff, then runs `crewlatch tasks import --approve`. Nothing is imported without that step.
+- **Going on:** each merged task brings at most one nudge to claim the next, at the end of the turn (ADR 0013).
+- **The planner** (`/crewlatch:plan <goals>`) runs in a human's session. Claude drafts tasks into `tasks.yaml`, runs `tasks check` on it, shows the plan and stops. The human reviews it, then types `/crewlatch:tasks import --approve`. Nothing is imported without that step.
 - The clock is a `now` parameter, and fast-check drives it in the property tests for every §6 invariant.
 
 ## 11. Storage (ADR 0004)

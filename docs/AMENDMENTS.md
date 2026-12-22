@@ -177,3 +177,14 @@ Each item's decision is recorded under its heading.
 - **`/crewlatch:say` and `crewlatch say` belong to Phase 4.** The spec lists the command without a phase. What it sends is a person's message, so an agent may run it only in the turn of a typed `/crewlatch:say`; at any other time the Bash hook refuses it.
 - **The room speaks up** when your task is cancelled (urgent, to its claimant), and when the room is paused or resumed (normal, to everyone).
 - **The plugin monitor, A4's fallback for waking, isn't built.** It would cost every session one more process, for a cap on hook timeouts that doesn't exist. U4 (ADR 0011) notices if waking stops working.
+
+## A19. Tasks, planning and the next task (§8 Stop row and tools, §9 claiming, §10)
+- **Decision (2026-12-22): approved with the Phase 5 plan.** Built in Phase 5 (ADR 0013).
+- **The nudge goes on until nothing is ready.** Spec §8 has Stop point to the next task; DESIGN §3 guarded that with `stop_hook_active`, which would allow one nudge per turn. Now each merged task brings at most one, and only if the agent holds no other task, the room isn't paused and a task is ready for it. The line says to stop if the user wanted only the first task.
+- **`tasks.yaml` has no `status`.** Spec §10 has the planner draft tasks "with status `proposed`". The room is the only source of status, and an import without `--approve` makes tasks `proposed`.
+- **Only a person can start** `tasks import`, `tasks cancel`, `pause`, `resume` and `invite`, as was already so for `say`. Claude may run them only in a turn that the person began with the matching slash command, and `invite` never.
+- **Claiming makes `task/<id>` and doesn't switch to it.** Spec §9 only names the branch.
+- **A claimed task's `contracts_in` are followed automatically**, for as long as the claim lasts. Spec §8 has agents subscribe.
+- **`cmd` frames have an optional `as`**: a member's own connection may act for one of that member's agents. Spec §7 says that a token identifies a member and commands may name one of its agents, without saying how.
+- **The planner's command is `/crewlatch:plan`**, not `/room plan`, as with the other commands. It only drafts; importing is a second step that the person types.
+- **New runtime dependency:** `yaml` 2.9.1, in the CLI only.

@@ -10,7 +10,7 @@ Crewlatch lets Claude Code agents on different machines, run by different people
 - `docs/MASTER_PROMPT.md` (the v0.1 spec);
 - `docs/DESIGN.md` (how we build it);
 - `docs/adr/` (decisions);
-- `docs/AMENDMENTS.md` (spec changes: A1–A18, all approved);
+- `docs/AMENDMENTS.md` (spec changes: A1–A19, all approved);
 - `PROGRESS.md` (phase status, next steps, known issues).
 
 Read PROGRESS first in every session.
@@ -85,22 +85,26 @@ packages/local/      the plugin's MCP server and command hooks (Phase 3; ADR 001
   src/relevance.ts, mailbox.ts, peer.ts   which messages concern an agent, once each, how shown
   src/wake.ts        when an idle session is woken (ADR 0012)
   src/tools.ts, talk.ts   the seven tools; talk.ts = send, inbox, contract
+  src/board.ts       the task board, for room_status and the CLI
+  src/task-branch.ts the branch made when a task is claimed; never switches (ADR 0013)
   src/agent.ts       identity, auto-leases, renewal; cache.ts = room state through core's reducer
   src/paths.ts       an edited file → its repo path, from its own nearest git root
-  src/push-guard.ts  which `git push` commands to refuse, and `crewlatch say` by an agent
+  src/push-guard.ts  which `git push` commands to refuse
+  src/personal.ts    `crewlatch` commands only a person may start (say, invite, tasks import, …)
   src/shim.ts        the SessionStart shim and the Stop waiter; wait.ts = their socket
   src/main.ts        entry point; tells Claude Code's goodbye from a kill (F50)
   src/data.ts        files under CLAUDE_PLUGIN_DATA, one per fact
   src/client/        WebSocket client for protocol v1 (the CLI uses it too)
   test/support/      World (repo + relay engine + agents), McpClient
-packages/cli/        `crewlatch`: room create, invite, join, say, relay dev, doctor
+packages/cli/        `crewlatch`: room create, invite, join, say, tasks, pause, resume, relay dev, doctor
+  src/tasks/         tasks.yaml: file.ts reads and writes it, check.ts is pure, commands.ts
   src/doctor/        the checks; behaviours.ts = U1 to U4; stats.ts = `--stats`
   src/probe/         runs the real `claude` in a sandbox against stub.ts, an API stand-in
 packages/plugin/     manifest, .mcp.json, hooks/, skill, commands, bin/crewlatch, compat.json
   scripts/build.ts   bundles local, cli, waiter and session-start into dist/ (git-ignored)
   demo/              docs/demo.md's script; clean.ts = `--clean`
   test/integration/  the bundles as real processes, against wrangler dev
-  test/contract/     U1–U4, leases, slow gates, messages, crash, doctor, --clean in the real Claude Code
+  test/contract/     U1–U4, leases, slow gates, messages, tasks, crash, doctor, --clean in the real Claude Code
 spikes/              Phase 0 throwaway experiments (not product code)
 docs/                spec, design, ADRs, research
 ```
