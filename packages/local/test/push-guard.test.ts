@@ -62,6 +62,7 @@ describe("denied pushes", () => {
     "echo `git push origin main`",
     "git commit -m \"$(cat <<'EOF'\nit's \"done\nEOF\n)\" && git push origin main",
     'git push origin "$BRANCH:main"',
+    'bash -c "sh -c \'eval \\"git push origin main\\"\'"',
   ])("protected branch: %s", (cmd) => {
     expect(guardCommand(cmd, ctx())).toMatchObject({ kind: "deny", why: "protected" });
   });

@@ -29,6 +29,8 @@ type Step = string[] | "(" | ")";
 const OUTPUT = "$()";
 /** Deeper nesting than this is read as if it weren't nested. */
 const MAX_DEPTH = 40;
+/** What one level of `sh -c`, eval or backticks counts for: each means reading its text again. */
+const REREAD = 8;
 const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([\w.-]+))/;
 const REDIRECT = /^(?:&>>?|<<<|<>|[<>]&|>>|>\||[<>])/;
 
@@ -39,7 +41,7 @@ export const splitCommands = (line: string, depth = 0): Step[] => {
   /** Another command line inside this one. (Not `push(...steps)`: there may be 100,000 of them.) */
   const nested = (inner: string, level: number): void => {
     out.push("(");
-    for (const s of splitCommands(inner, level + 1)) out.push(s);
+    for (const s of splitCommands(inner, level + REREAD)) out.push(s);
     out.push(")");
   };
 
