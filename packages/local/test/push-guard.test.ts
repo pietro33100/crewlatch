@@ -44,6 +44,24 @@ describe("denied pushes", () => {
     "true & git push origin main",
     "git add . | git push origin main",
     "git push origin \\\n  main",
+    "git push origin main 2>&1 | tail -3",
+    "git push origin main>push.log",
+    "git push 2>/dev/null origin main",
+    "for i in 1 2; do git push origin main && break; done",
+    "if git push origin main; then echo ok; fi",
+    "if ! git push origin main; then echo no; fi",
+    "while ! git push origin main; do sleep 1; done",
+    "! git push origin main",
+    "timeout 60 git push origin main",
+    "timeout -k 5 60 git push origin main",
+    "sudo -u bob git push origin main",
+    "nice -n 5 nohup git push origin main",
+    "echo main | xargs -n 1 git push origin main",
+    "OUT=$(git push origin main 2>&1); echo $OUT",
+    'echo "$(git push origin main)"',
+    "echo `git push origin main`",
+    "git commit -m \"$(cat <<'EOF'\nit's \"done\nEOF\n)\" && git push origin main",
+    'git push origin "$BRANCH:main"',
   ])("protected branch: %s", (cmd) => {
     expect(guardCommand(cmd, ctx())).toMatchObject({ kind: "deny", why: "protected" });
   });
@@ -57,6 +75,8 @@ describe("denied pushes", () => {
     "git push --force-with-lease=task/login:abc123 origin task/login",
     "git push origin +task/login",
     "git push origin +HEAD:other",
+    "timeout 60 git push --force",
+    "git push --force 2>&1",
   ])("forced: %s", (cmd) => {
     expect(guardCommand(cmd, ctx())).toMatchObject({ kind: "deny", why: "force" });
   });
@@ -80,6 +100,17 @@ describe("denied pushes", () => {
       "git push origin",
       "git push origin HEAD",
       "git push -u origin @",
+      "git push origin 2>&1",
+      "git push -u origin 2>&1 | tail -5",
+      "git push origin &>/dev/null",
+      "git push origin >/dev/null 2>&1 </dev/null",
+      "git push 2> err.log",
+      "git push origin $(git branch --show-current)",
+      'git push -u origin "$(git rev-parse --abbrev-ref HEAD)" 2>&1',
+      'BRANCH=$(git branch --show-current) && git push origin "$BRANCH"',
+      "git push origin refs/heads/$" + "{BRANCH:-x}",
+      "git push origin HEAD:$BRANCH",
+      "git push origin `git branch --show-current`",
     ]) {
       expect(guardCommand(c, on("hack/main"))).toMatchObject({ why: "protected" });
       expect(guardCommand(c, on("task/login"))).toBeNull();
@@ -95,6 +126,30 @@ describe("denied pushes", () => {
     expect(guardCommand("git -C ../wt push", spy)).toMatchObject({ why: "protected" });
     expect(guardCommand("cd a && cd b; git -C c push", spy)).toMatchObject({ why: "protected" });
     expect(seen).toEqual([["../wt"], ["a", "b", "c"]]);
+  });
+
+  it("follows cd the way a shell does", () => {
+    const where = (cmd: string): readonly string[] | undefined => {
+      let at: readonly string[] | undefined;
+      const c = ctx({
+        inRepo: (dirs) => {
+          at = dirs;
+          return true;
+        },
+      });
+      guardCommand(cmd, c);
+      return at;
+    };
+    const push = "git push origin main";
+    expect(where(`cd a && cd /tmp && cd - && ${push}`)).toEqual(["a"]);
+    expect(where(`(cd /tmp && ls) && ${push}`)).toEqual([]);
+    expect(where(`(cd a; (cd b); ${push})`)).toEqual(["a"]);
+    expect(where(`x=$(cd /tmp && pwd); ${push}`)).toEqual([]);
+    expect(where(`pushd a >/dev/null && ${push}`)).toEqual(["a"]);
+    expect(where(`pushd a; popd; ${push}`)).toEqual([]);
+    expect(where(`cd -P -- a; ${push}`)).toEqual(["a"]);
+    expect(where(`cd; ${push}`)).toEqual(["~"]);
+    expect(where(`if cd a; then ${push}; fi`)).toEqual(["a"]);
   });
 });
 
@@ -122,6 +177,17 @@ describe("allowed commands", () => {
     "rg 'git push' docs",
     "",
     "'unterminated git push origin main",
+    // How Claude Code writes commit messages.
+    'git commit -m "$(cat <<\'EOF\'\ndocs: the "never\ngit push origin main\nyourself" rule\n\nEOF\n)"',
+    "git commit -m \"$(cat <<'EOF'\nit's here; (don't\ngit push --force\nEOF\n)\" && git push origin task/login",
+    'git commit -m "say \\"git push origin main; done\\" is blocked"',
+    "git push origin task/login > main",
+    "git push origin task/login 2>&1 | tee main",
+    "git push origin $BRANCH",
+    "echo then git push origin main",
+    "timeout 60 echo git push origin main",
+    "cat <<< 'git push origin main'",
+    "cat <(echo git push origin main) x",
   ])("%s", (cmd) => {
     expect(guardCommand(cmd, ctx())).toBeNull();
   });
@@ -173,8 +239,13 @@ describe("leaving the claimed branch", () => {
 
 it("copes with long and hostile input quickly", () => {
   const t = performance.now();
-  for (const s of ["git push ", "'", "\\", "$(", "<<A\n", "a=b ", "| "]) {
+  for (const s of [
+    ...["git push ", "'", "\\", "$(", "<<A\n", "a=b ", "| ", '"$(', "`", "(", "\\`", "> ", "cd a;"],
+    ...["env -", "if ! ", "<(", "$((1)) ", "eval ", "sh -c '"],
+  ]) {
     guardCommand(s.repeat(50_000), ctx());
   }
+  const long = `echo \`${"true;".repeat(200_000)}\`; git push origin main`;
+  expect(guardCommand(long, ctx())).toMatchObject({ kind: "deny" });
   expect(performance.now() - t).toBeLessThan(2_000);
 });

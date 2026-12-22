@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Looks for `git push` in a shell command and says whether it may run (DESIGN
 // §8). It splits words and commands the way a shell does, honouring quotes,
-// comments and heredocs, so text that merely mentions a push is left alone. It
-// doesn't expand variables, aliases or nested shells: the pre-push git guard
-// (Phase 6) is the backstop for those.
+// comments, heredocs, redirections and subshells, so text that merely mentions
+// a push is left alone. It doesn't expand variables and aliases, or open
+// scripts: the pre-push git guard (Phase 6) is the backstop there.
 
 export interface GuardContext {
   /** The integration branch and the default branch. */
@@ -22,72 +22,141 @@ export type GuardResult =
   | { kind: "warn"; leaving: string }
   | null;
 
-/** Splits a command line into simple commands, each a list of unquoted words. */
-export const splitCommands = (line: string): string[][] => {
-  const out: string[][] = [];
-  let words: string[] = [];
-  let word = "";
-  let inWord = false;
-  const heredocs: Array<{ end: string; tabs: boolean }> = [];
-  const endWord = (): void => {
-    if (inWord) words.push(word);
-    word = "";
-    inWord = false;
-  };
-  const endCommand = (): void => {
-    endWord();
-    if (words.length > 0) out.push(words);
-    words = [];
-  };
+/** Where a subshell begins and ends, or one simple command as its unquoted words. */
+type Step = string[] | "(" | ")";
+
+/** Stands in a word for a `$(…)` or `…` whose output only the shell knows. */
+const OUTPUT = "$()";
+/** Deeper nesting than this is read as if it weren't nested. */
+const MAX_DEPTH = 40;
+const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([\w.-]+))/;
+const REDIRECT = /^(?:&>>?|<<<|<>|[<>]&|>>|>\||[<>])/;
+
+/** Splits a command line into simple commands, in the order the shell would run them. */
+export const splitCommands = (line: string, depth = 0): Step[] => {
+  const out: Step[] = [];
   let i = 0;
-  while (i < line.length) {
-    const c = line[i] as string;
-    if (c === "\\") {
-      const next = line[i + 1];
-      if (next !== undefined && next !== "\n") {
-        word += next;
-        inWord = true;
-      }
-      i += 2;
-    } else if (c === "'" || c === '"') {
+  /** Another command line inside this one. (Not `push(...steps)`: there may be 100,000 of them.) */
+  const nested = (inner: string, level: number): void => {
+    out.push("(");
+    for (const s of splitCommands(inner, level + 1)) out.push(s);
+    out.push(")");
+  };
+
+  /** Reads commands up to the end, or to the `)` that closes this level. */
+  const commands = (level: number): void => {
+    let words: string[] = [];
+    let word = "";
+    let inWord = false;
+    /** The next word names a redirection's file, so it isn't an argument. */
+    let toFile = false;
+    const heredocs: Array<{ end: string; tabs: boolean }> = [];
+
+    const add = (text: string): void => {
+      word += text;
+      inWord = true;
+    };
+    const endWord = (): void => {
+      if (inWord && !toFile) words.push(word);
+      if (inWord) toFile = false;
+      word = "";
+      inWord = false;
+    };
+    const endCommand = (): void => {
+      endWord();
+      toFile = false;
+      const inner = level < MAX_DEPTH ? shellLine(unwrap(words)) : null;
+      if (inner !== null) nested(inner, level);
+      else if (words.length > 0) out.push(words);
+      words = [];
+    };
+    const subshell = (): void => {
+      out.push("(");
+      commands(level + 1);
+      out.push(")");
+    };
+    /** Reads a `$(…)` or `…` at `i`, inside or outside double quotes. */
+    const substitution = (): boolean => {
+      if (line[i] === "$" && line[i + 1] === "(" && level < MAX_DEPTH) {
+        i += 2;
+        subshell();
+      } else if (line[i] === "`") {
+        let end = i + 1;
+        while (end < line.length && line[end] !== "`") end += line[end] === "\\" ? 2 : 1;
+        if (end >= line.length || level >= MAX_DEPTH) return false;
+        const inner = line.slice(i + 1, end).replace(/\\([\\`$])/g, "$1");
+        nested(inner, level);
+        i = end + 1;
+      } else return false;
+      add(OUTPUT);
+      return true;
+    };
+    const doubleQuoted = (): void => {
       inWord = true;
       i += 1;
-      while (i < line.length && line[i] !== c) {
-        if (c === '"' && line[i] === "\\" && i + 1 < line.length) i += 1;
+      while (i < line.length && line[i] !== '"') {
+        if (substitution()) continue;
+        if (line[i] === "\\" && i + 1 < line.length) i += 1;
         word += line[i];
         i += 1;
       }
       i += 1;
-    } else if (c === "#" && !inWord) {
-      while (i < line.length && line[i] !== "\n") i += 1;
-    } else if (c === "<" && line[i + 1] === "<" && line[i + 2] !== "<") {
-      endWord();
-      const m = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([\w.-]+))/.exec(
-        line.slice(i, i + 200),
-      );
-      if (m !== null) {
-        heredocs.push({ end: m[2] ?? m[3] ?? m[4] ?? "", tabs: m[1] === "-" });
-        i += m[0].length;
-      } else i += 2;
-    } else if (c === "\n") {
-      endCommand();
-      i += 1;
-      for (const h of heredocs.splice(0)) i = skipHeredoc(line, i, h);
-    } else if (";&|()`{}".includes(c)) {
-      // `{a,b}` and `${x}` inside a word are part of it.
-      if ((c === "{" || c === "}") && inWord) word += c;
-      else endCommand();
-      i += 1;
-    } else if (c === " " || c === "\t" || c === "\r") {
-      endWord();
-      i += 1;
-    } else {
-      word += c;
-      inWord = true;
-      i += 1;
+    };
+
+    while (i < line.length) {
+      const c = line[i] as string;
+      if (substitution()) continue;
+      if (c === "\\") {
+        const next = line[i + 1];
+        if (next !== undefined && next !== "\n") add(next);
+        i += 2;
+      } else if (c === "'") {
+        const end = line.indexOf("'", i + 1);
+        add(line.slice(i + 1, end < 0 ? line.length : end));
+        i = end < 0 ? line.length : end + 1;
+      } else if (c === '"') doubleQuoted();
+      else if (c === "#" && !inWord) {
+        while (i < line.length && line[i] !== "\n") i += 1;
+      } else if (c === "<" || c === ">" || (c === "&" && line[i + 1] === ">")) {
+        if (/^(?:\d+|\*)$/.test(word)) word = ""; // `2>`: the stream, not an argument
+        inWord = word !== "";
+        endWord();
+        const here = HEREDOC.exec(line.slice(i, i + 200));
+        if (here !== null) {
+          heredocs.push({ end: here[2] ?? here[3] ?? here[4] ?? "", tabs: here[1] === "-" });
+          i += here[0].length;
+        } else {
+          i += REDIRECT.exec(line.slice(i, i + 3))?.[0].length ?? 1;
+          toFile = line[i] !== "("; // `<(…)` runs commands instead
+        }
+      } else if (c === "\n") {
+        endCommand();
+        i += 1;
+        for (const h of heredocs.splice(0)) i = skipHeredoc(line, i, h);
+      } else if (c === "(") {
+        endCommand();
+        i += 1;
+        if (level < MAX_DEPTH) subshell();
+      } else if (c === ")") {
+        endCommand();
+        i += 1;
+        if (level > depth) return;
+      } else if (";&|`{}".includes(c)) {
+        // `{a,b}` and `${x}` inside a word are part of it.
+        if ((c === "{" || c === "}") && inWord) word += c;
+        else endCommand();
+        i += 1;
+      } else if (c === " " || c === "\t" || c === "\r") {
+        endWord();
+        i += 1;
+      } else {
+        add(c);
+        i += 1;
+      }
     }
-  }
-  endCommand();
+    endCommand();
+  };
+  commands(depth);
   return out;
 };
 
@@ -103,7 +172,68 @@ const skipHeredoc = (line: string, from: number, h: { end: string; tabs: boolean
   return i;
 };
 
-const WRAPPERS: ReadonlySet<string> = new Set(["sudo", "env", "command", "exec", "time", "nohup"]);
+const KEYWORDS: ReadonlySet<string> = new Set([
+  ...["if", "then", "elif", "else", "while", "until", "do", "!", "coproc"],
+]);
+/** Commands that run the one after them, and their short options that take a value. */
+const WRAPPERS: ReadonlyMap<string, string> = new Map([
+  ["sudo", "CDghpRrTtUu"],
+  ["doas", "Cu"],
+  ["env", "CSu"],
+  ["command", ""],
+  ["builtin", ""],
+  ["exec", "a"],
+  ["time", "fo"],
+  ["nohup", ""],
+  ["setsid", ""],
+  ["nice", "n"],
+  ["ionice", "cnp"],
+  ["stdbuf", "eio"],
+  ["timeout", "ks"],
+  ["gtimeout", "ks"],
+  ["caffeinate", "tw"],
+  ["xargs", "aEdILnPs"],
+]);
+
+/** The command itself, without the keywords, assignments and wrappers before it. */
+const unwrap = (words: string[]): string[] => {
+  let i = 0;
+  while (i < words.length) {
+    const w = words[i] as string;
+    if (/^[A-Za-z_]\w*\+?=/.test(w) || KEYWORDS.has(w)) {
+      i += 1;
+      continue;
+    }
+    const name = w.replace(/^.*\//, "");
+    const withValue = WRAPPERS.get(name);
+    if (withValue === undefined) break;
+    i += 1;
+    while (words[i]?.startsWith("-") === true) {
+      const o = words[i] as string;
+      i += o.length === 2 && withValue.includes(o[1] as string) ? 2 : 1;
+    }
+    if (name === "timeout" || name === "gtimeout") i += 1; // how long
+  }
+  return words.slice(i);
+};
+
+/** The command line that `sh -c '…'` or `eval …` would run in turn, or null. */
+const shellLine = (words: string[]): string | null => {
+  if (words[0] === "eval") return words.slice(1).join(" ");
+  if (!/^(?:.*\/)?(?:ba|z|da|k)?sh$/.test(words[0] ?? "")) return null;
+  const c = words.findIndex((w) => /^-[a-z]*c$/.test(w));
+  return c < 0 ? null : (words[c + 1] ?? null);
+};
+
+/** Where a cd goes: a directory, `-` for the one before, or null if it isn't a cd. */
+const cdTarget = (words: string[]): string | null => {
+  const [cmd] = words;
+  if (cmd === "popd") return "-";
+  if (cmd !== "cd" && cmd !== "pushd") return null;
+  const to = words.slice(1).find((w) => !/^-(?:-|[A-Za-z@]+)$/.test(w));
+  return to ?? (cmd === "cd" ? "~" : "-");
+};
+
 const GIT_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
   "-C",
   "-c",
@@ -116,14 +246,8 @@ const GIT_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
 
 /** The git subcommand and its arguments, or null if these words don't run git. */
 const parseGit = (words: string[]): { dirs: string[]; sub: string; args: string[] } | null => {
-  let i = 0;
-  while (i < words.length) {
-    const w = words[i] as string;
-    if (/^[A-Za-z_]\w*=/.test(w) || WRAPPERS.has(w)) i += 1;
-    else break;
-  }
-  if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(words[i] ?? "")) return null;
-  i += 1;
+  if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(words[0] ?? "")) return null;
+  let i = 1;
   const dirs: string[] = [];
   while (i < words.length && (words[i] as string).startsWith("-")) {
     const w = words[i] as string;
@@ -141,6 +265,12 @@ const PUSH_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
   "--exec",
 ]);
 
+/**
+ * A ref only the shell knows: `$BRANCH` or `$(git branch --show-current)`. It is
+ * nearly always the current branch, so it is taken for that.
+ */
+const UNKNOWN_REF = /^(?:refs\/heads\/)?\$(?:\(\)|\w+|env:\w+|\{[^{}]*\})$/;
+
 const guardPush = (args: string[], dirs: string[], ctx: GuardContext): GuardResult => {
   const deny = (why: "protected" | "force" | "mirror" | "delete"): GuardResult => ({
     kind: "deny",
@@ -151,6 +281,7 @@ const guardPush = (args: string[], dirs: string[], ctx: GuardContext): GuardResu
   let mirror = false;
   let all = false;
   let del = false;
+  let tags = false;
   let remoteGiven = false;
   let literal = false;
   for (let i = 0; i < args.length; i++) {
@@ -162,6 +293,7 @@ const guardPush = (args: string[], dirs: string[], ctx: GuardContext): GuardResu
     else if (a === "--mirror" || a === "--prune") mirror = true;
     else if (a === "--all" || a === "--branches") all = true;
     else if (a === "--delete") del = true;
+    else if (a === "--tags") tags = true;
     else if (a === "--repo") {
       remoteGiven = true;
       i += 1;
@@ -188,12 +320,13 @@ const guardPush = (args: string[], dirs: string[], ctx: GuardContext): GuardResu
     const [pre = "", post = ""] = short.split("*");
     return [...ctx.protected].some((b) => b.startsWith(pre) && b.endsWith(post));
   };
-  const resolve = (ref: string): string | null => (ref === "HEAD" || ref === "@" ? current() : ref);
-  if (refspecs.length === 0) return targets(current()) ? deny("protected") : null;
+  const resolve = (ref: string): string | null =>
+    ref === "HEAD" || ref === "@" || UNKNOWN_REF.test(ref) ? current() : ref;
+  if (refspecs.length === 0) return !tags && targets(current()) ? deny("protected") : null;
   for (const spec of refspecs) {
-    const colon = spec.indexOf(":");
+    const colon = UNKNOWN_REF.test(spec) ? -1 : spec.indexOf(":"); // `${B:-x}` has one of its own
     const src = colon < 0 ? spec : spec.slice(0, colon);
-    const dst = colon < 0 ? resolve(src) : spec.slice(colon + 1);
+    const dst = resolve(colon < 0 ? src : spec.slice(colon + 1));
     if (targets(dst)) return deny(del || (colon >= 0 && src === "") ? "delete" : "protected");
   }
   return null;
@@ -216,12 +349,23 @@ const guardSwitch = (
   return to === from ? null : { kind: "warn", leaving: from };
 };
 
+/** More directory changes than this in one line are not followed. */
+const MAX_DIRS = 100;
+
 /** Checks every command in the line; a deny anywhere beats a warning. */
 export const guardCommand = (line: string, ctx: GuardContext): GuardResult => {
   let warning: GuardResult = null;
-  const at: string[] = [];
-  for (const words of splitCommands(line)) {
-    if (words[0] === "cd" && words[1] !== undefined && !words[1].startsWith("-")) at.push(words[1]);
+  let at: readonly string[] = [];
+  let before: readonly string[] = [];
+  const outer: Array<[readonly string[], readonly string[]]> = [];
+  for (const step of splitCommands(line)) {
+    if (step === "(") outer.push([at, before]);
+    else if (step === ")") [at, before] = outer.pop() ?? [at, before];
+    if (typeof step === "string") continue;
+    const words = unwrap(step);
+    const to = cdTarget(words);
+    if (to === "-") [at, before] = [before, at];
+    else if (to !== null && at.length < MAX_DIRS) [at, before] = [[...at, to], at];
     const git = parseGit(words);
     if (git === null) continue;
     const dirs = [...at, ...git.dirs];
