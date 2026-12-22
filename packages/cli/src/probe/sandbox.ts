@@ -41,8 +41,11 @@ export const findClaude = (env: Env, platform: NodeJS.Platform): string | null =
   return null;
 };
 
-/** An npm install on Windows is a .cmd file, which only a shell can start. */
-const command = (claude: string, args: string[]): [string, string[], boolean] =>
+/**
+ * Program, arguments and `shell` for child_process. An npm install on Windows
+ * is a .cmd file, which only a shell can start.
+ */
+export const command = (claude: string, args: string[]): [string, string[], boolean] =>
   claude.endsWith(".cmd")
     ? [`"${claude}"`, args.map((a) => `"${a.replaceAll('"', '\\"')}"`), true]
     : [claude, args, false];
@@ -152,10 +155,10 @@ export class Sandbox {
   }
 
   /** One `claude -p` run. */
-  async print(args: string[], ms = 60_000): Promise<RunResult> {
+  async print(args: string[], ms = 60_000, cwd = this.proj): Promise<RunResult> {
     const [cmd, all, shell] = command(this.claude, ["-p", ...this.args(args)]);
     const c = spawn(cmd, all, {
-      cwd: this.proj,
+      cwd,
       env: this.childEnv(),
       stdio: ["ignore", "pipe", "pipe"],
       shell,

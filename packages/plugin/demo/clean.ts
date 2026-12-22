@@ -7,7 +7,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
+import { command } from "../../cli/src/probe/sandbox.js";
 import { DataDir } from "../../local/src/data.js";
 import { repoKey } from "../../local/src/repo.js";
 import { nodeIsOldEnough, processAlive } from "../../local/src/shim.js";
@@ -63,10 +64,11 @@ const list = (dir: string): string[] => {
 /** How Claude Code names a project's transcript folder. */
 const encoded = (path: string): string => path.replace(/[^a-zA-Z0-9]/g, "-");
 
+/** The projects in Claude Code's file, as paths. On Windows it writes them with forward slashes. */
 const trustEntries = (file: string): string[] => {
   try {
     const v = JSON.parse(readFileSync(file, "utf8")) as { projects?: Record<string, unknown> };
-    return Object.keys(v.projects ?? {});
+    return Object.keys(v.projects ?? {}).map((p) => p.replaceAll("/", sep));
   } catch {
     return [];
   }
@@ -215,8 +217,11 @@ export const clean = async (o: CleanOptions): Promise<number> => {
   return left === 0 ? 0 : 1;
 };
 
-/** Runs the real `claude` with the user's own configuration. */
+/** Runs the real `claude`, by default with the user's own configuration. */
 export const runClaude =
-  (claude: string) =>
-  (args: string[]): boolean =>
-    spawnSync(claude, args, { stdio: "ignore", timeout: 60_000, windowsHide: true }).status === 0;
+  (claude: string, env: NodeJS.ProcessEnv = process.env) =>
+  (args: string[]): boolean => {
+    const [cmd, all, shell] = command(claude, args);
+    const opts = { env, shell, stdio: "ignore", timeout: 60_000, windowsHide: true } as const;
+    return spawnSync(cmd, all, opts).status === 0;
+  };

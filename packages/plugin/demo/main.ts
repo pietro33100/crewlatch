@@ -18,6 +18,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  command,
   findClaude,
   hasPython,
   inTerminal,
@@ -206,7 +207,9 @@ class Agent {
     args.push("--setting-sources", "project", "--permission-mode", "acceptEdits");
     args.push("--allowedTools", TOOLS, "--no-session-persistence", "--verbose");
     args.push("--input-format", "stream-json", "--output-format", "stream-json");
-    this.c = spawn(claude, args, { cwd, env: cleanEnv(), stdio: ["pipe", "pipe", "ignore"] });
+    const [cmd, all, shell] = command(claude, args);
+    const stdio: ["pipe", "pipe", "ignore"] = ["pipe", "pipe", "ignore"];
+    this.c = spawn(cmd, all, { cwd, env: cleanEnv(), stdio, shell, windowsHide: true });
     children.add(this.c);
     let buf = "";
     this.c.stdout?.on("data", (d) => {
