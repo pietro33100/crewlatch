@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The task commands, against the real relay engine and a real git repo.
 import { execSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { RoomState } from "@crewlatch/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -84,6 +84,44 @@ describe("tasks import", () => {
     expect(state().tasks).toEqual({});
   });
 
+  it("takes a file that builds on tasks only the room has", async () => {
+    writeFileSync(file(), PLAN);
+    await b.run(["tasks", "import", "--approve"]);
+    const [api = "", page = ""] = PLAN.split(/^(?=- id: page)/m);
+    writeFileSync(file(), page.replace("It shows", "It shines"));
+    expect(await b.run(["tasks", "check"])).toBe(0);
+    expect(b.out).toContain("An import would bring: 1 changed (page).");
+    expect(await b.run(["tasks", "import"])).toBe(0);
+    expect(b.out).toContain("Imported: 1 changed (page).");
+    // What export writes passes too, though it leaves out a cancelled task that others wait for.
+    await b.run(["tasks", "cancel", "api"]);
+    expect(await b.run(["tasks", "export", "--force"])).toBe(0);
+    expect(readFileSync(file(), "utf8")).not.toContain(api.slice(0, 9));
+    expect(await b.run(["tasks", "check"])).toBe(0);
+    // Without the room nobody can tell, so it's only pointed out.
+    b.hub.down = true;
+    b.connectMs = 300;
+    expect(await b.run(["tasks", "check"])).toBe(0);
+    expect(b.out).toMatch(/tasks\.yaml:\d+: task page depends on api, which isn't in this file/);
+  });
+
+  it("is refused if it would change a task that is under way, and nothing of it goes in", async () => {
+    writeFileSync(file(), PLAN);
+    await b.run(["tasks", "import", "--approve"]);
+    const bo = await agent(await member());
+    await bo.ok("claim_task", { id: "api" });
+    const more = "- id: more\n  title: T\n  goal: G\n  done_when: x\n";
+    writeFileSync(file(), PLAN.replace("It answers", "It sings") + more);
+    const sent = state().seq;
+    expect(await b.run(["tasks", "import"])).toBe(1);
+    expect(b.out).toContain(
+      "tasks.yaml:1: task api is claimed in the room, so it can't be changed now",
+    );
+    expect(b.out).toContain("nothing was imported");
+    expect(Object.keys(state().tasks)).toEqual(["api", "page"]);
+    expect(state().seq).toBe(sent);
+  });
+
   it("is for admins", async () => {
     const theirs = await member();
     writeFileSync(file(theirs), PLAN);
@@ -151,15 +189,30 @@ describe("the finish conditions (A10)", () => {
     git(b.repo, "push", "-q", "origin", "main", "hack/main");
     writeFileSync(file(), PLAN);
   });
+  /** Pastes all the steps at once, as people do. */
   const follow = (): string[] => {
     const steps = b.out.split("\n").filter((l) => l.startsWith("  git "));
     const who = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid" };
     const by = { GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" };
-    for (const s of steps) {
-      execSync(s, { cwd: b.repo, stdio: "ignore", env: { ...process.env, ...who, ...by } });
-    }
+    execSync(steps.join(" "), {
+      cwd: b.repo,
+      stdio: "ignore",
+      env: { ...process.env, ...who, ...by },
+    });
     return steps;
   };
+  /** A teammate's merge lands on origin, unknown to this clone. */
+  const landed = (name: string, text = name): void => {
+    const other = join(b.dir, "other");
+    if (!existsSync(other)) git(b.dir, "clone", "-q", join(b.dir, "origin"), "other");
+    git(other, "switch", "-q", "hack/main");
+    git(other, "pull", "-q", "origin", "hack/main");
+    writeFileSync(join(other, name), text);
+    git(other, "add", name);
+    git(other, "commit", "-q", "-m", name);
+    git(other, "push", "-q", "origin", "hack/main");
+  };
+  const onOrigin = (): string => git(b.repo, "show", "origin/hack/main:tasks.yaml");
 
   it("must be on the integration branch, and the steps it prints put them there", async () => {
     git(b.repo, "commit", "-q", "--allow-empty", "-m", "unrelated work of mine");
@@ -168,10 +221,15 @@ describe("the finish conditions (A10)", () => {
       "These can't be merged until this tasks.yaml is on hack/main: api, page.",
     );
     expect(b.out).toContain("A person has to put it there, because agents can't push to it:");
-    expect(follow()).toHaveLength(3);
+    writeFileSync(join(b.repo, "staged.txt"), "mine too");
+    git(b.repo, "add", "staged.txt");
+    landed("somebody-elses-work");
+    follow();
     // Left on that branch: on the other one the file would be gone again.
     expect(git(b.repo, "branch", "--show-current")).toBe("hack/main");
-    expect(git(b.repo, "show", "origin/hack/main:tasks.yaml")).toContain("id: api");
+    expect(onOrigin()).toContain("id: api");
+    expect(git(b.repo, "ls-tree", "--name-only", "origin/hack/main")).not.toContain("staged");
+    expect(git(b.repo, "status", "--short")).toContain("staged.txt");
     // Nothing else of mine went along.
     expect(git(b.repo, "log", "--format=%s", "origin/hack/main")).not.toContain("unrelated");
     await b.run(["tasks", "check"]);
@@ -184,14 +242,76 @@ describe("the finish conditions (A10)", () => {
   it("need only a push once they're committed there", async () => {
     git(b.repo, "switch", "-q", "hack/main");
     await b.run(["tasks", "check"]);
-    expect(follow()).toHaveLength(2);
+    expect(b.out).not.toContain("git switch");
+    follow();
     writeFileSync(file(), PLAN.replace("pnpm test api", "pnpm test the-api"));
     git(b.repo, "commit", "-q", "-am", "changed");
     await b.run(["tasks", "check"]);
     expect(b.out).toContain("until this tasks.yaml is on hack/main: api.");
-    expect(follow()).toEqual(["  git push origin hack/main"]);
+    landed("more-work"); // so that a push alone would be refused
+    expect(b.out).not.toContain("git commit");
+    follow();
+    expect(onOrigin()).toContain("the-api");
     await b.run(["tasks", "check"]);
     expect(b.out).not.toContain("can't be merged");
+  });
+
+  it("are found in a file that is indented, too", async () => {
+    git(b.repo, "switch", "-q", "hack/main");
+    writeFileSync(file(), PLAN.replace(/^/gm, "  ").trimEnd());
+    await b.run(["tasks", "check"]);
+    follow();
+    await b.run(["tasks", "check"]);
+    expect(b.out).toContain("is valid: 2 tasks");
+    expect(b.out).not.toContain("can't be merged");
+  });
+
+  /** Moves the file aside, as told, runs the steps, and puts it back. */
+  const aside = async (): Promise<void> => {
+    expect(b.out).toContain("First move your tasks.yaml out of the repo");
+    expect(b.out).not.toContain("git commit");
+    const mine = readFileSync(file(), "utf8");
+    renameSync(file(), join(b.dir, "aside.yaml"));
+    follow();
+    expect(git(b.repo, "branch", "--show-current")).toBe("hack/main");
+    writeFileSync(file(), mine);
+    await b.run(["tasks", "check"]);
+    follow();
+    expect(onOrigin()).toBe(mine.trim());
+    expect(git(b.repo, "log", "--format=%s", "main")).not.toContain("tasks.yaml");
+  };
+
+  it("never lead to a commit on the wrong branch when the integration branch has a file", async () => {
+    landed("tasks.yaml", PLAN.replace("pnpm test api", "an older check"));
+    git(b.repo, "fetch", "-q", "origin");
+    await b.run(["tasks", "check"]);
+    await aside();
+  });
+
+  it("don't lose the file when the branch we're on has it as well", async () => {
+    git(b.repo, "add", "tasks.yaml");
+    git(b.repo, "commit", "-q", "-m", "a plan on main");
+    git(b.repo, "tag", "before");
+    await b.run(["tasks", "check"]);
+    expect(b.out).toContain("First move your tasks.yaml out of the repo");
+    const mine = readFileSync(file(), "utf8");
+    renameSync(file(), join(b.dir, "aside.yaml"));
+    follow();
+    writeFileSync(file(), mine);
+    await b.run(["tasks", "check"]);
+    follow();
+    expect(onOrigin()).toBe(mine.trim());
+    expect(git(b.repo, "rev-parse", "main")).toBe(git(b.repo, "rev-parse", "before"));
+  });
+
+  it("start the integration branch if there is none yet", async () => {
+    git(b.repo, "push", "-q", "origin", "--delete", "hack/main");
+    git(b.repo, "branch", "-q", "-D", "hack/main");
+    git(b.repo, "fetch", "-q", "--prune");
+    await b.run(["tasks", "check"]);
+    expect(b.out).toContain("git switch -c hack/main");
+    follow();
+    expect(onOrigin()).toContain("id: api");
   });
 
   it("never puts a branch's odd name into a command", async () => {
@@ -217,6 +337,17 @@ describe("tasks export", () => {
     expect(readFileSync(file(), "utf8")).not.toContain("gone");
     await b.run(["tasks", "import"]);
     expect(b.out).toContain("Nothing to import");
+  });
+
+  it("doesn't replace a file it can't read, unless told to", async () => {
+    writeFileSync(file(), PLAN);
+    await b.run(["tasks", "import"]);
+    const broken = `${PLAN}- id: [\n`;
+    writeFileSync(file(), broken);
+    expect(await b.run(["tasks", "export"])).toBe(1);
+    expect(readFileSync(file(), "utf8")).toBe(broken);
+    expect(await b.run(["tasks", "export", "--force"])).toBe(0);
+    expect(readFileSync(file(), "utf8")).not.toBe(broken);
   });
 
   it("leaves a file alone that says the same, comments and all", async () => {

@@ -33,6 +33,7 @@ export interface Report {
 }
 export interface CheckInput {
   tasks: readonly FileTask[];
+  /** Null if it couldn't be asked, so what depends on it can't be judged. */
   room: RoomState | null;
   settings: RoomSettings;
   /** done_when by task id, as committed on the integration branch. */
@@ -65,7 +66,7 @@ export const check = (i: CheckInput): Report => {
     const say = (text: string): void => void problems.push({ line: t.line, text });
     for (const d of depends_on) {
       if (d === id) say(`task ${id} depends on itself`);
-      else if (!mine.has(d) && inRoom(d) === undefined) {
+      else if (i.room !== null && !mine.has(d) && inRoom(d) === undefined) {
         say(`task ${id} depends on ${d}, which isn't a task here or in the room`);
       }
     }
@@ -176,6 +177,10 @@ const warnings = (
   const everyone: TaskSpec[] = [...live.map((t) => t.spec), ...rest];
 
   for (const t of live) {
+    for (const d of i.room === null ? t.spec.depends_on : []) {
+      if (here.has(d)) continue;
+      say(t, `task ${t.spec.id} depends on ${d}, which isn't in this file. Is it in the room?`);
+    }
     if (t.spec.touches.length === 0) {
       say(t, `task ${t.spec.id} has no touches, so claiming it reserves no files`);
     }

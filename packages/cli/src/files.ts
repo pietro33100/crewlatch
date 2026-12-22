@@ -24,11 +24,16 @@ import {
 } from "../../local/src/repo.js";
 import { Fail, type Io } from "./io.js";
 
-/** Runs git and returns what it printed, or null if it failed. */
-export const git = (cwd: string, ...args: string[]): string | null => {
+const runGit = (cwd: string, args: readonly string[]): string | null => {
   const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
-  return r.status === 0 ? r.stdout.trim() : null;
+  return r.status === 0 ? r.stdout : null;
 };
+/** Runs git and returns what it printed, or null if it failed. */
+export const git = (cwd: string, ...args: string[]): string | null =>
+  runGit(cwd, args)?.trim() ?? null;
+/** A file as committed at `ref`, to the last space. */
+export const fileAt = (cwd: string, ref: string, path: string): string | null =>
+  runGit(cwd, ["show", `${ref}:${path}`]);
 
 /** One of Windows' own tools, by its full path: Git for Windows has a `whoami` of its own. */
 const system32 = (exe: string): string =>

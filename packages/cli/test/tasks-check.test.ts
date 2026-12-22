@@ -29,7 +29,10 @@ const texts = (ps: Report["problems"]): string[] => ps.map((p) => `${p.line ?? "
 
 describe("problems, which stop an import", () => {
   it("finds repeated ids, unknown and own dependencies, all at once", () => {
-    const r = run(plan(task("a"), task("a"), task("b", { depends_on: ["b", "zzz"] })));
+    const r = run(
+      plan(task("a"), task("a"), task("b", { depends_on: ["b", "zzz"] })),
+      new Room().state,
+    );
     expect(texts(r.problems)).toEqual([
       "2: task a is already on line 1",
       "3: task b depends on itself",

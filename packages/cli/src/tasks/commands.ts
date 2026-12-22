@@ -9,7 +9,7 @@ import { PEER_LABEL } from "../../../local/src/peer.js";
 import { ACTIVE, clean, safeName } from "../../../local/src/render.js";
 import { loadRepo, type RepoRoot } from "../../../local/src/repo.js";
 import { makeScrubber } from "../../../local/src/scrub.js";
-import { git } from "../files.js";
+import { fileAt, git } from "../files.js";
 import { Fail, type Io, Usage } from "../io.js";
 import { asMember } from "../relay.js";
 import { DISCONNECTED, inRoom, NOT_READY } from "../rooms.js";
@@ -70,7 +70,7 @@ const here = (io: Io): Here => {
 
 /** done_when by task, as committed at `ref`. Null if there is no such file there. */
 const committedAt = (repo: RepoRoot, ref: string): Map<string, string> | null => {
-  const text = git(repo.root, "show", `${ref}:${TASKS_FILE}`);
+  const text = fileAt(repo.root, ref, TASKS_FILE);
   if (text === null) return null;
   return new Map(parseTasks(text).tasks.map((t) => [t.spec.id, t.spec.done_when]));
 };
@@ -104,9 +104,6 @@ const where = (p: Problem): string =>
   `${TASKS_FILE}${p.line === null ? "" : `:${p.line}`}: ${p.text}`;
 
 const examine = (h: Here, file: TasksFile, room: RoomState | null, approve: boolean): Report => {
-  if (file.problems.length > 0) {
-    return { problems: file.problems, warnings: [], changes: null, unlanded: [] };
-  }
   // The client's own scrubber sees one big import, and couldn't say which task it is.
   const leaks = makeScrubber({ home: homedir(), root: h.repo.root, token: "" });
   const r = check({
@@ -122,7 +119,7 @@ const examine = (h: Here, file: TasksFile, room: RoomState | null, approve: bool
 };
 
 /** What is wrong, on stderr. Throws if there is anything. */
-const stopOn = (io: Io, r: Report, what: string): void => {
+const stopOn = (io: Io, r: Pick<Report, "problems">, what: string): void => {
   if (r.problems.length === 0) return;
   for (const p of r.problems) io.err(where(p));
   throw new Fail(what);
@@ -135,22 +132,57 @@ const advise = (io: Io, h: Here, r: Report): void => {
     for (const w of r.warnings) io.out(`  ${where(w)}`);
   }
   if (r.unlanded.length === 0) return;
-  const branch = h.config.integration_branch;
-  const { local, hasOrigin } = landed(h);
-  const plan = new Map(readTasks(h.repo.root)?.tasks.map((t) => [t.spec.id, t.spec.done_when]));
-  const onlyPush = hasOrigin && r.unlanded.every((id) => local?.get(id) === plan.get(id));
-  const on = git(h.repo.root, "symbolic-ref", "--short", "--quiet", "HEAD") === branch;
-  const exists =
-    git(h.repo.root, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`) !== null ||
-    git(h.repo.root, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`) !== null;
-  io.out(`These can't be merged until this ${TASKS_FILE} is on ${branch}: ${names(r.unlanded)}.`);
-  io.out("A person has to put it there, because agents can't push to it:");
-  if (!onlyPush) {
-    if (!on) io.out(`  git switch ${exists ? "" : "-c "}${branch}`);
-    // Only this file, whatever else is staged.
-    io.out(`  git add ${TASKS_FILE} && git commit -m "Update ${TASKS_FILE}" ${TASKS_FILE}`);
+  io.out(
+    `These can't be merged until this ${TASKS_FILE} is on ${h.config.integration_branch}: ${names(r.unlanded)}.`,
+  );
+  const { aside, steps } = landing(h, r.unlanded);
+  io.out(`A person has to put it there, because agents can't push to it${aside ? "." : ":"}`);
+  if (aside) {
+    io.out("Switching branches would fail, or lose your version of the file.");
+    io.out(`First move your ${TASKS_FILE} out of the repo, and then:`);
   }
-  if (hasOrigin) io.out(`  git push origin ${branch}`);
+  // One chain, so that a step that fails can't lead to a commit on the wrong branch.
+  io.out(steps.map((s) => `  ${s}`).join(" &&\n"));
+  if (aside) {
+    io.out("Put your version back, and add to it what you still need from the one there.");
+    io.out("Then run this again: crewlatch tasks check");
+  }
+};
+
+/** How the file gets onto the integration branch from here. `aside`: it's in the way of that. */
+const landing = (h: Here, ids: readonly string[]): { aside: boolean; steps: string[] } => {
+  const branch = h.config.integration_branch;
+  const { root } = h.repo;
+  const id = (what: string): string | null => git(root, "rev-parse", "--verify", "--quiet", what);
+  const [ours, theirs] = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
+  const { local, hasOrigin } = landed(h);
+  const onOrigin = hasOrigin && id(theirs) !== null;
+  const exists = id(ours) !== null || onOrigin;
+  const go = `git switch ${exists ? "" : "-c "}${branch}`;
+  const on = git(root, "symbolic-ref", "--short", "--quiet", "HEAD") === branch;
+  if (!on) {
+    // Git takes the file along only if both branches have the same version of it, or neither has any.
+    const here = id(`HEAD:${TASKS_FILE}`);
+    const there = [ours, ...(onOrigin ? [theirs] : [])].filter((b) => id(b) !== null);
+    if (there.some((b) => id(`${b}:${TASKS_FILE}`) !== here)) {
+      const update = `git pull --ff-only origin ${branch}`;
+      return { aside: true, steps: onOrigin ? [go, update] : [go] };
+    }
+  }
+  const plan = new Map(readTasks(root)?.tasks.map((t) => [t.spec.id, t.spec.done_when]));
+  const committed = hasOrigin && ids.every((t) => local?.get(t) === plan.get(t));
+  return {
+    aside: false,
+    steps: [
+      ...(on ? [] : [go]),
+      // Only this file, whatever else is staged.
+      ...(committed
+        ? []
+        : [`git add ${TASKS_FILE}`, `git commit -m "Update ${TASKS_FILE}" ${TASKS_FILE}`]),
+      ...(onOrigin ? [`git pull --rebase --autostash origin ${branch}`] : []),
+      ...(hasOrigin ? [`git push origin ${branch}`] : []),
+    ],
+  };
 };
 
 const summary = (c: Changes): string => {
@@ -166,7 +198,7 @@ const summary = (c: Changes): string => {
 export const checkTasks = async (io: Io): Promise<void> => {
   const h = here(io);
   const file = readPlan(h);
-  stopOn(io, examine(h, file, null, false), "fix that first");
+  stopOn(io, file, "fix that first");
   // The room is a bonus: a plan can be written before joining, and offline.
   const repo = loadRepo(io.cwd);
   const seen =
@@ -213,7 +245,7 @@ const Imported = z.object({
 export const importTasks = async (io: Io, o: { approve: boolean }): Promise<void> => {
   const h = here(io);
   const file = readPlan(h);
-  stopOn(io, examine(h, file, null, o.approve), "nothing was imported; fix that first");
+  stopOn(io, file, "nothing was imported; fix that first");
   await inRoom(io, async (m, room) => {
     const r = examine(h, file, room, o.approve);
     stopOn(io, r, "nothing was imported; fix that first");
