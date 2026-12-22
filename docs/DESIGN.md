@@ -162,6 +162,8 @@ Folding can over-block, for example `Makefile` against `makefile`, but it never 
 
 A path that no lease can name (a newline or another control character, or too long) is checked against the folders above it, and never leased by itself.
 
+Right after a launch the room's state may not be here yet. The gate then waits for the first connection, up to 600 ms of its 1 s, and not at all once an attempt has failed. Without this, the first edit on a busy machine went through unchecked (seen in CI).
+
 Steps 1–4 are cache-only. They are `core.checkEdit`, which the pre-commit guard reuses, with a budget of p99 < 30 ms in process. The measured transport overhead is about 4 ms (F5).
 
 **Expiry and renewal.** Every lease has an expiry: `lease_ttl_min` (30) by default, while `claim_task` leases last the task's claim. The front renews all of the agent's leases whose task is still claimed, or that were used in the last TTL, every `lease_ttl_min / 3` while connected (one `lease_renew` frame). Stop also renews (spec §8). A lease asked for with a shorter time than the TTL is not renewed: it ends when its holder said. A disconnected agent stops renewing, and abandonment releases everything after `abandon_grace_min` (invariant 8). `abandon_grace_min` defaults to **30** (A13).

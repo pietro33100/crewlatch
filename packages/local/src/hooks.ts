@@ -69,6 +69,8 @@ type Input<E extends HookInput["event"]> = Extract<HookInput, { event: E }>;
 const REPEAT_MS = 1_500;
 /** How long the first prompt may wait for the relay's view of the room. */
 const FIRST_CONTEXT_WAIT_MS = 1_500;
+/** The same for an edit, whose hook has 1 s in all and may need a lease too. */
+const FIRST_EDIT_WAIT_MS = 600;
 /** Everything a prompt may add, notices included. */
 const PROMPT_BUDGET = 800;
 
@@ -175,7 +177,7 @@ export class Hooks {
       );
     }
     // A fork is an agent the relay has yet to name.
-    if (source === "fork") await this.agent.whenLive(FIRST_CONTEXT_WAIT_MS);
+    if (source === "fork") await this.agent.firstLook(FIRST_CONTEXT_WAIT_MS);
     const text = this.agent.context();
     if (text === null) return nothing();
     this.agent.shownFor = i.session;
@@ -190,7 +192,7 @@ export class Hooks {
     if (this.agent.shownFor !== i.session) {
       const l = this.agent.data.readLaunch(this.agent.claudePid);
       if (l?.shown !== true || l.session !== i.session) {
-        if (this.waitedFor !== i.session) await this.agent.whenLive(FIRST_CONTEXT_WAIT_MS);
+        if (this.waitedFor !== i.session) await this.agent.firstLook(FIRST_CONTEXT_WAIT_MS);
         this.waitedFor = i.session;
         const text = this.agent.context();
         if (text !== null) parts.push(text);
@@ -209,6 +211,7 @@ export class Hooks {
     const target = resolveEdit(raw, i.cwd === "" ? agent.cwd : i.cwd, agent.repo.repo);
     if (target.kind === "outside") return nothing();
     const { path } = target;
+    await agent.firstLook(FIRST_EDIT_WAIT_MS);
     const check = (p: string) => agent.cache.check(agent.agentId ?? "", p);
     const odd = check(path)?.kind === "invalid";
     const known = odd ? standIn(path) : path;

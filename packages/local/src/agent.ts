@@ -105,7 +105,9 @@ export class LocalAgent {
   private notices: string[] = [];
   private readonly acquiring = new Map<string, Promise<Reply>>();
   private readonly lapsed = new Set<string>();
-  private liveWaiters: Array<() => void> = [];
+  private liveWaiters: Array<{ patient: boolean; done: () => void }> = [];
+  /** Whether this link's first attempt to connect has ended, well or badly. */
+  private tried = false;
   private saveTimer: ReturnType<typeof setTimeout> | undefined;
   private renewTimer: ReturnType<typeof setTimeout> | undefined;
   private launchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -222,6 +224,7 @@ export class LocalAgent {
     const gen = ++this.gen;
     this.agentId = agentId;
     this.status = { kind: "connecting" };
+    this.tried = false;
     this.sentStatus = "";
     this.used.clear();
     this.lapsed.clear();
@@ -279,10 +282,19 @@ export class LocalAgent {
       this.renewDue();
       this.reacquire();
     }
+    if (s.kind === "offline") this.wake(false);
     if (s.kind !== "stopped") return;
     const text = STOPPED[s.reason];
     if (text !== null) this.notices.push(text);
-    for (const f of this.liveWaiters.splice(0)) f();
+    this.wake(true);
+  }
+
+  /** Ends the waits for the room: all of them, or only those for the first attempt. */
+  private wake(all: boolean): void {
+    this.tried = true;
+    const done = this.liveWaiters.filter((x) => all || !x.patient);
+    this.liveWaiters = this.liveWaiters.filter((x) => !done.includes(x));
+    for (const x of done) x.done();
   }
 
   private onWelcome(w: Welcome): void {
@@ -293,7 +305,7 @@ export class LocalAgent {
     }
     this.scheduleRenewal();
     this.saveSoon();
-    for (const f of this.liveWaiters.splice(0)) f();
+    this.wake(true);
   }
 
   private onEvents(events: RoomEvent[]): void {
@@ -310,15 +322,23 @@ export class LocalAgent {
   private get placed(): boolean {
     return this.cache.live && this.agentId !== null;
   }
-  /** Waits up to `ms` for that. */
-  whenLive(ms: number): Promise<boolean> {
+  /**
+   * Waits up to `ms` for the first connection, so that work begun right after a
+   * launch is checked too. Once an attempt has failed there's nothing to wait for.
+   */
+  firstLook(ms: number): Promise<boolean> {
+    return this.tried ? Promise.resolve(this.placed) : this.whenLive(ms, false);
+  }
+  /** Waits up to `ms` for that, through failed attempts too if `patient`. */
+  whenLive(ms: number, patient = true): Promise<boolean> {
     if (this.placed || this.stopped !== null) return Promise.resolve(this.placed);
     return new Promise((resolve) => {
       const t = setTimeout(() => resolve(this.placed), ms);
-      this.liveWaiters.push(() => {
+      const done = (): void => {
         clearTimeout(t);
         resolve(this.placed);
-      });
+      };
+      this.liveWaiters.push({ patient, done });
     });
   }
 

@@ -46,6 +46,39 @@ describe("the edit gate", () => {
     expect(await a.edit("src/auth/login.ts")).toEqual({});
   });
 
+  it("waits for the room when the first edit comes before the first connection", async () => {
+    // Found in CI: on a busy machine Claude's first edit can beat the relay's welcome.
+    w = await World.create();
+    const a = await w.online("s-a");
+    expect(await a.edit("src/held.ts")).toEqual({});
+    const b = w.start("s-b");
+    w.hub.enqueue(() => new Promise((r) => setTimeout(r, 300)));
+    expect(reasonOf(await b.edit("src/held.ts"))).toContain("src/held.ts is leased by");
+    expect(await b.edit("src/free.ts")).toEqual({});
+    expect(leasesOf(b).map((l) => l.patterns)).toEqual([["src/free.ts"]]);
+    expect(b.agent.unchecked).toBe(0);
+  });
+
+  it("doesn't hold edits up for a relay that is down, or for long if it is slow", async () => {
+    w = await World.create();
+    const timed = async (p: Proc): Promise<number> => {
+      const t = performance.now();
+      // Not p.edit(), which also waits for the relay to finish.
+      const i = { event: "pre_edit", path: join(w.root, "src/x.ts"), nb: "", session: p.session };
+      expect(await p.hooks.handle({ ...i, cwd: w.root })).toEqual({});
+      expect(p.agent.unchecked).toBeGreaterThan(0);
+      return performance.now() - t;
+    };
+    w.hub.down = true;
+    const a = w.start("s-a");
+    expect(await timed(a)).toBeLessThan(500); // less than the wait
+    expect(await timed(a)).toBeLessThan(500);
+    w.hub.down = false;
+    const b = w.start("s-b");
+    w.hub.enqueue(() => new Promise((r) => setTimeout(r, 1_500)));
+    expect(await timed(b)).toBeLessThan(1_000); // the hook's own timeout
+  });
+
   it("leases an unleased file on first edit, once, and says nothing", async () => {
     w = await World.create();
     const a = await w.online("s-a");
