@@ -1,0 +1,118 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|fork",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/dist/session-start.js"],
+            "timeout": 3
+          }
+        ]
+      },
+      {
+        "matcher": "clear|compact|resume",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:crewlatch:crewlatch",
+            "tool": "_hook",
+            "input": {
+              "event": "session_start",
+              "source": "${source}",
+              "session": "${session_id}",
+              "cwd": "${cwd}"
+            },
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:crewlatch:crewlatch",
+            "tool": "_hook",
+            "input": {
+              "event": "pre_edit",
+              "path": "${tool_input.file_path}",
+              "nb": "${tool_input.notebook_path}",
+              "session": "${session_id}",
+              "cwd": "${cwd}"
+            },
+            "timeout": 1
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:crewlatch:crewlatch",
+            "tool": "_hook",
+            "input": {
+              "event": "pre_bash",
+              "cmd": "${tool_input.command}",
+              "session": "${session_id}",
+              "cwd": "${cwd}"
+            },
+            "timeout": 1
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:crewlatch:crewlatch",
+            "tool": "_hook",
+            "input": { "event": "prompt", "session": "${session_id}", "cwd": "${cwd}" },
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:crewlatch:crewlatch",
+            "tool": "_hook",
+            "input": { "event": "stop", "session": "${session_id}" },
+            "timeout": 2
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/dist/waiter.js"],
+            "async": true,
+            "asyncRewake": true,
+            "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:crewlatch:crewlatch",
+            "tool": "_hook",
+            "input": { "event": "session_end", "reason": "${reason}", "session": "${session_id}" },
+            "timeout": 1
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -6,6 +6,7 @@ export default defineConfig({
     projects: [
       "packages/core",
       "packages/local",
+      "packages/cli",
       "packages/relay-cloudflare/vitest.node.config.ts",
       "packages/relay-cloudflare/vitest.workerd.config.ts",
     ],

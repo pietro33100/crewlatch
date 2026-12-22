@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+// Doctor's judgement and its loudness. The probe itself is tested against the
+// real Claude Code by the contract tests; here it is scripted.
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type Behaviour, DataDir } from "../../local/src/data.js";
+import type { DoctorDeps } from "../src/doctor/doctor.js";
+import { redact } from "../src/doctor/doctor.js";
+import type { Outcome, ProbeOptions } from "../src/probe/probe.js";
+import { Bench } from "./support/bench.js";
+
+const V = "2.1.355";
+const ok: Outcome = { result: "pass", detail: "probed fine" };
+const bad: Outcome = { result: "fail", detail: "probed broken" };
+const unknown: Outcome = { result: "not_checked", detail: "couldn't probe" };
+
+let b: Bench;
+let probes: ProbeOptions[];
+let results: Record<Behaviour, Outcome>;
+beforeEach(async () => {
+  b = new Bench();
+  probes = [];
+  results = { u1: ok, u2: ok, u3: ok };
+  await b.create();
+});
+afterEach(() => b.remove());
+
+const deps = (over: Partial<DoctorDeps> = {}): DoctorDeps => ({
+  findClaude: () => "/bin/claude",
+  claudeVersion: () => V,
+  probeHooks: async (o) => {
+    probes.push(o);
+    return { u1: results.u1, u3: results.u3, session: "s" };
+  },
+  probeResume: async (o) => {
+    probes.push(o);
+    return results.u2;
+  },
+  managedDir: join(b.dir, "managed"),
+  node: "v24.15.0",
+  ...over,
+});
+const doctor = (args: string[] = [], over: Partial<DoctorDeps> = {}): Promise<number> =>
+  b.run(["doctor", ...args], b.repo, deps(over));
+const data = (): DataDir => {
+  const d = join(b.home, ".claude", "plugins", "data", "crewlatch-inline");
+  mkdirSync(d, { recursive: true });
+  return new DataDir(d);
+};
+const compat = (platform: string = process.platform): void =>
+  writeFileSync(
+    join(b.plugin, "compat.json"),
+    JSON.stringify({ passed: { [V]: { [platform]: "2026-12-22" } } }),
+  );
+const lineOf = (text: string): string => b.out.split("\n").find((l) => l.includes(text)) ?? "";
+
+describe("U1, U2 and U3", () => {
+  it("passes a version the contract tests cover, without probing", async () => {
+    compat();
+    expect(await doctor()).toBe(0);
+    expect(b.out.match(/ PASS {2}U[123]/g)?.length).toBe(3);
+    expect(b.out).toContain("contract tests passed on this version (2026-12-22)");
+    expect(b.out).toContain("All good.");
+    expect(probes).toEqual([]);
+  });
+
+  it("probes a version it doesn't know by itself, and remembers the answer", async () => {
+    compat("some-other-platform");
+    const d = data();
+    expect(await doctor()).toBe(0);
+    expect(b.out).toContain("throwaway session");
+    expect(probes.map((p) => [p.claude, p.listHook])).toEqual([
+      ["/bin/claude", false],
+      ["/bin/claude", false],
+    ]);
+    expect(d.readVerdict(V, "u2")).toMatchObject({ verdict: "ok", by: "probe" });
+    probes = [];
+    expect(await doctor()).toBe(0);
+    expect(probes).toEqual([]);
+    expect(await doctor(["--probe"])).toBe(0);
+    expect(probes.length).toBe(2);
+  });
+
+  for (const u of ["u1", "u2", "u3"] as const) {
+    it(`is loud when ${u.toUpperCase()} is broken: top, bottom, and exit code 1`, async () => {
+      results[u] = bad;
+      expect(await doctor()).toBe(1);
+      const ID = u.toUpperCase();
+      expect(b.out).toContain(`FAIL  ${ID}`);
+      expect(b.out.match(/={70,}/g)?.length).toBe(4);
+      expect(b.out).toContain("How to fix it:");
+      const tail = b.out.slice(b.out.indexOf("CREWLATCH IS NOT WORKING PROPERLY"));
+      expect(tail).toContain({ u1: "NOT BEING CHECKED", u2: "PREVIOUS AGENT", u3: "AT LAUNCH" }[u]);
+      expect(b.out).not.toContain("All good");
+      expect(b.out).not.toContain(`PASS  ${ID}`);
+    });
+  }
+
+  it("never shows an unchecked behaviour as a pass: exit code 2, and how to check by hand", async () => {
+    results.u2 = unknown;
+    expect(await doctor()).toBe(2);
+    expect(b.out).toContain("NOT CHECKED  U2");
+    expect(b.out).toContain("By hand:");
+    expect(b.out).not.toContain("PASS  U2");
+    expect(b.out).toContain("NOT everything could be checked");
+    results.u1 = bad;
+    expect(await doctor()).toBe(1); // broken outranks unchecked
+  });
+
+  it("lets a recorded failure beat compat.json", async () => {
+    compat();
+    data().noteVerdict(V, "u1", { verdict: "broken", by: "session" }, Date.UTC(2026, 11, 20));
+    results.u1 = unknown;
+    expect(await doctor()).toBe(1);
+    expect(b.out).toContain(
+      "failed in one of your own sessions on 2026-12-20, and couldn't be checked",
+    );
+    results.u1 = ok; // only a fresh probe clears it, and it says what had happened
+    expect(await doctor()).toBe(0);
+    expect(b.out).toContain("It had failed in one of your own sessions");
+    expect(data().readVerdict(V, "u1")).toMatchObject({ verdict: "ok", by: "probe" });
+  });
+
+  it("trusts what your own sessions have shown", async () => {
+    const d = data();
+    for (const u of ["u1", "u2", "u3"] as const) {
+      d.noteVerdict(V, u, { verdict: "ok", by: "session" }, 1);
+    }
+    expect(await doctor()).toBe(0);
+    expect(b.out).toContain("seen working in your own sessions");
+    expect(probes).toEqual([]);
+  });
+
+  it("turns the fallback on, and then checks that path instead", async () => {
+    compat();
+    expect(await doctor(["--list-hook"])).toBe(1);
+    expect(b.out).toContain("start Claude Code with the Crewlatch plugin once first");
+    const d = data();
+    expect(await doctor(["--list-hook"])).toBe(0);
+    expect(d.listHook).toBe(true);
+    expect(probes.map((p) => p.listHook)).toEqual([true]);
+    expect(b.out).toContain("--list-hook is on");
+    expect(d.readVerdict(V, "u1")).toBeNull(); // says nothing about the hidden tool
+    expect(await doctor(["--no-list-hook"])).toBe(0);
+    expect(d.listHook).toBe(false);
+  });
+});
+
+describe("the other checks", () => {
+  it("lists what's fine, and hides the token and the home directory", async () => {
+    compat();
+    data();
+    expect(await doctor()).toBe(0);
+    expect(b.out).toContain("ok   Node 24.15.0");
+    expect(b.out).toContain(`ok   Claude Code ${V}`);
+    expect(b.out).toContain("Joined room r_cli");
+    expect(b.out).toContain("Only you can read your credentials");
+    expect(b.out).toContain("accepts this machine as Ada (admin)");
+    expect(b.out).toContain("No running session has Crewlatch loaded");
+    expect(b.out).not.toContain(b.credentials().token);
+    expect(b.out).not.toContain(b.home);
+    expect(redact("x tok y /h/a/z", "/h/a", ["tok", ""])).toBe("x [token] y ~/z");
+  });
+
+  it("counts running sessions", async () => {
+    compat();
+    const f = { socket: "/x", cc_version: V, session: "s", started: 1 };
+    data().writeRun(1, { ...f, pid: process.pid });
+    data().writeRun(2, { ...f, pid: 2 ** 30 });
+    await doctor();
+    expect(b.out).toContain("1 running Claude Code session has Crewlatch loaded");
+  });
+
+  it("fails on an old Node, an old or missing Claude Code", async () => {
+    compat();
+    expect(await doctor([], { node: "v22.1.0" })).toBe(1);
+    expect(lineOf("Node 22")).toContain("FAIL");
+    expect(await doctor([], { claudeVersion: () => "2.1.300" })).toBe(1);
+    expect(lineOf("2.1.300")).toContain("too old");
+    expect(await doctor([], { findClaude: () => null })).toBe(1);
+    expect(b.out).toContain("Claude Code wasn't found");
+    expect(b.out.match(/NOT CHECKED {2}U/g)?.length).toBe(3);
+  });
+
+  it("finds the settings that switch hooks off", async () => {
+    compat();
+    const dir = join(b.repo, ".claude");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "settings.json"), '{"disableAllHooks":true}');
+    expect(await doctor()).toBe(1);
+    expect(b.out).toContain(
+      "disableAllHooks is on in ./.claude/settings.json".replaceAll("/", join("/")),
+    );
+    writeFileSync(join(dir, "settings.json"), "{");
+    expect(await doctor()).toBe(2);
+    writeFileSync(join(dir, "settings.json"), '{"allowManagedHooksOnly":true}'); // no effect here
+    expect(await doctor()).toBe(0);
+    const managed = join(b.dir, "managed", "managed-settings.d");
+    mkdirSync(managed, { recursive: true });
+    writeFileSync(join(managed, "10-hooks.json"), '{"allowManagedHooksOnly":true}');
+    expect(await doctor()).toBe(1);
+    expect(b.out).toContain("allows only its own hooks");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "fails when others can read the credentials",
+    async () => {
+      compat();
+      chmodSync(join(b.repo, ".git/crewlatch/credentials.json"), 0o644);
+      expect(await doctor()).toBe(1);
+      expect(b.out).toContain("Other users of this machine can read");
+    },
+  );
+
+  it("fails when the relay is gone or has turned this machine away", async () => {
+    compat();
+    const { invite } = b;
+    void invite;
+    await b.run(["invite", "--admin"]);
+    const theirs = b.clone("theirs");
+    await b.run(["join", b.invite, "--name", "Bo"], theirs);
+    // Bo removes Ada.
+    const relay = b.hub.relay;
+    const { conn } = await relay.connect(b.credentials(theirs).token ?? "", {});
+    await relay.ok(conn, "member_revoke", { member_id: b.credentials().member_id });
+    expect(await doctor()).toBe(1);
+    expect(b.out).toMatch(/turned this machine away \((revoked|unauthorized)\)/);
+  });
+
+  it("explains a repo that isn't joined, and one without Crewlatch", async () => {
+    compat();
+    const theirs = b.clone("theirs");
+    expect(await b.run(["doctor"], theirs, deps())).toBe(1);
+    expect(b.out).toContain("hasn't joined it");
+    expect(await b.run(["doctor"], b.home, deps())).toBe(0);
+    expect(b.out).toContain("no .crewlatch.json");
+  });
+});

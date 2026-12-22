@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: Apache-2.0
+// room create, invite, join and relay dev. None of them pushes, and none
+// prints a token.
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { NameSchema, RoomSettingsSchema } from "@crewlatch/core";
+import { clean, safeName } from "../../local/src/render.js";
+import {
+  CONFIG_FILE,
+  type Credentials,
+  credentialsPath,
+  findRepo,
+  type LoadedRepo,
+  loadRepo,
+  type RepoRoot,
+} from "../../local/src/repo.js";
+import { allowTools, git, saveCredentials, TOOLS_RULE, toolsAllowed } from "./files.js";
+import { Fail, type Io, Usage } from "./io.js";
+import { asMember, createRoom, InviteSchema, isLoopback, joinRoom, relayUrl } from "./relay.js";
+
+const NAME_RULE = "use 1 to 32 letters, digits, spaces, dots, dashes or underscores";
+
+/** Teammates see it, so it is only ever what the person typed, never a system user name. */
+const memberName = async (io: Io, given: string | undefined): Promise<string> => {
+  const typed =
+    given ?? (io.interactive ? await io.ask("Your name, as teammates will see it: ") : "");
+  if (typed === "") throw new Usage("give your name with --name; teammates will see it");
+  if (!NameSchema.safeParse(typed).success) throw new Fail(`that name won't do: ${NAME_RULE}`);
+  return typed;
+};
+
+const machineLabel = (given: string | undefined): string => {
+  const label = given ?? `machine-${randomBytes(2).toString("hex")}`;
+  if (!NameSchema.safeParse(label).success) throw new Fail(`that label won't do: ${NAME_RULE}`);
+  return label;
+};
+
+const times = (n: number): string => (n === 1 ? "once" : `${n} times`);
+const hours = (n: number): string => (n === 1 ? "1 hour" : `${n} hours`);
+
+const relayPackage = (io: Io): string => join(io.pluginRoot, "..", "relay-cloudflare");
+
+/** The relay's create secret: from the environment, the local dev relay's own file, or the person. */
+const createSecret = async (io: Io, relay: string): Promise<string> => {
+  const env = io.env.CREWLATCH_CREATE_SECRET;
+  if (env !== undefined && env !== "") return env;
+  const devVars = join(relayPackage(io), ".dev.vars");
+  if (isLoopback(relay) && existsSync(devVars)) {
+    const m = /^ROOM_CREATE_SECRET=(\S+)$/m.exec(readFileSync(devVars, "utf8"));
+    if (m?.[1] !== undefined) return m[1];
+  }
+  const typed = io.interactive ? await io.askSecret("The relay's create secret: ") : "";
+  if (typed === "") throw new Fail("set CREWLATCH_CREATE_SECRET to the relay's create secret");
+  return typed;
+};
+
+/** How to start Claude Code with the plugin until there is a marketplace (Phase 8). */
+const launchHint = (io: Io): string[] => [
+  "Start Claude Code in this repo with:",
+  `  claude --plugin-dir "${io.pluginRoot}" --settings '{"enabledPlugins":{"crewlatch@inline":true}}'`,
+];
+
+const offerTools = async (io: Io, repo: RepoRoot): Promise<void> => {
+  if (toolsAllowed(repo)) return;
+  if (!io.interactive) {
+    io.out(
+      "Claude Code will ask before each use of Crewlatch's tools. To allow them all, a person",
+    );
+    io.out("can run `crewlatch join` in a terminal.");
+    return;
+  }
+  io.out("");
+  io.out("Claude Code asks before each use of a plugin's tools. Crewlatch's tools only read and");
+  io.out("change the room: tasks, leases and status.");
+  const yes = /^y(es)?$/i.test(
+    await io.ask("Let Claude use them in this repo without asking? [y/N] "),
+  );
+  if (!yes) return;
+  const by = `add "${TOOLS_RULE}" to permissions.allow yourself`;
+  const r = allowTools(repo);
+  if (r === "done") io.out("Added to .claude/settings.local.json, which git ignores.");
+  else if (r === "tracked") {
+    io.out(`.claude/settings.local.json is committed in this repo, so it wasn't changed; ${by}.`);
+  } else io.out(`.claude/settings.local.json isn't valid JSON, so it wasn't changed; ${by}.`);
+};
+
+/** A token for another room would be lost by overwriting it. */
+const refuseToReplace = (commonDir: string, replace: boolean): void => {
+  if (replace || !existsSync(credentialsPath(commonDir))) return;
+  throw new Fail(
+    "this repo already has credentials for another room on this machine. To replace them, add --replace",
+  );
+};
+
+export interface CreateOptions {
+  relay: string | undefined;
+  name: string | undefined;
+  label: string | undefined;
+  branch: string | undefined;
+  policy: string | undefined;
+  shared: string[];
+  replace: boolean;
+}
+
+export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
+  const repo = findRepo(io.cwd);
+  if (repo === null) throw new Fail("run this inside a git repository");
+  const config = join(repo.root, CONFIG_FILE);
+  if (existsSync(config)) {
+    throw new Fail(
+      `${CONFIG_FILE} is already here, so this repo has a room. To add someone, run: crewlatch invite`,
+    );
+  }
+  refuseToReplace(repo.commonDir, o.replace);
+  if (o.relay === undefined) throw new Usage("say which relay with --relay");
+  const relay = relayUrl(o.relay);
+  const chosen = {
+    ...(o.branch === undefined ? {} : { integration_branch: o.branch }),
+    ...(o.policy === undefined ? {} : { edit_policy: o.policy }),
+    ...(o.shared.length === 0 ? {} : { shared_paths: o.shared }),
+  };
+  const settings = RoomSettingsSchema.safeParse(chosen);
+  if (!settings.success) {
+    const field = String(settings.error.issues[0]?.path[0] ?? "");
+    const flag = {
+      integration_branch: "--branch",
+      edit_policy: "--policy",
+      shared_paths: "--shared",
+    };
+    throw new Fail(`${flag[field as keyof typeof flag] ?? "a setting"} isn't valid`);
+  }
+  const branch = settings.data.integration_branch;
+  const name = await memberName(io, o.name);
+  const label = machineLabel(o.label);
+  const secret = await createSecret(io, relay);
+
+  const room = await createRoom(io, relay, secret, name, chosen);
+  saveCredentials(io, repo, {
+    relay_url: relay,
+    room: room.room_id,
+    member_id: room.member_id,
+    token: room.token,
+    machine_label: label,
+  });
+  const committed = { relay, room: room.room_id, integration_branch: branch, ...chosen };
+  writeFileSync(config, `${JSON.stringify(committed, null, 2)}\n`, { flag: "wx" });
+
+  io.out(`Room ${room.room_id} is ready on ${relay}. You're its admin.`);
+  io.out(`  Invite code: ${room.invite.code}`);
+  io.out(`  It works ${times(room.invite.uses)}, for 24 hours. Send it privately.`);
+  io.out("");
+  const made = makeBranch(repo, branch);
+  io.out(made.line);
+  io.out("Next, so teammates can join:");
+  io.out(`  git add ${CONFIG_FILE} && git commit -m "Add the Crewlatch room"`);
+  if (made.exists) io.out(`  git push -u origin ${branch}`);
+  io.out("They pull, then run: crewlatch join <invite code>");
+  io.out("");
+  for (const l of launchHint(io)) io.out(l);
+  await offerTools(io, repo);
+};
+
+/** Makes the integration branch if it's missing. Never pushes it. */
+const makeBranch = (repo: RepoRoot, branch: string): { line: string; exists: boolean } => {
+  const has = (ref: string): boolean =>
+    git(repo.root, "show-ref", "--verify", "--quiet", ref) !== null;
+  if (has(`refs/heads/${branch}`)) {
+    return { line: `The integration branch ${branch} is already here.`, exists: true };
+  }
+  const remote = `origin/${branch}`;
+  const from = has(`refs/remotes/${remote}`) ? remote : "HEAD";
+  if (git(repo.root, "branch", "--no-track", branch, from) !== null) {
+    return {
+      line: `Made the integration branch ${branch} from ${from}. It isn't pushed.`,
+      exists: true,
+    };
+  }
+  return {
+    line: `Couldn't make the integration branch ${branch} (is there a commit yet?). Make it yourself: git branch ${branch}`,
+    exists: false,
+  };
+};
+
+const NOT_READY: Readonly<Record<Exclude<LoadedRepo["kind"], "ready">, string>> = {
+  unconfigured: `there's no ${CONFIG_FILE} here. Pull the branch that has it, or make a room with: crewlatch room create`,
+  invalid_config: `${CONFIG_FILE} isn't valid`,
+  not_joined: "this machine hasn't joined the room. Run: crewlatch join <invite code>",
+  invalid_credentials: "this machine's credentials are damaged. Run: crewlatch join <invite code>",
+  mismatch: `${CONFIG_FILE} names a different relay or room than the one this machine joined`,
+};
+
+export const joinedRepo = (io: Io): { repo: RepoRoot; creds: Credentials } => {
+  const r = loadRepo(io.cwd);
+  if (r.kind !== "ready") throw new Fail(NOT_READY[r.kind]);
+  return r;
+};
+
+const DISCONNECTED: Readonly<Record<string, string>> = {
+  unreachable: "can't reach the relay",
+  unauthorized: "the relay doesn't accept this machine's token. Join again with a new invite",
+  revoked: "you were removed from this room",
+};
+
+export const invite = async (
+  io: Io,
+  o: { uses: number | undefined; hours: number | undefined; admin: boolean },
+): Promise<void> => {
+  const { repo, creds } = joinedRepo(io);
+  const payload = {
+    uses: o.uses ?? 10,
+    ttl_min: Math.round((o.hours ?? 24) * 60),
+    role: o.admin ? "admin" : "member",
+  };
+  const r = await asMember(io, creds, repo.root, (m) => m.cmd("invite_create", payload));
+  if (!r.ok) throw new Fail(DISCONNECTED[r.why] ?? "the relay closed the connection");
+  if (!r.value.ok) throw new Fail(`the relay refused: ${clean(r.value.message, 200)}`);
+  const i = InviteSchema.safeParse(r.value.result);
+  if (!i.success) throw new Fail("the relay gave an answer that isn't Crewlatch's");
+  io.out(`Invite code: ${i.data.code}`);
+  const as = o.admin ? "as an ADMIN, who can remove others" : "as a member";
+  io.out(`It works ${times(i.data.uses)}, for ${hours(o.hours ?? 24)}, ${as}. Send it privately.`);
+  io.out(`In their clone, teammates run: crewlatch join <invite code>`);
+};
+
+export const join_ = async (
+  io: Io,
+  o: {
+    invite: string | undefined;
+    name: string | undefined;
+    label: string | undefined;
+    replace: boolean;
+  },
+): Promise<void> => {
+  const r = loadRepo(io.cwd);
+  if (r.kind === "unconfigured" || r.kind === "invalid_config") throw new Fail(NOT_READY[r.kind]);
+  if (r.kind === "ready" && !o.replace) {
+    io.out(`This machine is already in room ${r.config.room} on ${r.config.relay}.`);
+    await offerTools(io, r.repo);
+    return;
+  }
+  if (r.kind === "mismatch") refuseToReplace(r.repo.commonDir, o.replace);
+  if (o.invite === undefined) throw new Usage("give the invite code: crewlatch join <invite code>");
+  // Named by a file a teammate committed, so the person should see where the code goes.
+  io.out(`Joining room ${r.config.room} on ${r.config.relay}`);
+  const name = await memberName(io, o.name);
+  const label = machineLabel(o.label);
+  const joined = await joinRoom(io, r.config.relay, r.config.room, o.invite, name);
+  if (joined.room_id !== r.config.room) throw new Fail("the relay answered for a different room");
+  saveCredentials(io, r.repo, {
+    relay_url: r.config.relay,
+    room: joined.room_id,
+    member_id: joined.member_id,
+    token: joined.token,
+    machine_label: label,
+  });
+  io.out(`Joined as ${safeName(name)}${joined.role === "admin" ? ", an admin" : ""}.`);
+  for (const l of launchHint(io)) io.out(l);
+  await offerTools(io, r.repo);
+};
+
+/** Runs the workspace's dev relay until Ctrl-C. From Phase 7 it runs in this process. */
+export const relayDev = async (io: Io, port: number | undefined): Promise<number> => {
+  const script = join(relayPackage(io), "scripts", "dev.ts");
+  if (!existsSync(script)) {
+    throw new Fail("relay dev needs a checkout of the Crewlatch repo for now (until Phase 7)");
+  }
+  const child = spawn(process.execPath, [script], {
+    stdio: "inherit",
+    env: { ...io.env, ...(port === undefined ? {} : { CREWLATCH_RELAY_PORT: String(port) }) },
+  });
+  const pass = (sig: NodeJS.Signals) => (): void => void child.kill(sig);
+  const [int, term] = [pass("SIGINT"), pass("SIGTERM")];
+  process.on("SIGINT", int);
+  process.on("SIGTERM", term);
+  try {
+    return await new Promise((resolve) => {
+      child.once("error", () => resolve(1));
+      child.once("exit", (code) => resolve(code ?? 0));
+    });
+  } finally {
+    process.off("SIGINT", int);
+    process.off("SIGTERM", term);
+  }
+};

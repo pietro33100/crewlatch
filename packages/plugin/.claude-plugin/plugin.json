@@ -1,0 +1,9 @@
+{
+  "name": "crewlatch",
+  "version": "0.1.0-dev",
+  "description": "Coordinates Claude Code agents on different machines working in one git repository: atomic task claims, file leases enforced before each edit, and a shared room.",
+  "author": { "name": "The Crewlatch contributors" },
+  "license": "Apache-2.0",
+  "defaultEnabled": false,
+  "engines": { "claude-code": ">=2.1.328" }
+}

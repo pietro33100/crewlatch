@@ -201,6 +201,18 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.19.5)(@vitest/coverage-v8@5.1.2)(vite@8.4.4(@types/node@24.19.5)(esbuild@0.28.2))
 
+  packages/cli:
+    dependencies:
+      '@crewlatch/core':
+        specifier: workspace:*
+        version: link:../core
+      '@crewlatch/local':
+        specifier: workspace:*
+        version: link:../local
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   packages/core:
     dependencies:
       zod:
@@ -226,6 +238,21 @@ importers:
       fast-check:
         specifier: 5.0.1
         version: 5.0.1
+
+  packages/plugin:
+    devDependencies:
+      '@crewlatch/cli':
+        specifier: workspace:*
+        version: link:../cli
+      '@crewlatch/core':
+        specifier: workspace:*
+        version: link:../core
+      '@crewlatch/local':
+        specifier: workspace:*
+        version: link:../local
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
 
   packages/relay-cloudflare:
     dependencies:

@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+// The crewlatch command: reads its arguments and runs one subcommand.
+import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
+import { type DoctorDeps, doctor } from "./doctor/doctor.js";
+import { Fail, type Io, Usage } from "./io.js";
+import { invite, join_, relayDev, roomCreate } from "./rooms.js";
+
+declare const __CREWLATCH_VERSION__: string | undefined;
+
+const HELP = `crewlatch: several people's Claude Code agents in one repository
+
+  crewlatch room create --relay <address> --name <your name>
+      Make a room for this repo. Also: --label <this machine's label>,
+      --branch <integration branch>, --policy open|auto-lease|strict,
+      --shared <path or dir/**> (repeatable), --replace
+  crewlatch invite [--uses <n>] [--hours <n>] [--admin]
+      Make an invite code. Admins only.
+  crewlatch join <invite code> --name <your name> [--label <label>] [--replace]
+      Join the room this repo's .crewlatch.json names.
+  crewlatch doctor [--probe] [--list-hook | --no-list-hook]
+      Check that edits are really being protected. --probe tests Claude Code
+      again even if this version is known to work.
+  crewlatch relay dev [--port <n>]
+      Run a relay on this machine, for trying things out.
+
+Exit codes: 0 done; 1 it failed; 2 doctor couldn't check everything; 64 usage.`;
+
+const parse = <T extends ParseArgsOptionsConfig>(args: string[], options: T) => {
+  try {
+    return parseArgs({ args, options, allowPositionals: true, allowNegative: true });
+  } catch (e) {
+    const m = (e as Error).message.split(/[.\n]/)[0] ?? "";
+    throw new Usage(m === "" ? "those arguments don't fit" : m.toLowerCase());
+  }
+};
+
+const number = (s: string | undefined, name: string, max: number): number | undefined => {
+  if (s === undefined) return undefined;
+  const n = Number(s);
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    throw new Usage(`--${name} must be a whole number from 1 to ${max}`);
+  }
+  return n;
+};
+const none = (positionals: string[]): void => {
+  if (positionals.length > 0) throw new Usage(`unexpected: ${positionals[0]?.slice(0, 40)}`);
+};
+
+const dispatch = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<number> => {
+  const [a, b] = argv;
+  if (a === undefined || a === "help" || a === "--help" || a === "-h" || argv.includes("--help")) {
+    io.out(HELP);
+    return a === undefined ? 64 : 0;
+  }
+  if (a === "--version" || a === "-v") {
+    io.out(typeof __CREWLATCH_VERSION__ === "string" ? __CREWLATCH_VERSION__ : "dev");
+    return 0;
+  }
+  const text = { type: "string" } as const;
+  const flag = { type: "boolean" } as const;
+  if (a === "room" && b === "create") {
+    const { values: v, positionals } = parse(argv.slice(2), {
+      relay: text,
+      name: text,
+      label: text,
+      branch: text,
+      policy: text,
+      shared: { type: "string", multiple: true },
+      replace: flag,
+    });
+    none(positionals);
+    await roomCreate(io, {
+      relay: v.relay,
+      name: v.name,
+      label: v.label,
+      branch: v.branch,
+      policy: v.policy,
+      shared: v.shared ?? [],
+      replace: v.replace === true,
+    });
+    return 0;
+  }
+  if (a === "invite") {
+    const { values: v, positionals } = parse(argv.slice(1), {
+      uses: text,
+      hours: text,
+      admin: flag,
+    });
+    none(positionals);
+    const o = { uses: number(v.uses, "uses", 100), hours: number(v.hours, "hours", 168) };
+    await invite(io, { ...o, admin: v.admin === true });
+    return 0;
+  }
+  if (a === "join") {
+    const { values: v, positionals } = parse(argv.slice(1), {
+      name: text,
+      label: text,
+      replace: flag,
+    });
+    none(positionals.slice(1));
+    await join_(io, {
+      invite: positionals[0],
+      name: v.name,
+      label: v.label,
+      replace: v.replace === true,
+    });
+    return 0;
+  }
+  if (a === "doctor") {
+    const { values: v, positionals } = parse(argv.slice(1), { probe: flag, "list-hook": flag });
+    none(positionals);
+    return doctor(io, { probe: v.probe === true, listHook: v["list-hook"] }, deps);
+  }
+  if (a === "relay" && b === "dev") {
+    const { values: v, positionals } = parse(argv.slice(2), { port: text });
+    none(positionals);
+    return relayDev(io, number(v.port, "port", 65_535));
+  }
+  throw new Usage(`there's no command "${argv.slice(0, 2).join(" ").slice(0, 40)}"`);
+};
+
+export const run = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<number> => {
+  try {
+    return await dispatch(argv, io, deps);
+  } catch (e) {
+    if (e instanceof Fail) {
+      io.err(`crewlatch: ${e.message}`);
+      if (e instanceof Usage) io.err("See: crewlatch --help");
+      return e instanceof Usage ? 64 : 1;
+    }
+    // Never a stack trace: it would hold paths, and perhaps more.
+    io.err(`crewlatch: something went wrong (${(e as Error)?.name ?? "error"})`);
+    return 1;
+  }
+};

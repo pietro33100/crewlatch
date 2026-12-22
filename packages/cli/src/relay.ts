@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: Apache-2.0
+// Talking to a relay from the command line: the two HTTP routes, and a short
+// WebSocket connection as a member (no agent), for admin commands and doctor.
+import { homedir } from "node:os";
+import { CrewlatchJsonSchema, IdSchema, type RoomState } from "@crewlatch/core";
+import { z } from "zod";
+import { asRoomState } from "../../local/src/cache.js";
+import { RelayClient, type Reply, type StopReason } from "../../local/src/client/client.js";
+import { clean } from "../../local/src/render.js";
+import type { Credentials } from "../../local/src/repo.js";
+import { makeScrubber } from "../../local/src/scrub.js";
+import { Fail, type Io } from "./io.js";
+
+const HTTP_MS = 15_000;
+
+/** Accepts what people paste (https://…, a bare host) and returns the wss:// form, checked. */
+export const relayUrl = (typed: string): string => {
+  let s = typed.trim().replace(/\/+$/, "");
+  if (!/^[a-z]+:\/\//i.test(s)) {
+    s = `${/^(localhost|127\.0\.0\.1)(:|$)/.test(s) ? "ws" : "wss"}://${s}`;
+  }
+  s = s.replace(/^http/i, "ws");
+  const r = CrewlatchJsonSchema.shape.relay.safeParse(s);
+  if (!r.success) {
+    throw new Fail(
+      "that relay address won't do: it must be wss://<host>, or ws://127.0.0.1:<port> for a relay on this machine",
+    );
+  }
+  return r.data;
+};
+
+export const isLoopback = (relay: string): boolean =>
+  /^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])/.test(relay);
+
+const ErrorBody = z.object({ code: z.string(), message: z.string() });
+export const InviteSchema = z.object({
+  code: z.string().min(1).max(64),
+  expires_at: z.number(),
+  uses: z.number(),
+});
+const Created = z.object({
+  room_id: IdSchema,
+  member_id: IdSchema,
+  token: z.string().min(1).max(200),
+  invite: InviteSchema,
+});
+const Joined = z.object({
+  room_id: IdSchema,
+  member_id: IdSchema,
+  role: z.enum(["admin", "member"]),
+  token: z.string().min(1).max(200),
+});
+
+const post = async <S extends z.ZodType>(
+  io: Io,
+  relay: string,
+  path: string,
+  body: unknown,
+  schema: S,
+  secret?: string,
+): Promise<z.output<S>> => {
+  let status: number;
+  let answer: unknown;
+  try {
+    const res = await io.fetch(`${relay.replace(/^ws/, "http")}${path}`, {
+      method: "POST",
+      redirect: "error", // a secret goes to the address the person named, or nowhere
+      signal: AbortSignal.timeout(HTTP_MS),
+      headers: {
+        "Content-Type": "application/json",
+        ...(secret === undefined ? {} : { Authorization: `Bearer ${secret}` }),
+      },
+      body: JSON.stringify(body),
+    });
+    status = res.status;
+    answer = await res.json().catch(() => null);
+  } catch {
+    throw new Fail(`can't reach the relay at ${relay}`);
+  }
+  const ok = schema.safeParse(answer);
+  if (status < 300 && ok.success) return ok.data;
+  const e = ErrorBody.safeParse(answer);
+  throw new Fail(
+    e.success
+      ? `the relay refused: ${clean(e.data.message, 200)}`
+      : `the relay at ${relay} gave an answer that isn't Crewlatch's (HTTP ${status})`,
+  );
+};
+
+export const createRoom = (
+  io: Io,
+  relay: string,
+  secret: string,
+  adminName: string,
+  settings: Record<string, unknown>,
+): Promise<z.output<typeof Created>> =>
+  post(io, relay, "/v1/rooms", { admin_name: adminName, settings }, Created, secret);
+
+export const joinRoom = (
+  io: Io,
+  relay: string,
+  room: string,
+  invite: string,
+  name: string,
+): Promise<z.output<typeof Joined>> =>
+  post(io, relay, `/v1/rooms/${room}/join`, { invite, name }, Joined);
+
+export interface Member {
+  cmd(type: string, payload: unknown): Promise<Reply>;
+  state: RoomState | null;
+}
+export type Connected<T> = { ok: true; value: T } | { ok: false; why: "unreachable" | StopReason };
+
+/** Connects as this machine's member, runs `use`, and hangs up. */
+export const asMember = async <T>(
+  io: Io,
+  creds: Credentials,
+  root: string,
+  use: (m: Member) => Promise<T>,
+  waitMs = 8_000,
+): Promise<Connected<T>> => {
+  let state: RoomState | null = null;
+  let settle: (why: "online" | StopReason) => void = () => {};
+  const first = new Promise<"online" | StopReason>((resolve) => {
+    settle = resolve;
+  });
+  const client = new RelayClient({
+    relayUrl: creds.relay_url,
+    room: creds.room,
+    token: creds.token,
+    handlers: {
+      onWelcome: (w) => {
+        if (w.mode === "snapshot") state = asRoomState(w.snapshot);
+      },
+      onEvents: () => {},
+      onStatus: (s) => {
+        if (s.kind === "online") settle("online");
+        else if (s.kind === "stopped") settle(s.reason);
+      },
+    },
+    scrub: makeScrubber({ home: homedir(), root, token: creds.token }),
+    ...(io.open === undefined ? {} : { open: io.open }),
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"unreachable">((resolve) => {
+    timer = setTimeout(() => resolve("unreachable"), waitMs);
+  });
+  client.start();
+  try {
+    const got = await Promise.race([first, late]);
+    if (got !== "online") return { ok: false, why: got };
+    return { ok: true, value: await use({ cmd: (t, p) => client.cmd(t, p), state }) };
+  } finally {
+    clearTimeout(timer);
+    client.stop();
+  }
+};

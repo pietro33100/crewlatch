@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "paths": { "@crewlatch/core": ["../core/src/index.ts"] }
+  },
+  "include": ["src", "scripts", "test", "*.config.ts"]
+}
