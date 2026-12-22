@@ -97,6 +97,8 @@ export interface Message {
   /** null for messages the room itself sends. */
   from: { member_id: string; agent_id: string | null } | null;
   to: string;
+  /** Whom a `task:` or `path:` address meant when this was sent; later they may not hold it. */
+  reached: string[];
   type: MessageType;
   /** Peer text: stored and shown as data, never interpreted. */
   text: string;

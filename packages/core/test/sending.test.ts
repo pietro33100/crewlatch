@@ -3,7 +3,14 @@
 // everyone. And who a message reaches, and what the room itself announces.
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { type ExecuteResult, LIMITS, reaches, sendRefusal, threadWith } from "../src/index.js";
+import {
+  addressed,
+  type ExecuteResult,
+  LIMITS,
+  reaches,
+  sendRefusal,
+  threadWith,
+} from "../src/index.js";
 import { agentActor, MIN, memberActor, numRuns, Room, SEC, task } from "./helpers.js";
 
 const code = (r: ExecuteResult): string => (r.outcome.ok ? "ok" : r.outcome.error.code);
@@ -167,6 +174,108 @@ describe("back-and-forth between agents", () => {
       ),
       { numRuns: numRuns() },
     );
+  });
+});
+
+describe("back-and-forth, however they address each other", () => {
+  /** a1 and a2, each with a task of its own and a lease on its files. */
+  const pair = (): Room => {
+    const room = new Room();
+    room.tasks([task("t1", { touches: ["src/one/**"] }), task("t2", { touches: ["src/two/**"] })]);
+    room.okAs("a1", "claim_task", { id: "t1" });
+    room.okAs("a2", "claim_task", { id: "t2" });
+    return room;
+  };
+  const ways = (room: Room, them: "a1" | "a2"): string[] => {
+    const [task_, dir] = them === "a1" ? ["t1", "one"] : ["t2", "two"];
+    const member = room.state.agents[them]?.member_id;
+    return [
+      `agent:${nameOf(room, them)}`,
+      `member:${member}`,
+      `task:${task_}`,
+      `path:src/${dir}/x.ts`,
+    ];
+  };
+
+  it("keeps them in one thread, and counts to 6", () => {
+    for (const way of [0, 1, 2, 3]) {
+      const room = pair();
+      const got = Array.from({ length: 8 }, (_, i) => {
+        room.advance(15 * SEC);
+        const [me, them] = i % 2 === 0 ? (["a1", "a2"] as const) : (["a2", "a1"] as const);
+        return say(room, me, them, { to: ways(room, them)[way] as string });
+      });
+      expect(got, `way ${way}`).toEqual([...Array(6).fill("ok"), "rate_limited", "rate_limited"]);
+      expect(new Set(room.state.messages.map((m) => m.thread)).size).toBe(1);
+    }
+  });
+
+  it("stops them for any mix of addresses and pauses (property)", async () => {
+    const step = fc.record({
+      gap: fc.nat({ max: 5 * MIN }),
+      who: fc.boolean(),
+      way: fc.nat({ max: 3 }),
+    });
+    await fc.assert(
+      fc.property(fc.array(step, { minLength: 20, maxLength: 60 }), (steps) => {
+        const room = pair();
+        for (const { gap, who, way } of steps) {
+          room.advance(gap);
+          const [me, them] = who ? (["a1", "a2"] as const) : (["a2", "a1"] as const);
+          say(room, me, them, { to: ways(room, them)[way] as string });
+        }
+        // A path nobody leases any more reaches no one, so it can't keep anyone busy.
+        const heard = room.state.messages.filter(
+          (m) => !m.to.startsWith("path:") || m.reached.length > 0,
+        );
+        for (const m of heard) {
+          const recent = heard.filter((x) => x.at <= m.at && x.at > m.at - LIMITS.threadQuietMs);
+          expect(recent.length).toBeLessThanOrEqual(LIMITS.exchanges);
+        }
+      }),
+      { numRuns: numRuns(100) },
+    );
+  });
+
+  it("doesn't take a message to everyone for a conversation", () => {
+    const room = new Room();
+    expect(say(room, "a1", "a2", { to: "all" })).toBe("ok");
+    expect(say(room, "a1", "a2")).toBe("ok");
+    expect(new Set(room.state.messages.map((m) => m.thread)).size).toBe(2);
+  });
+
+  it("lets an agent answer a person, by name, in a thread of their own", () => {
+    const room = pair();
+    for (let i = 0; i < 6; i++) {
+      room.advance(15 * SEC);
+      say(room, i % 2 === 0 ? "a1" : "a2", i % 2 === 0 ? "a2" : "a1");
+    }
+    room.advance(MIN);
+    const theirs = room.state.agents.a2?.member_id as string;
+    expect(say(room, "a1", "a2", { to: `member:${theirs}` })).toBe("rate_limited");
+    room.ok(memberActor(theirs), "send", {
+      to: `agent:${nameOf(room, "a1")}`,
+      type: "question",
+      text: "how is it going?",
+    });
+    expect(say(room, "a1", "a2", { to: `member:${theirs}` })).toBe("ok");
+  });
+});
+
+describe("whom a message was meant for", () => {
+  it("is settled when it is sent, not when it is read", () => {
+    const room = new Room();
+    room.tasks([task("t1", { touches: ["src/a.ts"] })]);
+    room.okAs("a1", "claim_task", { id: "t1" });
+    for (const to of ["path:src/a.ts", "task:t1"]) {
+      expect(say(room, "a2", "a1", { to })).toBe("ok");
+    }
+    room.okAs("a1", "task_update", { id: "t1", action: "release" });
+    room.okAs("a4", "claim_task", { id: "t1" });
+    for (const m of room.state.messages.filter((x) => x.from !== null)) {
+      expect(m.reached).toEqual(["a1"]);
+      expect(["a1", "a2", "a3", "a4"].filter((id) => addressed(room.state, m, id))).toEqual(["a1"]);
+    }
   });
 });
 

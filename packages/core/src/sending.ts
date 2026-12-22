@@ -31,10 +31,26 @@ export const reaches = (s: RoomState, to: string, agentId: string, at: number): 
   }
 };
 
+const byHolding = (to: string): boolean => to.startsWith("task:") || to.startsWith("path:");
+
+/** The agents a `task:` or `path:` address means right now, but for the sender. */
+export const holdersOf = (s: RoomState, to: string, sender: string | null, at: number): string[] =>
+  byHolding(to)
+    ? Object.keys(s.agents).filter((id) => id !== sender && reaches(s, to, id, at))
+    : [];
+
 /**
- * The thread `agentId` and the agent in `to` are already in, unless it has gone
- * quiet. New messages between two agents continue it, so a conversation can't
- * outrun its limit by starting over.
+ * Whether `m` was addressed to this agent. For a task or a path, what counts is
+ * who held it when the message was sent: they were promised to see it, and
+ * whoever holds it now had no part in it.
+ */
+export const addressed = (s: RoomState, m: Message, agentId: string): boolean =>
+  byHolding(m.to) ? m.reached.includes(agentId) : reaches(s, m.to, agentId, m.at);
+
+/**
+ * The thread `agentId` is in with those it writes to, unless it has gone quiet.
+ * New messages continue it, whichever way the two sides address each other, so
+ * a conversation can't outrun its limit by starting over.
  */
 export const threadWith = (
   s: RoomState,
@@ -42,15 +58,20 @@ export const threadWith = (
   to: string,
   at: number,
 ): number | null => {
-  const me = own(s.agents, agentId);
-  const other = Object.values(s.agents).find((a) => to === `agent:${a.name}`);
-  if (me === undefined || other === undefined) return null;
-  const since = effectiveNow(s, at) - LIMITS.threadQuietMs;
+  if (to === "all") return null;
+  const now = effectiveNow(s, at);
+  const them = Object.values(s.agents).filter((a) => a.id !== agentId && reaches(s, to, a.id, now));
+  const agents = new Set(them.map((a) => a.id));
+  const people = new Set(them.map((a) => a.member_id));
+  const theirs = (m: Message): boolean =>
+    m.from !== null &&
+    (m.from.agent_id === null ? people.has(m.from.member_id) : agents.has(m.from.agent_id));
   const last = s.messages.findLast(
     (m) =>
-      m.at > since &&
-      ((m.from?.agent_id === agentId && m.to === to) ||
-        (m.from?.agent_id === other.id && m.to === `agent:${me.name}`)),
+      m.at > now - LIMITS.threadQuietMs &&
+      m.to !== "all" &&
+      ((m.from?.agent_id === agentId && them.some((a) => addressed(s, m, a.id))) ||
+        (theirs(m) && addressed(s, m, agentId))),
   );
   return last?.thread ?? null;
 };

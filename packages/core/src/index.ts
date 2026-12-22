@@ -90,7 +90,14 @@ export {
   type TaskSpecInput,
   TaskSpecSchema,
 } from "./schemas.js";
-export { reaches, type SendQuery, sendRefusal, threadWith } from "./sending.js";
+export {
+  addressed,
+  holdersOf,
+  reaches,
+  type SendQuery,
+  sendRefusal,
+  threadWith,
+} from "./sending.js";
 export { SCHEMA, SCHEMA_VERSION, SNAPSHOT_PART_UNITS, SQL, splitText } from "./sql.js";
 export {
   type Agent,

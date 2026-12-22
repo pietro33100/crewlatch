@@ -3,7 +3,7 @@
 import { type Caller, callerMember } from "../authz.js";
 import { fail } from "../errors.js";
 import type { Payload, Recipient } from "../schemas.js";
-import { sendRefusal, threadWith } from "../sending.js";
+import { holdersOf, sendRefusal, threadWith } from "../sending.js";
 import { type MessageType, own, type Priority, type Refs } from "../state.js";
 import type { Tx } from "../tx.js";
 
@@ -31,7 +31,7 @@ export const send = (tx: Tx, p: Payload<"send">, c: Caller) => {
   const member = callerMember(c);
   const to = recipient(tx, p.to);
   const agent_id = c.agent?.id ?? null;
-  // Without a reply_to, two agents stay in the thread they are in.
+  // Without a reply_to, agents stay in the thread they are in with each other.
   let thread = agent_id === null ? null : threadWith(tx.s, agent_id, to, tx.now);
   let reply_to: number | null = null;
   if (p.reply_to !== undefined) {
@@ -62,6 +62,7 @@ export const send = (tx: Tx, p: Payload<"send">, c: Caller) => {
       at: tx.now,
       from: { member_id: member.id, agent_id },
       to,
+      reached: holdersOf(tx.s, to, agent_id, tx.now),
       type: p.type,
       text: p.text,
       refs: p.refs ?? { tasks: [], paths: [], contracts: [] },
@@ -90,6 +91,7 @@ export const sendSystem = (
       at: tx.now,
       from: null,
       to,
+      reached: [],
       type,
       text,
       refs,
