@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // What the command writes in a repo, and who may read it.
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -8,9 +9,11 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   type Credentials,
@@ -31,53 +34,57 @@ export const git = (cwd: string, ...args: string[]): string | null => {
 const system32 = (exe: string): string =>
   join(process.env.SystemRoot ?? "C:\\Windows", "System32", exe);
 const runTool = (exe: string, args: string[]): string | null => {
-  // latin1 keeps every byte, whatever code page the tool prints in.
-  const r = spawnSync(system32(exe), args, { encoding: "latin1", windowsHide: true });
+  const r = spawnSync(system32(exe), args, { encoding: "utf8", windowsHide: true });
   return r.status === 0 ? r.stdout : null;
 };
 
-export interface WindowsUser {
-  /** `host\user`, as `icacls` names them too. */
-  name: string;
-  sid: string;
-}
-/** Reads `whoami /user /fo csv /nh`. */
-export const parseWhoami = (csv: string): WindowsUser | null => {
-  const m = /^"([^"]+)","(S-1-[\d-]+)"/.exec(csv.trim());
-  return m === null ? null : { name: m[1] ?? "", sid: m[2] ?? "" };
-};
-/** Asked of Windows: USERNAME can be missing, or name someone else. */
-const windowsUser = (): WindowsUser | null =>
-  parseWhoami(runTool("whoami.exe", ["/user", "/fo", "csv", "/nh"]) ?? "");
+/** Reads the account id from `whoami /user /fo csv /nh`: a name can be missing, or translated. */
+export const parseSid = (csv: string): string | null =>
+  /^"[^"]+","(S-1-[\d-]+)"/.exec(csv.trim())?.[1] ?? null;
+const windowsSid = (): string | null =>
+  parseSid(runTool("whoami.exe", ["/user", "/fo", "csv", "/nh"]) ?? "");
 
-/** Whether what `icacls <path>` printed gives access to `user` alone. Null if it can't be told. */
-export const onlyFor = (acl: string, path: string, user: WindowsUser): boolean | null => {
-  // One "<who>:(<rights>)" per entry, the first after the path itself.
-  const who = acl
-    .replace(path, "")
-    .split(/\r?\n/)
-    .flatMap((l) => /^\s*(.+?):\(/.exec(l)?.[1]?.toLowerCase() ?? []);
-  if (who.length === 0) return null;
-  const me = user.name.toLowerCase();
-  if (who.every((w) => w === me)) return true;
-  // The two tools may write an accent or its capital differently: that's no proof of a leak.
-  const plain = /^[\x20-\x7e]+$/;
-  return plain.test(me) || who.some((w) => w !== me && plain.test(w)) ? false : null;
+/** The system, the Administrators group and the built-in Administrator: root, in other words. */
+const ROOT = ["SY", "BA", "LA", "S-1-5-18", "S-1-5-32-544"];
+/**
+ * Whether an access list, as Windows writes it down (SDDL), lets in nobody but
+ * `sid` and those who can read any file anyway. Null if it can't be told.
+ */
+export const onlyFor = (sddl: string, sid: string): boolean | null => {
+  const list = /D:([^\r\n]*)/.exec(sddl)?.[1];
+  if (list === undefined) return null;
+  // (type;flags;rights;object;inherited object;who). Types with an A allow, D denies.
+  const entries = [...list.matchAll(/\(([A-Z]+);[^;]*;[^;]*;[^;]*;[^;]*;([^;)]+)/g)];
+  const who = entries.flatMap(([, type, w]) => (type?.includes("A") === true && w ? [w] : []));
+  if (list.includes("NO_ACCESS_CONTROL")) return false; // no list at all: open to everyone
+  return who.length === 0 ? null : who.every((w) => w === sid || ROOT.includes(w));
+};
+/** The access list of a file. `icacls` can only save it to another file. */
+export const windowsAcl = (path: string): string | null => {
+  const out = join(tmpdir(), `crewlatch-acl-${randomBytes(6).toString("hex")}`);
+  try {
+    if (runTool("icacls.exe", [path, "/save", out]) === null) return null;
+    return readFileSync(out, "utf16le");
+  } catch {
+    return null;
+  } finally {
+    rmSync(out, { force: true });
+  }
 };
 
 /**
  * Mode 0600 means nothing on Windows, so there the folder gets an access list
- * with only this user, before the token is written into it. If that can't be
+ * without other people, before the token is written into it. If that can't be
  * done, no token is written.
  */
 export const saveCredentials = (io: Io, repo: RepoRoot, creds: Credentials): void => {
   if (io.platform === "win32") {
     const dir = dirname(credentialsPath(repo.commonDir));
     mkdirSync(dir, { recursive: true });
-    const user = windowsUser();
-    const grant = `*${user?.sid}:(OI)(CI)F`;
+    const sid = windowsSid();
+    const grant = `*${sid}:(OI)(CI)F`;
     if (
-      user === null ||
+      sid === null ||
       runTool("icacls.exe", [dir, "/inheritance:r", "/grant:r", grant]) === null
     ) {
       throw new Fail("couldn't make a folder only you can read, so your token wasn't saved");
@@ -86,16 +93,16 @@ export const saveCredentials = (io: Io, repo: RepoRoot, creds: Credentials): voi
   writeCredentials(repo.commonDir, creds);
 };
 
-/** Whether only this user can read the credentials. Null if it can't be told. */
+/** Whether only this user, and root, can read the credentials. Null if it can't be told. */
 export const credentialsArePrivate = (io: Io, repo: RepoRoot): boolean | null => {
   const path = credentialsPath(repo.commonDir);
   if (io.platform !== "win32") {
     const st = statSync(path, { throwIfNoEntry: false });
     return st === undefined ? null : (st.mode & 0o077) === 0;
   }
-  const user = windowsUser();
-  const acl = runTool("icacls.exe", [path]);
-  return user === null || acl === null ? null : onlyFor(acl, path, user);
+  const sid = windowsSid();
+  const acl = windowsAcl(path);
+  return sid === null || acl === null ? null : onlyFor(acl, sid);
 };
 
 export const TOOLS_RULE = "mcp__plugin_crewlatch_crewlatch__*";

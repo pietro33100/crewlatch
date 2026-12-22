@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Credentials, findRepo } from "../../local/src/repo.js";
-import { credentialsArePrivate, onlyFor, parseWhoami, TOOLS_RULE } from "../src/files.js";
+import { credentialsArePrivate, onlyFor, parseSid, TOOLS_RULE, windowsAcl } from "../src/files.js";
 import { asMember, relayUrl } from "../src/relay.js";
 import { Bench, git, RELAY } from "./support/bench.js";
 
@@ -222,31 +222,44 @@ describe("who can read the credentials", () => {
     if (repo === null) throw new Error("no repo");
     b.env = {}; // whatever the environment says, or doesn't
     const file = join(b.repo, ".git", "crewlatch", "credentials.json");
-    const seen = (cmd: string): string => execSync(cmd, { encoding: "utf8" });
     const why =
       process.platform === "win32"
-        ? ["whoami /user /fo csv /nh", `icacls "${dirname(file)}"`, `icacls "${file}"`]
-            .map((c) => JSON.stringify(seen(`%SystemRoot%\\System32\\${c}`)))
-            .join("\n")
-        : seen(`ls -l "${file}"`);
+        ? JSON.stringify([
+            execSync("%SystemRoot%\\System32\\whoami /user", { encoding: "utf8" }),
+            windowsAcl(dirname(file)),
+            windowsAcl(file),
+          ])
+        : execSync(`ls -l "${file}"`, { encoding: "utf8" });
     expect(credentialsArePrivate(b.io(), repo), why).toBe(true);
   });
 
-  it("reads what Windows' own tools print", () => {
-    const ada = parseWhoami('"pc-1\\ada","S-1-5-21-1-2-3-1001"\r\n');
-    expect(ada).toEqual({ name: "pc-1\\ada", sid: "S-1-5-21-1-2-3-1001" });
-    expect(parseWhoami("ERROR: Access is denied.")).toBeNull();
-    if (ada === null) return;
-    const path = "C:\\a b\\credentials.json";
-    const acl = (...who: string[]): string =>
-      `${path} ${who.map((x) => `${x}:(I)(F)`).join(`\r\n${" ".repeat(path.length + 1)}`)}\r\n\r\nSuccessfully processed 1 files; Failed processing 0 files\r\n`;
-    expect(onlyFor(acl("PC-1\\Ada"), path, ada)).toBe(true);
-    expect(onlyFor(acl("PC-1\\Ada", "BUILTIN\\Users"), path, ada)).toBe(false);
-    expect(onlyFor(acl("PC-1\\Bo"), path, ada)).toBe(false);
-    expect(onlyFor("", path, ada)).toBeNull();
-    const zoe = { name: "pc-1\\zo\x89", sid: "S-1-5-21-1-2-3-1002" };
-    expect(onlyFor(acl("PC-1\\Zo\xd3"), path, zoe)).toBeNull(); // an accent, printed two ways
-    expect(onlyFor(acl("PC-1\\Zo\xd3", "Everyone"), path, zoe)).toBe(false);
+  it.runIf(process.platform === "win32")("notices when someone else can read them", async () => {
+    expect(await b.create()).toBe(0);
+    const repo = findRepo(b.repo);
+    if (repo === null) throw new Error("no repo");
+    const file = join(b.repo, ".git", "crewlatch", "credentials.json");
+    // S-1-1-0 is Everyone, whatever this Windows calls it.
+    execSync(`%SystemRoot%\\System32\\icacls "${file}" /grant *S-1-1-0:R`);
+    expect(credentialsArePrivate(b.io(), repo), windowsAcl(file) ?? "").toBe(false);
+  });
+
+  it("reads what Windows writes down about access", () => {
+    const me = "S-1-5-21-1-2-3-1001";
+    expect(parseSid(`"pc-1\\ada","${me}"\r\n`)).toBe(me);
+    expect(parseSid("ERROR: Access is denied.")).toBeNull();
+    const acl = (...entries: string[]): boolean | null =>
+      onlyFor(`credentials.json\r\nD:AI${entries.map((e) => `(${e})`).join("")}\r\n`, me);
+    const mine = `A;ID;FA;;;${me}`;
+    expect(acl(mine)).toBe(true);
+    expect(acl("A;ID;FA;;;SY", "A;ID;FA;;;BA", mine)).toBe(true); // as in Windows' own user folders
+    expect(acl(mine, "D;;FA;;;WD")).toBe(true); // keeps everyone out
+    expect(acl(mine, "A;ID;0x1200a9;;;BU")).toBe(false); // Users
+    expect(acl(mine, "A;;FR;;;WD")).toBe(false); // Everyone
+    expect(acl(mine, "A;;FR;;;S-1-5-21-1-2-3-1002")).toBe(false);
+    expect(acl(mine, "XA;;FR;;;WD;(Member_of {SID(BA)})")).toBe(false);
+    expect(onlyFor("credentials.json\r\nD:NO_ACCESS_CONTROL\r\n", me)).toBe(false);
+    expect(acl()).toBeNull();
+    expect(onlyFor("", me)).toBeNull();
   });
 });
 

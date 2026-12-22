@@ -44,7 +44,7 @@ For a version it doesn't know, doctor runs the probe itself; it is the contract 
 - **A lease is released whole.** `lease release` with some of a lease's patterns is refused, and says which go together. Core has no partial release, and dropping the rest silently would open files the agent still relies on.
 - **The push guard reads shell syntax**, and is tested against a real bash with a stand-in git. Splitting on `;` and `|`, as DESIGN §8 had it, missed `$(git push …)`, `sh -c`, redirections and `cd`. It is still not a sandbox: variables, aliases and scripts are Phase 6's pre-push guard's job.
 - **`room create` prints the steps that put `.crewlatch.json` on the integration branch**, and refuses if that branch already has a room. The file has to be on a branch teammates pull, or their sessions start without Crewlatch and don't say so.
-- **On Windows the credentials folder is granted to the user's SID**, as `whoami` gives it, and doctor compares names from the same source. `USERNAME` can be missing or differ. If the folder can't be made private, no token is saved.
+- **On Windows the credentials folder is granted to the user's SID**, as `whoami` gives it. Doctor compares account ids too, because names can be missing, differ or be translated. `SYSTEM` and `Administrators` may stay on the list: like root, they can read any file. If the folder can't be made private, no token is saved.
 - **Command ids are uuid v4**, because idempotency is per member and a member's agents share a token.
 - **The client gives up for good** on close codes 4401, 4403 and 4409. Otherwise two processes on one agent would replace each other forever.
 - **Tools say `low`, `normal`, `high` or `urgent`**, not the spec's 0–3, which reads backwards next to the usual P0–P3.
