@@ -32,6 +32,8 @@ const MAX_DEPTH = 40;
 /** What one level of `sh -c`, eval or backticks counts for: each means reading its text again. */
 const REREAD = 8;
 const HEREDOC = /^<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([\w.-]+))/;
+/** The rest of a word that means nothing to the shell, read in one go. A # inside a word is text. */
+const PLAIN = /[^\\'"<>&\n();|`{}$ \t\r]*/y;
 const REDIRECT = /^(?:&>>?|<<<|<>|[<>]&|>>|>\||[<>])/;
 
 /** Splits a command line into simple commands, in the order the shell would run them. */
@@ -153,8 +155,10 @@ export const splitCommands = (line: string, depth = 0): Step[] => {
         endWord();
         i += 1;
       } else {
-        add(c);
-        i += 1;
+        PLAIN.lastIndex = i + 1;
+        const rest = PLAIN.exec(line)?.[0] ?? "";
+        add(c + rest);
+        i += 1 + rest.length;
       }
     }
     endCommand();
@@ -203,11 +207,11 @@ export const unwrap = (words: string[]): string[] => {
   let i = 0;
   while (i < words.length) {
     const w = words[i] as string;
-    if (/^[A-Za-z_]\w*\+?=/.test(w) || KEYWORDS.has(w)) {
+    if ((w.includes("=") && /^[A-Za-z_]\w*\+?=/.test(w)) || KEYWORDS.has(w)) {
       i += 1;
       continue;
     }
-    const name = w.replace(/^.*\//, "");
+    const name = w.includes("/") ? w.replace(/^.*\//, "") : w;
     const withValue = WRAPPERS.get(name);
     if (withValue === undefined) break;
     i += 1;
@@ -217,18 +221,31 @@ export const unwrap = (words: string[]): string[] => {
     }
     if (name === "timeout" || name === "gtimeout") i += 1; // how long
   }
-  return words.slice(i);
+  return i === 0 ? words : words.slice(i);
 };
+
+/**
+ * The program a word names, without its folder and `.exe`. Every command in a
+ * line is asked this several times, so it takes no regular expression.
+ */
+const program = (word = ""): string => {
+  const at = Math.max(word.lastIndexOf("/"), word.lastIndexOf("\\"));
+  const name = (at < 0 ? word : word.slice(at + 1)).toLowerCase();
+  return name.endsWith(".exe") ? name.slice(0, -4) : name;
+};
+const SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
+const WINDOWS_SHELLS: ReadonlySet<string> = new Set(["pwsh", "powershell", "cmd"]);
 
 /** The command line that `sh -c '…'` or `eval …` would run in turn, or null. */
 const shellLine = (words: string[]): string | null => {
   if (words[0] === "eval") return words.slice(1).join(" ");
+  const name = program(words[0]);
   // On Windows. Both take the rest of the line as the command.
-  if (/^(?:.*[/\\])?(?:pwsh|powershell|cmd)(?:\.exe)?$/i.test(words[0] ?? "")) {
+  if (WINDOWS_SHELLS.has(name)) {
     const at = words.findIndex((w) => /^(?:-c|-command|\/c)$/i.test(w));
     return at < 0 ? null : words.slice(at + 1).join(" ");
   }
-  if (!/^(?:.*\/)?(?:ba|z|da|k)?sh$/.test(words[0] ?? "")) return null;
+  if (!SHELLS.has(name)) return null;
   const c = words.findIndex((w) => /^-[a-z]*c$/.test(w));
   return c < 0 ? null : (words[c + 1] ?? null);
 };
@@ -254,7 +271,7 @@ const GIT_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
 
 /** The git subcommand and its arguments, or null if these words don't run git. */
 const parseGit = (words: string[]): { dirs: string[]; sub: string; args: string[] } | null => {
-  if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(words[0] ?? "")) return null;
+  if (program(words[0]) !== "git") return null;
   let i = 1;
   const dirs: string[] = [];
   while (i < words.length && (words[i] as string).startsWith("-")) {

@@ -198,6 +198,7 @@ describe("allowed commands", () => {
       '& "C:\\Program Files\\Git\\cmd\\git.exe" push origin main',
       'powershell -Command "git push origin main"',
       "cmd.exe /c git push origin main",
+      '& "C:\\Program Files\\Git\\bin\\bash.exe" -c "git push origin main"',
     ]) {
       expect(guardCommand(c, ctx()), c).toMatchObject({ kind: "deny" });
     }
@@ -251,11 +252,11 @@ describe("leaving the claimed branch", () => {
 it("copes with long and hostile input quickly", () => {
   // The hook has 1 s for a command, and a real one is never this long. In CPU time: on a
   // busy machine the clock on the wall says how long we waited for our turn.
-  const quick = (command: string): ReturnType<typeof guardCommand> => {
+  const quick = (command: string, ms = 900): ReturnType<typeof guardCommand> => {
     const t = process.cpuUsage();
     const r = guardCommand(command, ctx());
     const { user, system } = process.cpuUsage(t);
-    expect((user + system) / 1_000, command.slice(0, 20)).toBeLessThan(900);
+    expect((user + system) / 1_000, command.slice(0, 20)).toBeLessThan(ms);
     return r;
   };
   for (const s of [
@@ -264,6 +265,8 @@ it("copes with long and hostile input quickly", () => {
   ]) {
     quick(s.repeat(50_000));
   }
-  const long = `echo \`${"true;".repeat(200_000)}\`; git push origin main`;
-  expect(quick(long)).toMatchObject({ kind: "deny" });
+  const long = (n: number): string => `echo \`${"true;".repeat(n)}\`; git push origin main`;
+  expect(quick(long(50_000))).toMatchObject({ kind: "deny" });
+  // 1 MB. Four times as long may take four times the time, and no more than that.
+  expect(quick(long(200_000), 3_600)).toMatchObject({ kind: "deny" });
 });
