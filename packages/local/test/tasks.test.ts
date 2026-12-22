@@ -205,6 +205,7 @@ describe("going on to the next task", () => {
     await w.hub.settle();
     expect(await stop(a)).toBe(nudgeLine("t1", "t2"));
     // The same session, resumed in a new process: t1 is old news there.
+    a.agent.close(); // which saves the room, but without its tasks
     const again = await w.online("s-a");
     expect(again.agent.agentId).toBe(mine);
     expect(await stop(again)).toBeNull();

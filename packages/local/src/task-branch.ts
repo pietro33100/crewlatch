@@ -124,9 +124,9 @@ export const prepareBranch = async (repo: RepoRoot, ask: BranchAsk): Promise<Tas
   const base = shared ?? local;
   // Work that was pushed for this task, unless it has been merged since.
   const goOn = pushed !== null && (base === null || !(await contains(base, pushed)));
-  const start = goOn ? pushed : base;
+  const start = goOn ? pushed : base; // a commit, so that the new branch tracks nothing
   if (start === null) return { kind: "failed" };
-  if ((await git("branch", "--no-track", branch, start)) === null) return { kind: "failed" };
+  if ((await git("branch", branch, start)) === null) return { kind: "failed" };
   const from = goOn ? `origin/${branch}` : shared === null ? integration : `origin/${integration}`;
   return { kind: "made", from, fresh };
 };
