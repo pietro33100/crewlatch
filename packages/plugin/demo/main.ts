@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Phase 3 demo: a local relay, one repo with two worktrees, and a Claude
+// The demo: a local relay, one repo with two worktrees, and a Claude
 // Code session in each. By default it sets the stage and says what to type.
 // With --auto it runs both sessions itself (haiku, on your login) and checks
 // what happened.
@@ -28,6 +28,7 @@ import {
 import { DataDir } from "../../local/src/data.js";
 import { findRepo, repoKey } from "../../local/src/repo.js";
 import { Client } from "../../relay-cloudflare/scripts/client.js";
+import { MARK, PID_FILE } from "./clean.js";
 
 const PLUGIN = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const RELAY_PKG = join(PLUGIN, "..", "relay-cloudflare");
@@ -87,6 +88,7 @@ const setUp = async (): Promise<string> => {
   }
   if (!up) throw new Error("the relay didn't start");
 
+  writeFileSync(join(root, PID_FILE), String(process.pid)); // for --clean
   mkdirSync(join(a, "src"), { recursive: true });
   writeFileSync(join(a, "src", "greeting.js"), 'export const greeting = "Hello";\n');
   writeFileSync(join(a, "src", "farewell.js"), 'export const farewell = "Goodbye";\n');
@@ -106,6 +108,9 @@ const setUp = async (): Promise<string> => {
   git(a, "commit", "-q", "-m", "share this repo through Crewlatch");
   git(a, "fetch", "-q", ".", "HEAD:hack/main"); // as room create says
   git(a, "worktree", "add", "-q", "-b", "b", b);
+  // So that --clean can tell this repo's plugin data from a real room's.
+  mkdirSync(demoRepo().dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(demoRepo().dir, MARK), "");
 
   const { room, token } = JSON.parse(
     readFileSync(join(a, ".git", "crewlatch", "credentials.json"), "utf8"),
@@ -164,12 +169,16 @@ Open two terminals.
    B's edit is blocked, and Claude tells you who holds the file and until when.
 3. In B:  Change the farewell in src/farewell.js to "Bye".
    Nothing holds that file: the edit goes through, and Crewlatch says nothing.
-4. Press Enter here: it kills the local processes, as if they had crashed.
-   Then in B:  Change the farewell to "Ciao".
-   The edit goes through, and when the turn ends Claude tells you that edits
-   aren't lease-checked any more, and how to reconnect (/mcp).
+4. In B:  Ask whoever holds src/greeting.js, as urgent, when they'll be done.
+   Don't touch A: it wakes up by itself and shows B's question.
+5. In A:  /crewlatch:say lunch at one
+   Type anything in B, and Claude has the message along with it.
+6. Press Enter here: it kills the local processes, as if they had crashed.
+   Within a few seconds Claude tells you that edits aren't lease-checked any
+   more, and how to reconnect (/mcp). Edits still go through.
 
-Press Ctrl-C here when you're done; the folder and the relay go away.`);
+Press Ctrl-C here when you're done; the folder and the relay go away.
+What Claude Code itself remembers of this folder stays: pnpm demo --clean`);
   process.stdin.on("data", () => {
     const running = locals();
     for (const r of running) process.kill(r.pid, "SIGKILL");
@@ -234,11 +243,11 @@ const cleanEnv = (): NodeJS.ProcessEnv =>
   );
 
 const byItself = async (claude: string): Promise<void> => {
-  const metrics = (): Array<{ event: string; ms: number; out: string; chars: number }> => {
+  const metrics = (): Array<{ at: number; event: string; ms: number; chars: number }> => {
     const p = join(demoRepo().dir, "metrics.jsonl");
     if (!existsSync(p)) return [];
     const lines = readFileSync(p, "utf8").trim().split("\n");
-    return lines.map((l) => JSON.parse(l)).filter((m) => m.ms !== undefined);
+    return lines.map((l) => JSON.parse(l));
   };
 
   say("\nA claims the greeting task and edits its file");
@@ -265,7 +274,7 @@ const byItself = async (claude: string): Promise<void> => {
   one.end();
   two.end();
   await sleep(1_500);
-  const edits = metrics().filter((m) => m.event === "pre_edit");
+  const edits = metrics().filter((m) => m.event === "pre_edit" && m.ms !== undefined);
   const loud = edits.filter((m) => m.chars > 0);
   check(
     edits.length >= 3 && loud.length === 1,
@@ -273,13 +282,14 @@ const byItself = async (claude: string): Promise<void> => {
   );
   say(`  slowest check: ${Math.max(...edits.map((m) => m.ms))} ms`);
 
-  say("\nThe local process dies in an open session");
+  say("\nAn urgent message wakes an idle session, and then its local process dies");
   if (!hasPython()) {
-    say("  skipped: it needs python3 for a pseudo-terminal. See docs/demo.md, step 4.");
+    say("  skipped: it needs python3 for a pseudo-terminal. See docs/demo.md, by hand.");
     return;
   }
   const args = ["--model", "haiku", "--plugin-dir", PLUGIN, "--settings", SETTINGS];
   args.push("--setting-sources", "project", "--permission-mode", "acceptEdits");
+  args.push(`--allowedTools=mcp__plugin_crewlatch_crewlatch__*`);
   const c = inTerminal(claude, args, b, cleanEnv());
   children.add(c);
   const s = new Session(c);
@@ -300,7 +310,14 @@ const byItself = async (claude: string): Promise<void> => {
     const first = await until(wrote("Later"), 60_000);
     check(first, "with it running, a new session can edit what the last one was editing");
     if (!first && VERBOSE) say(s.seen().slice(-3_000));
-    await sleep(3_000);
+    await sleep(4_000);
+    const sent = Date.now();
+    const text = "What does the farewell say now? Just tell your user, in one short sentence.";
+    await admin?.cmd("send", { to: "all", type: "question", priority: "urgent", text });
+    const woke = () => metrics().find((m) => m.at >= sent && m.event === "prompt" && m.chars > 0);
+    check(await until(() => woke() !== undefined, 15_000), "nobody typed, and a turn began");
+    say(`  ${(woke()?.at ?? 0) - sent} ms after the message was sent`);
+    await sleep(12_000); // it answers, and goes back to waiting
     const [server, another] = locals();
     if (server === undefined || another !== undefined) throw new Error("which process is it?");
     const shown = s.seen().length;
