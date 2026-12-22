@@ -123,7 +123,7 @@ async function onRequest(msg) {
         return reply(id, text('ok'));
       }
       if (tool === '_hook') {
-        log(LOG, { ev: 'hook_recv', args, t_recv: tRecv, meta: params?._meta });
+        log(LOG, { ev: 'hook_recv', id, args, t_recv: tRecv, meta: params?._meta });
         if (c.crash_on_hook) {
           log(LOG, { ev: 'crash' });
           process.exit(1);
@@ -151,7 +151,7 @@ rl.on('line', (line) => {
   } catch {
     return log(LOG, { ev: 'bad_json', line: line.slice(0, 200) });
   }
-  if (msg.method && msg.id === undefined) return log(LOG, { ev: 'notification', method: msg.method });
+  if (msg.method && msg.id === undefined) return log(LOG, { ev: 'notification', method: msg.method, request: msg.params?.requestId });
   if (msg.method) onRequest(msg);
 });
 rl.on('close', () => {

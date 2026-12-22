@@ -1,0 +1,184 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/bin/glog.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/logs",
+              "session_start"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "mcp_tool",
+            "server": "plugin:spike:spike",
+            "tool": "_hook",
+            "input": {
+              "event": "session_start",
+              "source": "${source}",
+              "session": "${session_id}"
+            },
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:spike:spike",
+            "tool": "_hook",
+            "input": {
+              "event": "pre_edit",
+              "id": "${tool_use_id}",
+              "agent": "${agent_id}",
+              "path": "${tool_input.file_path}"
+            },
+            "timeout": 1
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:spike:spike",
+            "tool": "_hook",
+            "input": {
+              "event": "post",
+              "id": "${tool_use_id}",
+              "agent": "${agent_id}",
+              "path": "${tool_input.file_path}"
+            },
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/bin/glog.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/logs",
+              "post_batch"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "mcp_tool",
+            "server": "plugin:spike:spike",
+            "tool": "_hook",
+            "input": {
+              "event": "post_batch",
+              "dot": "${tool_calls.0.tool_use_id}",
+              "bracket": "${tool_calls[0].tool_use_id}",
+              "all": "${tool_calls}",
+              "agent": "${agent_id}"
+            },
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/bin/glog.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/logs",
+              "prompt"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "mcp_tool",
+            "server": "plugin:spike:spike",
+            "tool": "_hook",
+            "input": {
+              "event": "prompt",
+              "session": "${session_id}",
+              "text": "${prompt}"
+            },
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/bin/glog.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/logs",
+              "stop"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/bin/gwait.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/logs"
+            ],
+            "async": true,
+            "asyncRewake": true,
+            "timeout": 14400
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/bin/glog.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/logs",
+              "interrupt"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/bin/glog.mjs",
+              "${CLAUDE_PLUGIN_ROOT}/logs",
+              "session_end"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

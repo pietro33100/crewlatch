@@ -1,6 +1,6 @@
 # Facts Crewlatch relies on (Phase 0, 2026-12-19; re-checked 2026-12-22 on 2.1.355)
 
-**Phase 3 re-check (S-f, `spikes/f-token-free-harness`).** F7, F8, F9 and F14 hold on 2.1.355. F17 was wrong and is corrected. F8 and F15 now cover `/branch`, and F7 a crash during a call. New facts: F39–F51. In CI, U1 and U3 also hold on Ubuntu and Windows, and U2 on Ubuntu.
+**Phase 3 re-check (S-f, `spikes/f-token-free-harness`).** F7, F8, F9 and F14 hold on 2.1.355. F17 was wrong and is corrected. F8 and F15 now cover `/branch`, and F7 a crash during a call. New facts: F39–F51. Phase 4 added F52–F59. In CI, U1 and U3 also hold on Ubuntu and Windows, and U2 on Ubuntu.
 
 These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 27. **Crewlatch's minimum Claude Code is 2.1.328**, the first version with `onFailure` on `mcp_tool`. Everything else used is older or unversioned in the docs. CI and contract tests pin 2.1.355. Each fact has a minimum version where the docs state one, and a source: a research sheet (R1–R5, with doc URLs inside) or a spike (S-a … S-e, with measured numbers). **Bold** marks facts that change the spec. Re-verify everything here when Claude Code's minor version moves.
 
@@ -82,3 +82,13 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 - F49: The trust dialog reads "Trust this folder?" in a plain repo and "Trust this repository?" in a linked worktree. Both open on "No, exit".
 - F50: **How the server is told to stop**, measured on 2.1.355 (macOS), the same at the end of `claude -p` and on quitting an interactive session: SIGINT, then SIGTERM about 103 ms later. SIGKILL would follow at about 500 ms (F18). A SIGTERM without a SIGINT just before it is therefore somebody else's kill. Command hooks on SessionEnd run after the server has gone. Windows has no such signals; what happens there is unverified.
 - F51: **A server that dies while a hook is calling it is started again, for that call only**, in an interactive session (2.1.355). The new process answers `initialize` and stays alive, but later hooks are still skipped as "not connected". So a live server doesn't prove that hooks reach it.
+
+## Phase 4 additions (2026-12-22, Claude Code 2.1.355, S-g `spikes/g-delivery`)
+- F52: `${tool_use_id}` substitutes on PreToolUse and PostToolUse, with the same value in both. Array items work with a dot (`${tool_calls.0.tool_use_id}`), not with brackets.
+- F53: `${agent_id}` is `""` in the main conversation and the subagent's id inside a subagent, on PreToolUse, PostToolUse and PostToolBatch. PostToolBatch runs for a subagent's batches too.
+- F54: **When an `mcp_tool` hook times out, the server gets `notifications/cancelled` for that request**, right at the limit. The tool then runs, and PostToolUse follows within milliseconds. PostToolUse runs only after a tool that succeeded (docs).
+- F55: **A wake can be recognised**: UserPromptSubmit's `prompt` is then `<task-notification>…Stop hook feedback…` with the waiter's line in it. No field says where a prompt came from.
+- F56: The cap of 8 wakes in a row (F14) starts again at each typed prompt.
+- F57: **Nothing ends an `asyncRewake` hook but its own exit, its `timeout` or the end of Claude Code.** Not a new turn: two waiters mean two turns for one event. Not `/clear`: the old waiter wakes the new session. At the end it gets SIGTERM.
+- F58: `claude -p` waits up to 30 s for a waiter that doesn't exit, after it has closed the server.
+- F59: After Esc there is no Stop hook. `Interrupt` hooks run instead (2.1.335 and later; docs).
