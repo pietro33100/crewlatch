@@ -202,6 +202,33 @@ describe("the edit gate", () => {
     expect(b.agent.unchecked).toBe(2);
   });
 
+  it("lets your next session edit what your last one was editing, but not a teammate (A16)", async () => {
+    w = await World.create();
+    const old = await w.online("s-old");
+    const ada = await w.online("s-new");
+    const bo = await w.online("s-bo", { cwd: await w.clone("Bo") });
+    expect(await old.edit("src/farewell.js")).toEqual({});
+    // While both are open they are two agents like any others.
+    expect(reasonOf(await ada.edit("src/farewell.js"))).toContain("is leased by");
+    await old.hook("session_end", { reason: "prompt_input_exit" });
+    expect(reasonOf(await bo.edit("src/farewell.js"))).toContain(
+      `is leased by ${w.agentRecord(old).name} (Ada)`,
+    );
+    expect(await ada.edit("src/farewell.js")).toEqual({});
+    expect(leasesOf(old)).toEqual([]);
+    expect(leasesOf(ada).map((l) => l.patterns)).toEqual([["src/farewell.js"]]);
+    expect(ada.agent.unchecked).toBe(0);
+    expect(reasonOf(await bo.edit("src/farewell.js"))).toContain(
+      `is leased by ${w.agentRecord(ada).name} (Ada)`,
+    );
+    // Resumed, the old session is just another agent: the file has moved on.
+    const back = await w.online("s-old", { pid: old.pid });
+    expect(back.agent.agentId).toBe(old.agent.agentId);
+    expect(reasonOf(await back.edit("src/farewell.js"))).toContain(
+      `is leased by ${w.agentRecord(ada).name} (Ada)`,
+    );
+  });
+
   it("answers from disk in a new process that hasn't connected yet", async () => {
     w = await World.create();
     const a = await w.online("s-a");
@@ -342,6 +369,26 @@ describe("identity (ADR 0006)", () => {
     expect(await p.edit("src/x.ts")).toEqual({});
   });
 
+  it("lets a /branch go on editing what its original had just edited (A16)", async () => {
+    w = await World.create();
+    const p = await w.online("s-1");
+    expect(await p.edit("src/x.ts")).toEqual({});
+    const oldId = p.agent.agentId;
+    await p.hook("session_end", { reason: "resume" });
+    p.session = "s-2";
+    await p.hook("session_start", { source: "fork" });
+    expect(p.agent.agentId).not.toBe(oldId);
+    expect(await p.edit("src/x.ts")).toEqual({});
+    expect(p.agent.unchecked).toBe(0);
+    expect(leasesOf(p).map((l) => l.patterns)).toEqual([["src/x.ts"]]);
+    // And back again, for the same reason.
+    p.session = "s-1";
+    await p.hook("session_start", { source: "resume" });
+    expect(p.agent.agentId).toBe(oldId);
+    expect(await p.edit("src/x.ts")).toEqual({});
+    expect(leasesOf(p).map((l) => l.patterns)).toEqual([["src/x.ts"]]);
+  });
+
   it("knows a /branch from the shim's note even if the hook never came", async () => {
     w = await World.create();
     const p = await w.online("s-1");
@@ -356,7 +403,7 @@ describe("identity (ADR 0006)", () => {
   it("switches agents on an edit too, when that is the first hook of a session", async () => {
     w = await World.create();
     const old = await w.online("s-old");
-    await old.edit("src/old.ts");
+    await claim(old, "t1", ["src/old.ts"]); // a task's lease: an automatic one would pass to s-new
     const oldId = old.agent.agentId;
     old.agent.close();
     await w.hub.settle();

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Sandbox, until } from "../../../cli/src/probe/sandbox.js";
 import { type Body, type Script, type Stub, startStub } from "../../../cli/src/probe/stub.js";
+import type { RoomState } from "../../../core/src/index.js";
 import { FORKED } from "../../../local/src/render.js";
 import { LINES } from "../../../local/src/shim.js";
 import { CLAUDE, INTERACTIVE } from "../support/claude.js";
@@ -121,6 +122,47 @@ describe.concurrent("in the real Claude Code", () => {
         const taken = await bo.client.cmd("lease_acquire", {
           patterns: ["src/b.ts"],
           mode: "exclusive",
+        });
+        expect(taken).toMatchObject({ kind: "err", code: "conflict" });
+      },
+    );
+  });
+
+  it("lets a new session edit what the last one was editing, but not a teammate (A16)", async () => {
+    const file = (w: World) => join(w.sb.proj, "src/farewell.js");
+    await world(
+      (w) => async (_, n) => {
+        if (n === 0) {
+          await inRoom(w, 1);
+          return [write(w, "src/farewell.js")];
+        }
+        if (n === 2) {
+          await inRoom(w, 2);
+          return [{ tool: "Read", input: { file_path: file(w) } }];
+        }
+        if (n !== 3) return [{ text: "done" }];
+        return [{ tool: "Write", input: { file_path: file(w), content: "changed\n" } }];
+      },
+      async (w) => {
+        await w.sb.print([...ACCEPT, "edit it"]);
+        expect(readFileSync(file(w), "utf8")).toBe("mine\n");
+        await w.sb.print([...ACCEPT, "edit it again"]);
+        expect(texts(w.stub.requests.at(-1))).not.toContain("is leased by");
+        expect(readFileSync(file(w), "utf8")).toBe("changed\n");
+        const bo = await w.room.teammate(["elsewhere/**"]);
+        // One lease on it, held by the second of Ada's two agents.
+        const { agents, leases } = (await bo.client.welcome).snapshot as RoomState;
+        const [first, second, ...more] = Object.values(agents)
+          .filter((a) => a.name !== bo.name)
+          .sort((a, b) => a.last_seen - b.last_seen);
+        expect([first?.status, second?.status, more]).toEqual(["offline", "offline", []]);
+        expect(Object.values(leases).map((l) => [l.patterns, l.holder])).toEqual([
+          [["src/farewell.js"], second?.id],
+        ]);
+        const taken = await bo.client.cmd("lease_acquire", {
+          patterns: ["src/farewell.js"],
+          mode: "exclusive",
+          auto: true,
         });
         expect(taken).toMatchObject({ kind: "err", code: "conflict" });
       },

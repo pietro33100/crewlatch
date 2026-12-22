@@ -90,7 +90,6 @@ const setUp = async (): Promise<string> => {
   mkdirSync(join(a, "src"), { recursive: true });
   writeFileSync(join(a, "src", "greeting.js"), 'export const greeting = "Hello";\n');
   writeFileSync(join(a, "src", "farewell.js"), 'export const farewell = "Goodbye";\n');
-  writeFileSync(join(a, "src", "title.js"), 'export const title = "Demo";\n');
   git(a, "init", "-q", "-b", "main");
   git(a, "add", ".");
   git(a, "commit", "-q", "-m", "first");
@@ -293,20 +292,20 @@ const byItself = async (claude: string): Promise<void> => {
       if (VERBOSE) say(s.seen().slice(-3_000));
       throw new Error("the session didn't open");
     }
-    // Not farewell.js: the last session is gone, but its lease runs until it expires.
-    const wrote = (word: string) => (): boolean => file(b, "title.js").includes(word);
+    // The file B's last session edited: that session is over, so this one may go on with it (A16).
+    const wrote = (word: string) => (): boolean => file(b, "farewell.js").includes(word);
     // Typed again if the prompt wasn't ready: our own prompt hook says when it was heard.
     const heard = (): boolean => locals().length > 0;
-    await s.say('In src/title.js, change the title to "Later".', heard);
+    await s.say('In src/farewell.js, change the farewell to "Later".', heard);
     const first = await until(wrote("Later"), 60_000);
-    check(first, "with it running, an edit goes through");
+    check(first, "with it running, a new session can edit what the last one was editing");
     if (!first && VERBOSE) say(s.seen().slice(-3_000));
     await sleep(3_000);
     const [server, another] = locals();
     if (server === undefined || another !== undefined) throw new Error("which process is it?");
     const shown = s.seen().length;
     process.kill(server.pid, "SIGKILL");
-    await s.say('In src/title.js, change the title to "Ciao".', wrote("Ciao"), 1);
+    await s.say('In src/farewell.js, change the farewell to "Ciao".', wrote("Ciao"), 1);
     check(await until(wrote("Ciao"), 60_000), "after a kill -9, edits still go through");
     // Claude words this freely, so look for the two things our line tells it: edits aren't
     // checked, and how to reconnect. Neither we nor Claude Code itself put those on the screen.

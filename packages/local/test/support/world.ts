@@ -64,19 +64,28 @@ export class World {
   }
 
   /** What `room create` and `join` leave behind. */
-  join(): void {
+  join(root = this.root, who: { member_id: string; token: string } = this.room): void {
     writeFileSync(
-      join(this.root, ".crewlatch.json"),
+      join(root, ".crewlatch.json"),
       JSON.stringify({ relay: "ws://127.0.0.1:1", room: this.room.room_id }),
     );
     const creds: Credentials = {
       relay_url: "ws://127.0.0.1:1",
       room: this.room.room_id,
-      member_id: this.room.member_id,
-      token: this.room.token,
+      member_id: who.member_id,
+      token: who.token,
       machine_label: "machine-1a2b",
     };
-    writeCredentials(findRepo(this.root)?.commonDir ?? "", creds);
+    writeCredentials(findRepo(root)?.commonDir ?? "", creds);
+  }
+
+  /** A teammate's own clone, joined to the room as them; use it as a process's `cwd`. */
+  async clone(name: string): Promise<string> {
+    const root = join(this.dir, name);
+    git(this.dir, "clone", "-q", this.root, root);
+    mkdirSync(join(root, "src"), { recursive: true });
+    this.join(root, await this.hub.relay.join(this.room.invite.code, name));
+    return root;
   }
 
   /** Starts a Claude Code process. `pid` lets a test restart one in place. */
