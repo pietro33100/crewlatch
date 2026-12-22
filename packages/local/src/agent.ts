@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: Apache-2.0
+// One Claude Code process's place in the room: which agent it is (ADR 0006),
+// its link to the relay, the cache, and keeping its leases alive. Hooks and
+// tools are thin layers over this. Methods here don't throw: a failure means
+// the edit gate knows less, never that a hook breaks.
+import { homedir } from "node:os";
+import { MINUTE_MS, type RoomEvent } from "@crewlatch/core";
+import { RoomCache } from "./cache.js";
+import type {
+  AgentHello,
+  ClientHandlers,
+  ClientStatus,
+  CmdOptions,
+  Reply,
+  StopReason,
+  Welcome,
+} from "./client/client.js";
+import { type DataDir, isSessionId, type RepoData } from "./data.js";
+import { currentBranch } from "./git.js";
+import { contextText, safeName, tasksOf } from "./render.js";
+import { findRepo, type LoadedRepo, loadRepo, repoKey } from "./repo.js";
+
+/** What a link needs to know. Plain data, so it can be handed to a worker thread. */
+export interface LinkConfig {
+  relayUrl: string;
+  room: string;
+  token: string;
+  agent: AgentHello;
+  agentId?: string | undefined;
+  /** For the scrubber: never sent. */
+  home: string;
+  root: string;
+}
+
+/** The connection to the relay, wherever it runs. */
+export interface RelayLink {
+  cmd(type: string, payload: unknown, opts?: CmdOptions): Promise<Reply>;
+  resync(): void;
+  stop(): void;
+}
+export type OpenLink = (config: LinkConfig, handlers: ClientHandlers) => RelayLink;
+
+export interface AgentOptions {
+  cwd: string;
+  data: DataDir;
+  claudePid: number;
+  openLink: OpenLink;
+  /** Called when the repo becomes joined while running, so the tools can appear. */
+  onReady?: () => void;
+  now?: () => number;
+  log?: (line: string) => void;
+}
+
+/** How a session id reached us. `hook` means no SessionStart announced it. */
+export type Arrival = "launch" | "clear" | "compact" | "resume" | "hook";
+
+export const AUTO_LEASE_WAIT_MS = 300;
+const SAVE_DELAY_MS = 1_000;
+const LAUNCH_POLL_MS = 200;
+const LAUNCH_POLLS = 50;
+const BRANCH = /^(?![-/.])(?!.*\.\.)(?!.*\/\/)(?!.*[/.]$)(?!.*\.lock$)[A-Za-z0-9._/-]{1,200}$/;
+
+const STOPPED: Readonly<Record<StopReason, string | null>> = {
+  unauthorized:
+    "The relay no longer accepts this machine's Crewlatch token, so edits aren't lease-checked. Ask your user to join the room again.",
+  revoked:
+    "This user was removed from the Crewlatch room, so edits aren't lease-checked. Tell your user.",
+  replaced:
+    "This session is open in another Claude Code process, which now speaks for this agent. Edits here aren't fully lease-checked. Tell your user.",
+  protocol:
+    "The relay and this Crewlatch plugin speak different versions, so edits aren't lease-checked. Ask your user to update.",
+  closed: null,
+};
+
+export class LocalAgent {
+  repo: LoadedRepo;
+  readonly cache: RoomCache;
+  session: string | null = null;
+  /** Null until the relay has named us, unless the session was already known. */
+  agentId: string | null = null;
+  status: ClientStatus = { kind: "connecting" };
+  /** Hook calls received: none at all means hooks can't reach us (U1). */
+  hooksSeen = 0;
+  /** Edits let through because the relay couldn't be asked in time. */
+  unchecked = 0;
+  /** The Claude Code version, once it has introduced itself. */
+  ccVersion: string | null = null;
+  /** The session whose context Claude already has. */
+  shownFor: string | null = null;
+
+  private link: RelayLink | null = null;
+  private gen = 0;
+  private repoData: RepoData | null = null;
+  private activity: "busy" | "idle" | null = null;
+  private sentStatus = "";
+  /** When each of my leases last covered an edit, on our clock. */
+  private readonly used = new Map<string, number>();
+  private recent: string[] = [];
+  private notices: string[] = [];
+  private readonly acquiring = new Map<string, Promise<Reply>>();
+  private readonly lapsed = new Set<string>();
+  private liveWaiters: Array<() => void> = [];
+  private saveTimer: ReturnType<typeof setTimeout> | undefined;
+  private renewTimer: ReturnType<typeof setTimeout> | undefined;
+  private launchTimer: ReturnType<typeof setTimeout> | undefined;
+  private renewing = false;
+  private readonly now: () => number;
+  private readonly log: (line: string) => void;
+
+  constructor(private readonly o: AgentOptions) {
+    this.now = o.now ?? Date.now;
+    this.log = o.log ?? (() => {});
+    this.cache = new RoomCache(this.now);
+    this.repo = loadRepo(o.cwd);
+    this.openData();
+  }
+
+  get ready(): boolean {
+    return this.repo.kind === "ready";
+  }
+  get data(): DataDir {
+    return this.o.data;
+  }
+  get claudePid(): number {
+    return this.o.claudePid;
+  }
+  get cwd(): string {
+    return this.o.cwd;
+  }
+  get online(): boolean {
+    return this.status.kind === "online";
+  }
+  get recentPaths(): readonly string[] {
+    return this.recent;
+  }
+  get integrationBranch(): string {
+    const fromRoom = this.cache.state?.settings.integration_branch;
+    if (fromRoom !== undefined) return fromRoom;
+    return this.repo.kind === "ready" ? this.repo.config.integration_branch : "hack/main";
+  }
+
+  private openData(): void {
+    if (this.repo.kind !== "ready") return;
+    this.repoData = this.o.data.repo(repoKey(this.repo.repo.commonDir));
+    this.repoData.prune(this.now());
+    this.cache.restore(this.repoData.readState(), this.repo.config.room);
+  }
+
+  /** Looks again for a config and credentials, in case the user joined meanwhile. */
+  reload(): boolean {
+    if (this.ready) return true;
+    this.repo = loadRepo(this.o.cwd);
+    if (!this.ready) return false;
+    this.openData();
+    this.o.onReady?.();
+    if (this.session !== null) this.connect(this.repoData?.agentOf(this.session) ?? null);
+    return true;
+  }
+
+  /**
+   * Starts looking for the session id the SessionStart shim leaves, so the
+   * agent is online before the first prompt. Any hook brings the id too.
+   */
+  begin(): void {
+    let polls = 0;
+    const look = (): void => {
+      if (this.session !== null) return;
+      const l = this.o.data.readLaunch(this.o.claudePid);
+      if (l !== null) this.adopt(l.session, "launch");
+      else if (++polls < LAUNCH_POLLS) this.launchTimer = setTimeout(look, LAUNCH_POLL_MS);
+    };
+    look();
+  }
+
+  // --------------------------------------------------------------- identity
+
+  /**
+   * Makes `session` the current one (ADR 0006). Returns true when the session
+   * changed inside this process without a SessionStart telling us (U2).
+   */
+  adopt(session: string, how: Arrival): boolean {
+    if (!isSessionId(session) || session === this.session) return false;
+    const first = this.session === null;
+    this.session = session;
+    if (!this.ready || this.repoData === null) return false;
+    const known = this.repoData.agentOf(session);
+    if (this.link === null) {
+      this.connect(known);
+      return false;
+    }
+    if (known !== null && known !== this.agentId) {
+      this.leave();
+      this.connect(known);
+    } else if (this.agentId !== null) {
+      // /clear, or resuming a session this machine never saw: same agent, new id.
+      this.repoData.remember(session, this.agentId, this.now());
+    } // else the welcome on its way will be remembered under the new id
+    return !first && how === "hook";
+  }
+
+  /** Tools must work even if no hook ever told us the session. */
+  ensureLink(): void {
+    if (this.ready && this.link === null) this.connect(null);
+  }
+
+  private connect(agentId: string | null): void {
+    if (this.repo.kind !== "ready") return;
+    const { creds, repo } = this.repo;
+    const gen = ++this.gen;
+    this.agentId = agentId;
+    this.sentStatus = "";
+    this.used.clear();
+    this.lapsed.clear();
+    const current = (f: () => void): void => {
+      if (gen !== this.gen) return; // an agent we've since left
+      try {
+        f();
+      } catch {
+        this.log("the room state didn't fit; asking the relay for a fresh one");
+        this.link?.resync();
+      }
+    };
+    const branch = this.branch();
+    this.link = this.o.openLink(
+      {
+        relayUrl: creds.relay_url,
+        room: creds.room,
+        token: creds.token,
+        agent: {
+          machine_label: creds.machine_label,
+          ...(this.ccVersion !== null && /^[0-9A-Za-z.+-]{1,32}$/.test(this.ccVersion)
+            ? { cc_version: this.ccVersion }
+            : {}),
+          ...(branch === null ? {} : { branch }),
+        },
+        agentId: agentId ?? undefined,
+        home: homedir(),
+        root: repo.root,
+      },
+      {
+        onWelcome: (w) => current(() => this.onWelcome(w)),
+        onEvents: (es) => current(() => this.onEvents(es)),
+        onStatus: (s) => current(() => this.onStatus(s)),
+      },
+    );
+  }
+
+  /** Goes offline as the current agent, keeping its claims for the grace period. */
+  private leave(): void {
+    const old = this.link;
+    this.link = null;
+    if (old === null) return;
+    void old.cmd("agent_offline", {}, { queue: false, timeoutMs: 1_000 }).finally(() => old.stop());
+  }
+
+  // ------------------------------------------------------------- the relay
+
+  private onStatus(s: ClientStatus): void {
+    this.status = s;
+    if (s.kind === "online") {
+      // Connecting reset our status to "online" there; and leases may be due or gone.
+      this.sentStatus = "";
+      this.sendStatus();
+      this.renewDue();
+      this.reacquire();
+    }
+    if (s.kind !== "stopped") return;
+    const text = STOPPED[s.reason];
+    if (text !== null) this.notices.push(text);
+  }
+
+  private onWelcome(w: Welcome): void {
+    this.cache.welcome(w);
+    this.agentId = w.agent?.id ?? null;
+    if (this.agentId !== null && this.session !== null) {
+      this.repoData?.remember(this.session, this.agentId, this.now());
+    }
+    this.scheduleRenewal();
+    this.saveSoon();
+    for (const f of this.liveWaiters.splice(0)) f();
+  }
+
+  private onEvents(events: RoomEvent[]): void {
+    this.cache.apply(events);
+    this.saveSoon();
+  }
+
+  /** Waits up to `ms` for the relay's own view of the room. */
+  whenLive(ms: number): Promise<boolean> {
+    if (this.cache.live) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const t = setTimeout(() => resolve(this.cache.live), ms);
+      this.liveWaiters.push(() => {
+        clearTimeout(t);
+        resolve(true);
+      });
+    });
+  }
+
+  cmd(type: string, payload: unknown, opts?: CmdOptions): Promise<Reply> {
+    this.ensureLink();
+    return (
+      this.link?.cmd(type, payload, opts) ??
+      Promise.resolve({ ok: false, code: "offline", message: "not connected to the relay" })
+    );
+  }
+
+  private branch(): string | null {
+    if (this.repo.kind !== "ready") return null;
+    const b = currentBranch(this.repo.repo);
+    return b !== null && BRANCH.test(b) ? b : null;
+  }
+
+  setActivity(a: "busy" | "idle"): void {
+    this.activity = a;
+    this.sendStatus();
+  }
+
+  private sendStatus(): void {
+    if (this.activity === null || !this.online || this.link === null) return;
+    const branch = this.branch();
+    const key = `${this.activity} ${branch ?? ""}`;
+    if (key === this.sentStatus) return;
+    this.sentStatus = key;
+    const payload = { status: this.activity, ...(branch === null ? {} : { branch }) };
+    void this.link.cmd("agent_status", payload, { queue: false });
+  }
+
+  // ---------------------------------------------------------------- leases
+
+  /** Remembers that an edit happened under a lease, so it is worth renewing. */
+  touch(path: string, leaseId: string | null): void {
+    if (leaseId !== null) this.used.set(leaseId, this.now());
+    this.recent = [path, ...this.recent.filter((p) => p !== path)].slice(0, 20);
+  }
+
+  /**
+   * Asks for an exclusive lease on one file, for the auto-lease policy.
+   * `unknown` when the relay can't be asked or doesn't answer in time.
+   */
+  async autoLease(path: string): Promise<"held" | "conflict" | "unknown"> {
+    if (!this.online) return "unknown";
+    let ask = this.acquiring.get(path);
+    if (ask === undefined) {
+      ask = this.cmd(
+        "lease_acquire",
+        { patterns: [path], mode: "exclusive", auto: true },
+        { queue: false, timeoutMs: 5_000 },
+      );
+      this.acquiring.set(path, ask);
+      // Kept a moment longer, so a repeated hook call doesn't take a second lease.
+      void ask.then(() => setTimeout(() => this.acquiring.delete(path), 2_000).unref());
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), AUTO_LEASE_WAIT_MS);
+    });
+    const r = await Promise.race([ask, late]);
+    clearTimeout(timer);
+    if (r === null) return "unknown";
+    if (r.ok) return "held";
+    return r.code === "conflict" ? "conflict" : "unknown";
+  }
+
+  private get ttlMs(): number {
+    return (this.cache.state?.settings.lease_ttl_min ?? 30) * MINUTE_MS;
+  }
+
+  private scheduleRenewal(): void {
+    clearTimeout(this.renewTimer);
+    this.renewTimer = setTimeout(() => {
+      this.renewDue();
+      this.scheduleRenewal();
+    }, this.ttlMs / 3);
+    this.renewTimer.unref();
+  }
+
+  /**
+   * Renews my leases that have used up a third of their time, if their task is
+   * still mine or they covered an edit within the last TTL. A lease taken for
+   * longer than the TTL is left alone: renewing would shorten it.
+   */
+  renewDue(): void {
+    const s = this.cache.state;
+    const me = this.agentId;
+    if (!this.online || this.renewing || s === null || me === null || this.link === null) return;
+    const now = this.cache.now();
+    const mine = new Set(tasksOf(s, me).map((t) => t.id));
+    const due = this.cache
+      .leases(me)
+      .filter((l) => l.expires_at - now <= (this.ttlMs * 2) / 3)
+      .filter((l) =>
+        l.task === null
+          ? this.now() - (this.used.get(l.id) ?? this.cache.toLocal(l.acquired_at)) < this.ttlMs
+          : mine.has(l.task),
+      )
+      .map((l) => l.id);
+    if (due.length === 0) return;
+    this.renewing = true;
+    const batches: Array<Promise<Reply>> = [];
+    for (let i = 0; i < due.length; i += 100) {
+      batches.push(this.link.cmd("lease_renew", { lease_ids: due.slice(i, i + 100) }));
+    }
+    void Promise.all(batches).finally(() => {
+      this.renewing = false;
+    });
+  }
+
+  /** Takes back the leases of claimed tasks that ran out while we were offline. */
+  private reacquire(): void {
+    const s = this.cache.state;
+    const me = this.agentId;
+    if (!this.online || s === null || me === null || this.link === null) return;
+    const live = new Set(this.cache.leases(me).map((l) => l.id));
+    for (const t of tasksOf(s, me)) {
+      if (t.touches.length === 0 || t.lease_ids.some((id) => live.has(id))) continue;
+      if (this.lapsed.has(t.id)) continue;
+      this.lapsed.add(t.id);
+      const id = safeName(t.id, 64);
+      void this.link
+        .cmd("lease_acquire", { patterns: t.touches, mode: "exclusive", task: t.id })
+        .then((r) => {
+          if (r.ok) this.lapsed.delete(t.id);
+          else if (r.code === "conflict") {
+            this.notices.push(
+              `Your lease for task ${id} ran out while offline, and another agent now holds some of its files. Check room_status before editing.`,
+            );
+          }
+        });
+    }
+  }
+
+  // --------------------------------------------------------------- context
+
+  /** What Claude should know about the room, or null if nothing is known yet. */
+  context(): string | null {
+    const s = this.cache.state;
+    // A state restored from disk has no tasks in it, so it can't describe the room.
+    if (s === null || !this.cache.live) {
+      const saved = this.repoData?.readContext(this.agentId) ?? null;
+      return saved?.text ?? null;
+    }
+    return contextText(s, this.agentId, this.cache.now());
+  }
+
+  /** One-time notices for the next prompt. */
+  takeNotices(): string[] {
+    return this.notices.splice(0);
+  }
+
+  private saveSoon(): void {
+    this.saveTimer ??= setTimeout(() => this.save(), SAVE_DELAY_MS);
+  }
+
+  private save(): void {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    const s = this.cache.state;
+    if (s === null || !this.cache.live || this.repoData === null) return;
+    const at = this.now();
+    this.repoData.writeState(s, this.cache.offset);
+    this.repoData.writeContext(null, { text: contextText(s, null, this.cache.now()), at });
+    if (this.agentId !== null) {
+      const text = contextText(s, this.agentId, this.cache.now());
+      this.repoData.writeContext(this.agentId, { text, at });
+    }
+  }
+
+  /** Whether `cwd` (or a path under it) belongs to this room's repo. */
+  sameRepo(dir: string): ReturnType<typeof findRepo> {
+    if (this.repo.kind !== "ready") return null;
+    const r = findRepo(dir);
+    return r !== null && r.commonDir === this.repo.repo.commonDir ? r : null;
+  }
+
+  // -------------------------------------------------------------- shutdown
+
+  /** SessionEnd: says goodbye in one frame. Claims stay until abandonment. */
+  async goodbye(): Promise<void> {
+    if (this.online) await this.cmd("agent_offline", {}, { queue: false, timeoutMs: 700 });
+  }
+
+  close(): void {
+    clearTimeout(this.launchTimer);
+    clearTimeout(this.renewTimer);
+    this.save();
+    this.gen += 1;
+    this.link?.stop();
+    this.link = null;
+  }
+}

@@ -360,8 +360,10 @@ export class RelayClient {
     this.heard(ws);
     this.o.handlers.onWelcome(f);
     if (ws !== this.ws) return; // the handler stopped or resynced us
+    // Listed first: the status handler may send commands of its own.
+    const waiting = [...this.pending.values()];
     this.setStatus({ kind: "online" });
-    for (const p of [...this.pending.values()]) this.transmit(p);
+    for (const p of waiting) this.transmit(p);
   }
 
   private onEvents(ws: ClientSocket, events: RoomEvent[]): void {

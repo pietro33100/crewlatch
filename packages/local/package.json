@@ -12,5 +12,8 @@
     "@crewlatch/core": "workspace:*",
     "@modelcontextprotocol/server": "2.6.0",
     "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "fast-check": "5.0.1"
   }
 }

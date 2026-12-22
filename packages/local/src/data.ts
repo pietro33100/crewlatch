@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: Apache-2.0
+// Files under CLAUDE_PLUGIN_DATA, shared by the local process, the SessionStart
+// shim, the waiter and doctor. Each fact has its own file, replaced in one
+// step, so processes can't overwrite each other's entries. A missing or
+// damaged file reads as "nothing known". Nothing here leaves the machine.
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { IdSchema, type RoomState } from "@crewlatch/core";
+import { z } from "zod";
+import { writePrivate } from "./repo.js";
+
+const SessionIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+export const isSessionId = (s: string): boolean => SessionIdSchema.safeParse(s).success;
+
+/** Written by the local process: how the waiter reaches it. */
+const RunSchema = z.object({
+  pid: z.number().int().positive(),
+  socket: z.string().min(1).max(200),
+  /** The Claude Code version, as it introduced itself. */
+  cc_version: z.string().max(64).nullable(),
+});
+export type RunFile = z.output<typeof RunSchema>;
+
+/** Written by the SessionStart shim: which session this Claude Code process is on. */
+const LaunchSchema = z.object({
+  session: SessionIdSchema,
+  source: z.string().max(32),
+  at: z.number(),
+  /** Whether the shim gave Claude the room context. */
+  shown: z.boolean(),
+});
+export type LaunchFile = z.output<typeof LaunchSchema>;
+
+const SessionSchema = z.object({ agent: IdSchema, seen: z.number() });
+const ContextSchema = z.object({ text: z.string().max(2_000), at: z.number() });
+export type SavedContext = z.output<typeof ContextSchema>;
+const StateSchema = z.object({
+  state: z.record(z.string(), z.unknown()),
+  /** The relay's clock minus ours, when it was saved. */
+  offset: z.number(),
+});
+export type SavedState = z.output<typeof StateSchema>;
+
+/** The Claude Code behaviours Crewlatch relies on without documentation. */
+export const BEHAVIOURS = ["u1", "u2", "u3"] as const;
+export type Behaviour = (typeof BEHAVIOURS)[number];
+const VerdictSchema = z.object({
+  verdict: z.enum(["ok", "broken"]),
+  by: z.enum(["session", "probe"]),
+  at: z.number(),
+});
+export type Verdict = z.output<typeof VerdictSchema>;
+
+const VERSION = /^[0-9A-Za-z.+-]{1,64}$/;
+const SESSION_DAYS = 30;
+
+export class DataDir {
+  constructor(
+    readonly root: string,
+    private readonly log: (line: string) => void = () => {},
+  ) {}
+
+  read<S extends z.ZodType>(path: string, schema: S): z.output<S> | null {
+    try {
+      const r = schema.safeParse(JSON.parse(readFileSync(path, "utf8")));
+      return r.success ? r.data : null;
+    } catch {
+      return null;
+    }
+  }
+
+  write(path: string, value: unknown): boolean {
+    try {
+      writePrivate(path, JSON.stringify(value));
+      return true;
+    } catch (e) {
+      this.log(`can't write to the data directory: ${(e as NodeJS.ErrnoException).code ?? "?"}`);
+      return false;
+    }
+  }
+
+  remove(path: string): void {
+    try {
+      rmSync(path, { force: true });
+    } catch {
+      // Someone else's problem; a leftover file is harmless.
+    }
+  }
+
+  // ------------------------------------------------- one Claude Code process
+
+  private runPath(pid: number, kind: "json" | "session.json" | "warned"): string {
+    return join(this.root, "run", `${pid}.${kind}`);
+  }
+  readRun = (pid: number): RunFile | null => this.read(this.runPath(pid, "json"), RunSchema);
+  writeRun = (pid: number, r: RunFile): boolean => this.write(this.runPath(pid, "json"), r);
+  /** Removes the run file, but only if it is still this process's. */
+  removeRun(pid: number, own: number): void {
+    if (this.readRun(pid)?.pid === own) this.remove(this.runPath(pid, "json"));
+  }
+  readLaunch = (pid: number): LaunchFile | null =>
+    this.read(this.runPath(pid, "session.json"), LaunchSchema);
+  writeLaunch = (pid: number, l: LaunchFile): boolean =>
+    this.write(this.runPath(pid, "session.json"), l);
+
+  /** True for the first caller only: the user is warned once per process. */
+  claimWarning(pid: number): boolean {
+    const path = this.runPath(pid, "warned");
+    try {
+      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+      writeFileSync(path, "", { flag: "wx", mode: 0o600 });
+      return true;
+    } catch (e) {
+      // Already warned. If the file can't be made at all, a repeat beats silence.
+      return (e as NodeJS.ErrnoException).code !== "EEXIST";
+    }
+  }
+  clearWarning = (pid: number): void => this.remove(this.runPath(pid, "warned"));
+
+  /** Forgets Claude Code processes that are gone. */
+  sweepRuns(alive: (pid: number) => boolean): void {
+    let names: string[];
+    try {
+      names = readdirSync(join(this.root, "run"));
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      const pid = Number(/^(\d+)\./.exec(n)?.[1]);
+      if (Number.isInteger(pid) && !alive(pid)) this.remove(join(this.root, "run", n));
+    }
+  }
+
+  // ------------------------------------------- what each version of it does
+
+  private verdictPath(version: string, b: Behaviour): string | null {
+    return VERSION.test(version) && !version.startsWith(".")
+      ? join(this.root, "compat", version, `${b}.json`)
+      : null;
+  }
+  readVerdict(version: string, b: Behaviour): Verdict | null {
+    const p = this.verdictPath(version, b);
+    return p === null ? null : this.read(p, VerdictSchema);
+  }
+  /** Records what was seen. A session that looks fine never clears a failure; a probe does. */
+  noteVerdict(version: string | null, b: Behaviour, v: Omit<Verdict, "at">, at: number): void {
+    const p = version === null ? null : this.verdictPath(version, b);
+    if (p === null) return;
+    const old = this.read(p, VerdictSchema);
+    if (old !== null && v.by === "session") {
+      if (old.verdict === v.verdict || (old.verdict === "broken" && v.verdict === "ok")) return;
+    }
+    this.write(p, { ...v, at });
+  }
+
+  /** The U1 fallback: list `_hook` openly (`crewlatch doctor --list-hook`). */
+  get listHook(): boolean {
+    return existsSync(join(this.root, "list-hook"));
+  }
+  setListHook(on: boolean): void {
+    if (on) this.write(join(this.root, "list-hook"), true);
+    else this.remove(join(this.root, "list-hook"));
+  }
+
+  repo(key: string): RepoData {
+    return new RepoData(this, join(this.root, "repos", key));
+  }
+}
+
+/** One repo's part of the data directory. */
+export class RepoData {
+  constructor(
+    private readonly data: DataDir,
+    readonly dir: string,
+  ) {}
+
+  private sessionPath = (id: string): string => join(this.dir, "sessions", `${id}.json`);
+
+  /** The agent a session belongs to, if we've seen it before (ADR 0006). */
+  agentOf(session: string): string | null {
+    if (!isSessionId(session)) return null;
+    return this.data.read(this.sessionPath(session), SessionSchema)?.agent ?? null;
+  }
+  remember(session: string, agent: string, now: number): void {
+    if (isSessionId(session)) this.data.write(this.sessionPath(session), { agent, seen: now });
+  }
+  /** Drops sessions not used for a month. */
+  prune(now: number): void {
+    let names: string[];
+    try {
+      names = readdirSync(join(this.dir, "sessions"));
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      const p = join(this.dir, "sessions", n);
+      const s = this.data.read(p, SessionSchema);
+      if (s === null || now - s.seen > SESSION_DAYS * 86_400_000) this.data.remove(p);
+    }
+  }
+
+  private contextPath = (agent: string | null): string =>
+    agent === null ? join(this.dir, "room.json") : join(this.dir, "context", `${agent}.json`);
+  /** The SessionStart text for an agent, or for a session we don't know (null). */
+  readContext(agent: string | null): SavedContext | null {
+    if (agent !== null && !IdSchema.safeParse(agent).success) return null;
+    return this.data.read(this.contextPath(agent), ContextSchema);
+  }
+  writeContext(agent: string | null, c: SavedContext): void {
+    this.data.write(this.contextPath(agent), c);
+  }
+
+  /** The last known leases, so a new process can answer hooks before it has connected. */
+  readState(): SavedState | null {
+    return this.data.read(join(this.dir, "state.json"), StateSchema);
+  }
+  writeState(s: RoomState, offset: number): void {
+    // Only what the edit check reads; the rest is large and comes with the welcome.
+    const state: RoomState = { ...s, tasks: {}, messages: [], contracts: {} };
+    this.data.write(join(this.dir, "state.json"), { state, offset });
+  }
+}

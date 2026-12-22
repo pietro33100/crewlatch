@@ -6,6 +6,7 @@ import { type GuardContext, guardCommand } from "../src/push-guard.js";
 
 const ctx = (extra: Partial<GuardContext> = {}): GuardContext => ({
   protected: new Set(["hack/main", "main"]),
+  inRepo: () => true,
   branch: () => "task/login",
   isBranch: (n) => ["main", "hack/main", "task/login", "other"].includes(n),
   taskBranches: new Set(["task/login"]),
@@ -84,15 +85,16 @@ describe("denied pushes", () => {
       expect(guardCommand(c, on("task/login"))).toBeNull();
       expect(guardCommand(c, on(null))).toBeNull();
     }
-    const dirs: Array<string | null> = [];
+    const seen: Array<readonly string[]> = [];
     const spy = ctx({
-      branch: (d) => {
-        dirs.push(d);
+      branch: (dirs) => {
+        seen.push(dirs);
         return "main";
       },
     });
     expect(guardCommand("git -C ../wt push", spy)).toMatchObject({ why: "protected" });
-    expect(dirs).toEqual(["../wt"]);
+    expect(guardCommand("cd a && cd b; git -C c push", spy)).toMatchObject({ why: "protected" });
+    expect(seen).toEqual([["../wt"], ["a", "b", "c"]]);
   });
 });
 
@@ -122,6 +124,19 @@ describe("allowed commands", () => {
     "'unterminated git push origin main",
   ])("%s", (cmd) => {
     expect(guardCommand(cmd, ctx())).toBeNull();
+  });
+
+  it("leaves other repos alone", () => {
+    const elsewhere = ctx({ inRepo: (dirs) => !dirs.includes("../other") });
+    for (const c of [
+      "git -C ../other push -f origin main",
+      "cd ../other && git push origin main",
+    ]) {
+      expect(guardCommand(c, elsewhere)).toBeNull();
+      expect(guardCommand(`${c}; cd /; git push origin main`, ctx())).toMatchObject({
+        kind: "deny",
+      });
+    }
   });
 
   it("still sees a push after a heredoc ends", () => {

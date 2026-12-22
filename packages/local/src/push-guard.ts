@@ -8,8 +8,10 @@
 export interface GuardContext {
   /** The integration branch and the default branch. */
   protected: ReadonlySet<string>;
-  /** The branch checked out in `dir` (from `git -C`), or in the session's directory. */
-  branch(dir: string | null): string | null;
+  /** Whether git would run in this room's repo there. `dirs` are the `cd` and `-C` steps so far. */
+  inRepo(dirs: readonly string[]): boolean;
+  /** The branch checked out there. */
+  branch(dirs: readonly string[]): string | null;
   isBranch(name: string): boolean;
   /** Branches of the tasks this agent has claimed. */
   taskBranches: ReadonlySet<string>;
@@ -113,7 +115,7 @@ const GIT_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
 ]);
 
 /** The git subcommand and its arguments, or null if these words don't run git. */
-const parseGit = (words: string[]): { dir: string | null; sub: string; args: string[] } | null => {
+const parseGit = (words: string[]): { dirs: string[]; sub: string; args: string[] } | null => {
   let i = 0;
   while (i < words.length) {
     const w = words[i] as string;
@@ -122,14 +124,14 @@ const parseGit = (words: string[]): { dir: string | null; sub: string; args: str
   }
   if (!/^(?:.*[\\/])?git(?:\.exe)?$/i.test(words[i] ?? "")) return null;
   i += 1;
-  let dir: string | null = null;
+  const dirs: string[] = [];
   while (i < words.length && (words[i] as string).startsWith("-")) {
     const w = words[i] as string;
-    if (w === "-C") dir = words[i + 1] ?? null;
+    if (w === "-C") dirs.push(words[i + 1] ?? "");
     i += GIT_OPTIONS_WITH_VALUE.has(w) ? 2 : 1;
   }
   const sub = words[i];
-  return sub === undefined ? null : { dir, sub, args: words.slice(i + 1) };
+  return sub === undefined ? null : { dirs, sub, args: words.slice(i + 1) };
 };
 
 const PUSH_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
@@ -139,7 +141,7 @@ const PUSH_OPTIONS_WITH_VALUE: ReadonlySet<string> = new Set([
   "--exec",
 ]);
 
-const guardPush = (args: string[], dir: string | null, ctx: GuardContext): GuardResult => {
+const guardPush = (args: string[], dirs: string[], ctx: GuardContext): GuardResult => {
   const deny = (why: "protected" | "force" | "mirror" | "delete"): GuardResult => ({
     kind: "deny",
     why,
@@ -178,7 +180,7 @@ const guardPush = (args: string[], dir: string | null, ctx: GuardContext): Guard
   if (force || refspecs.some((r) => r.startsWith("+"))) return deny("force");
   if (all) return deny("protected");
 
-  const current = (): string | null => ctx.branch(dir);
+  const current = (): string | null => ctx.branch(dirs);
   const targets = (name: string | null): boolean => {
     if (name === null) return false;
     const short = name.replace(/^refs\/heads\//, "").replace(/^heads\//, "");
@@ -200,10 +202,10 @@ const guardPush = (args: string[], dir: string | null, ctx: GuardContext): Guard
 const guardSwitch = (
   sub: string,
   args: string[],
-  dir: string | null,
+  dirs: string[],
   ctx: GuardContext,
 ): GuardResult => {
-  const from = ctx.branch(dir);
+  const from = ctx.branch(dirs);
   if (from === null || !ctx.taskBranches.has(from)) return null;
   const creates = args.some((a) => /^-[cCbB]$|^--(?:create|force-create|orphan)$/.test(a));
   const operands = args.filter((a) => !a.startsWith("-"));
@@ -217,14 +219,17 @@ const guardSwitch = (
 /** Checks every command in the line; a deny anywhere beats a warning. */
 export const guardCommand = (line: string, ctx: GuardContext): GuardResult => {
   let warning: GuardResult = null;
+  const at: string[] = [];
   for (const words of splitCommands(line)) {
+    if (words[0] === "cd" && words[1] !== undefined && !words[1].startsWith("-")) at.push(words[1]);
     const git = parseGit(words);
     if (git === null) continue;
+    const dirs = [...at, ...git.dirs];
     if (git.sub === "push") {
-      const r = guardPush(git.args, git.dir, ctx);
-      if (r !== null) return r;
-    } else if (git.sub === "switch" || git.sub === "checkout") {
-      warning ??= guardSwitch(git.sub, git.args, git.dir, ctx);
+      const r = guardPush(git.args, dirs, ctx);
+      if (r !== null && ctx.inRepo(dirs)) return r;
+    } else if ((git.sub === "switch" || git.sub === "checkout") && ctx.inRepo(dirs)) {
+      warning ??= guardSwitch(git.sub, git.args, dirs, ctx);
     }
   }
   return warning;
