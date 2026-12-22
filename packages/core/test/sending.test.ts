@@ -40,6 +40,12 @@ describe("how often one sender may send", () => {
     expect(all("a1")).toBe("ok");
   });
 
+  it("marks only an agent's message as prompted by a person", () => {
+    const room = new Room();
+    room.admin("send", { to: "all", type: "heads_up", text: "hi", prompted: true });
+    expect(room.state.messages.at(-1)).toMatchObject({ prompted: false, from: { agent_id: null } });
+  });
+
   it("holds for a person too, apart from their agents", () => {
     const room = new Room();
     const person = () =>
@@ -125,6 +131,7 @@ describe("back-and-forth between agents", () => {
     room.advance(MIN);
     expect(say(room, "a1", "a2")).toBe("rate_limited");
     expect(say(room, "a1", "a2", { prompted: true })).toBe("ok");
+    expect(room.state.messages.at(-1)?.prompted).toBe(true);
     room.advance(MIN);
     expect(chat(room, 7).filter((c) => c === "ok")).toHaveLength(6);
   });
@@ -218,6 +225,27 @@ describe("who a message reaches", () => {
     expect(reaches(room.state, "all", "ghost", room.now)).toBe(false);
     room.advance(31 * MIN); // the lease ran out, though no tick has said so yet
     expect(who("path:src/a/x.ts")).toEqual([]);
+  });
+
+  it("isn't the one who used to have a task", () => {
+    const room = new Room();
+    room.tasks([task("t0")]);
+    room.okAs("a1", "claim_task", { id: "t0" });
+    const at = room.state.tasks.t0?.status;
+    const was = (status: string) => ({
+      ...room.state,
+      tasks: { t0: { ...room.state.tasks.t0, status } },
+    });
+    const reached = (status: string) =>
+      reaches(was(status) as unknown as typeof room.state, "task:t0", "a1", room.now);
+    expect(at).toBe("claimed");
+    expect(["claimed", "blocked", "queued", "merged", "cancelled"].map(reached)).toEqual([
+      true,
+      true,
+      true,
+      false,
+      false,
+    ]);
   });
 });
 

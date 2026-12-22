@@ -31,7 +31,7 @@ export class Mailbox {
     this.owner = id;
     const saved = this.store()?.readMail(id) ?? null;
     // What was said before an agent came isn't meant for it.
-    if (saved === null || saved.floor > s.seq) {
+    if (saved === null) {
       this.marks = { floor: s.seq, done: [], unread: [] };
       this.save();
     } else this.marks = saved;

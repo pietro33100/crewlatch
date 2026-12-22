@@ -90,6 +90,41 @@ describe("when the relay is slow", () => {
   });
 });
 
+describe("the hook after an edit", () => {
+  it("answers within its own 2 s, even if the check before it is still going on", async () => {
+    w = await World.create();
+    const a = await w.online("s-a");
+    w.hub.last().stalled = true;
+    const both = async (path: string) => {
+      const i = { path: join(w.root, path), id: `toolu_${++ids}`, session: "s-a", cwd: w.root };
+      const before = a.hooks.handle({ event: "pre_edit", ...i }, gone);
+      const t = performance.now();
+      const told = contextOf(await a.hooks.handle({ event: "post_edit", ...i }));
+      const ms = performance.now() - t;
+      await before;
+      return { told, ms };
+    };
+    const { told, ms } = await both("src/a.ts"); // as after a hang: both arrive at once
+    expect(told).toContain("src/a.ts was edited before its lease could be checked");
+    expect(ms).toBeLessThan(1_800);
+    expect(a.agent.unchecked).toBe(1);
+  });
+
+  it("doesn't wait for the room to connect", async () => {
+    w = await World.create();
+    w.stick();
+    const a = w.start("s-a");
+    const i = { path: join(w.root, "src/a.ts"), id: "toolu_c", session: "s-a", cwd: w.root };
+    const before = a.hooks.handle({ event: "pre_edit", ...i }, gone);
+    const t = performance.now();
+    const told = contextOf(await a.hooks.handle({ event: "post_edit", ...i }));
+    expect(performance.now() - t).toBeLessThan(1_800);
+    expect(told).toContain("src/a.ts was edited before its lease could be checked");
+    a.agent.close();
+    await before;
+  });
+});
+
 describe("at launch", () => {
   it("waits for the room once, then goes on and says which file it was", async () => {
     w = await World.create();
@@ -164,9 +199,9 @@ describe("when Claude Code stopped waiting for us", () => {
 });
 
 describe("once the relay is back", () => {
-  const outage = async (p: Proc): Promise<void> => {
+  const outage = async (p: Proc, lines = [...w.hub.sockets]): Promise<void> => {
     w.hub.down = true;
-    for (const s of w.hub.sockets) if (!s.done) s.cut();
+    for (const s of lines) if (!s.done) s.cut();
     expect((await edit(p, "src/a.ts")).told).toContain("(the relay can't be reached)");
     expect((await edit(p, "src/b.ts")).told).toContain("src/b.ts");
   };
@@ -192,10 +227,10 @@ describe("once the relay is back", () => {
   it("tells Claude about the ones somebody else took", async () => {
     w = await World.create();
     const a = await w.online("s-a");
-    await outage(a);
-    w.hub.down = false;
+    const lines = [...w.hub.sockets];
     const bo = await w.online("s-bo", { cwd: await w.clone("Bo") });
-    await bo.edit("src/b.ts");
+    await outage(a, lines); // Bo is still connected
+    expect(reasonOf(await bo.edit("src/b.ts"))).toBeNull();
     await back(a);
     const told = contextOf(await a.hook("prompt", { text: "go on" }));
     expect(told).toContain("src/b.ts was edited before its lease could be checked, and ");

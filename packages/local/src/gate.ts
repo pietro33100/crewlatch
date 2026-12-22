@@ -26,8 +26,9 @@ const FIRST_LOOK_MS = 3_000;
 /** How long an edit waits for its lease, and how long once the relay is known to be slow. */
 export const LEASE_MS = 1_500;
 export const SLOW_LEASE_MS = 300;
-/** How long a finished edit may wait for its late check. Its hook has 2 s. */
-const LATE_MS = 1_000;
+/** The whole answer after an edit, whose hook has 2 s: first for the check it had, then a new one. */
+const AFTER_MS = 1_500;
+const LATE_MS = 700;
 /** For the check after a reconnection, which holds nobody up. */
 const PATIENT_MS = 5_000;
 const REMEMBER = 200;
@@ -162,12 +163,14 @@ export class EditGate {
   }
 
   private async speak(path: string, c: Check): Promise<HookOutput> {
+    const until = performance.now() + AFTER_MS;
     let v = await Promise.race([c.done, pause(LATE_MS)]);
     if (v !== null && v.kind !== "unknown" && c.answered) return nothing();
     const why = v?.kind === "unknown" ? v.why : "hook_timeout";
     this.count(c, why);
     if (v === null || v.kind === "unknown") {
-      v = await this.check(path, this.agent.slow > 1 ? SLOW_LEASE_MS : LATE_MS);
+      const left = until - performance.now();
+      v = await this.check(path, this.agent.slow > 1 ? Math.min(left, SLOW_LEASE_MS) : left);
     }
     const line = this.line(path, v, why);
     return line === null ? nothing() : tell("PostToolUse", line);

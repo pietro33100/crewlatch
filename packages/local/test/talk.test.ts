@@ -4,6 +4,7 @@
 import type { RoomState } from "@crewlatch/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUDGET } from "../src/render.js";
+import { repoKey } from "../src/repo.js";
 import { callTool, PEER_LABEL } from "../src/tools.js";
 import { WAKE_LINE } from "../src/wake.js";
 import { task } from "./support/relay-imports.js";
@@ -34,6 +35,11 @@ const call = async (p: Proc, tool: string, args: unknown = {}): Promise<string> 
 };
 const send = (p: Proc, to: string, text: string, more: Record<string, unknown> = {}) =>
   call(p, "send", { to, type: "question", text, ...more });
+const repoData = (p: Proc) => {
+  const { repo } = p.agent;
+  if (repo.kind !== "ready") throw new Error("no repo");
+  return p.agent.data.repo(repoKey(repo.repo.commonDir));
+};
 const last = (): RoomState["messages"][number] | undefined => w.state.messages.at(-1);
 
 describe("delivery", () => {
@@ -136,6 +142,16 @@ describe("delivery", () => {
     );
   });
 
+  it("doesn't bring an agent its own words", async () => {
+    await send(a, "all", "from a to all");
+    await send(a, `member:${w.agentRecord(a).member_id}`, "from a to a's person");
+    await send(a, "path:src/**", "about my own file", { refs: { paths: ["src/a.ts"] } });
+    await a.edit("src/a.ts");
+    expect(await prompt(a)).toBeNull();
+    expect(await call(a, "inbox")).toContain("No unread messages.");
+    expect(await prompt(b)).toContain("from a to all");
+  });
+
   it("keeps low priority for the inbox", async () => {
     expect(await send(a, name(b), "fyi", { priority: "low" })).toContain("waits in their inbox");
     expect(await prompt(b)).toBeNull();
@@ -144,15 +160,32 @@ describe("delivery", () => {
   });
 
   it("remembers across a restart what has been said, and brings what came meanwhile", async () => {
-    await send(a, name(b), "before");
-    expect(await prompt(b)).toContain("before");
+    await send(a, name(b), "NONCE-1");
+    expect(await prompt(b)).toContain("NONCE-1");
     b.agent.close();
     await w.hub.settle();
     expect(await send(a, name(b), "while away")).toContain("when they're back");
-    const again = await w.online("s-b", { pid: b.pid, cwd: b.agent.cwd });
+    const again = w.start("s-b", { pid: b.pid, cwd: b.agent.cwd });
     const told = `${contextOf(await again.hook("prompt", { text: "back" }))}`;
     const all = told + ((await prompt(again)) ?? "");
-    expect(`${all}${await call(again, "inbox", {})}`).not.toContain("before");
+    expect(all).toContain("while away");
+    expect(`${all}${await call(again, "inbox", {})}`).not.toContain("NONCE-1");
+  });
+
+  it("starts afresh if the relay lost the room's history", async () => {
+    b.agent.close();
+    await w.hub.settle();
+    const marks = { floor: 1_000_000, done: [], unread: [] };
+    repoData(b).writeMail(w.agentRecord(b).id, marks);
+    const again = await w.online("s-b", { pid: b.pid, cwd: b.agent.cwd });
+    await send(a, name(again), "new numbers");
+    expect(await prompt(again)).toContain("new numbers");
+  });
+
+  it("keeps the digest for later if there's no room for it now", async () => {
+    await send(a, name(b), "still here");
+    expect(b.agent.mail.takeDigest(20)).toBeNull();
+    expect(await prompt(b)).toContain("still here");
   });
 
   it("tells a new agent nothing of what was said before it came", async () => {
@@ -168,6 +201,7 @@ describe("delivery", () => {
     await call(b, "claim_task", { id: "t1" });
     await a.agent.cmd("task_cancel", { id: "t1" });
     await w.hub.settle();
+    expect(await batch(a)).toBeNull(); // it was meant for one agent
     expect(await batch(b)).toMatch(/^\[crewlatch · urgent notice #\d+ from the room\] .*t1/);
     await a.agent.cmd("room_pause", {});
     await w.hub.settle();
