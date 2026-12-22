@@ -15,7 +15,8 @@
     "build": "pnpm -r build",
     "test": "vitest run",
     "test:cov": "vitest run --coverage",
-    "test:contract": "vitest run --config packages/plugin/vitest.contract.config.ts"
+    "test:contract": "vitest run --config packages/plugin/vitest.contract.config.ts",
+    "demo": "node packages/plugin/scripts/demo.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",

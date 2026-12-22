@@ -181,11 +181,7 @@ export class Sandbox {
 
   /** An interactive session in a pseudo-terminal. */
   interactive(args: string[] = []): Session {
-    const c = spawn("python3", ["-I", "-c", DRIVER, this.claude, ...this.args(args)], {
-      cwd: this.proj,
-      env: this.childEnv(),
-      stdio: ["pipe", "pipe", "ignore"],
-    });
+    const c = inTerminal(this.claude, this.args(args), this.proj, this.childEnv());
     this.running.add(c);
     c.once("exit", () => this.running.delete(c));
     return new Session(c);
@@ -233,6 +229,19 @@ while True:
             watch = [fd]
             os.kill(pid, signal.SIGTERM)
 `;
+
+/** Starts a program in a pseudo-terminal; wrap it in a `Session` to type into it. */
+export const inTerminal = (
+  program: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): ChildProcess =>
+  spawn("python3", ["-I", "-c", DRIVER, program, ...args], {
+    cwd,
+    env,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
 
 export const hasPython = (): boolean => {
   try {
@@ -296,7 +305,7 @@ export class Session {
     const dialogs: Array<[RegExp, Array<keyof typeof KEYS>]> = [
       [/Choosethetextstyle/, ["enter"]],
       [/PressEntertocontinue/, ["enter"]],
-      [/Trustthisfolder\?/, ["down", "enter"]], // it opens on "No, exit"
+      [/Trustthis(?:folder|repository)\?/, ["down", "enter"]], // it opens on "No, exit"
     ];
     const end = Date.now() + ms;
     while (!started()) {
