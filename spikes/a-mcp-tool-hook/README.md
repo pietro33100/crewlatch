@@ -41,7 +41,7 @@ Latencies come from `_shared/hooktimes.mjs`, which reads `--debug-file` timestam
 4. **Fail open.** A timeout, a crash or a server that hasn't started never blocks an edit (`onFailure` defaults to `continue`). While the server is still starting, every edit stalls for the full hook `timeout`. Crewlatch's server must start fast, answer `initialize` at once, and connect to the relay lazily in the background. A pre-edit `timeout` of 1 s caps the stall.
 5. **A crash disables the gate for the rest of an interactive session.** Only `-p` respawns the server. In interactive sessions the server stays failed until the user reconnects it in `/mcp`, and the hooks fail open silently. The local process must therefore be built not to crash, and a crash must be made visible to the user (DESIGN §4). State on disk still matters for `-p` respawns and resume.
 6. **Validation runs before hooks.** An Edit with invalid input (empty `old_string` on an existing file) fails validation and never reaches PreToolUse. That doesn't matter for leases.
-7. **The server process.** Its cwd is the project directory. Its environment includes `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID` and `CLAUDE_CODE_ENTRYPOINT` (names only were logged). Hook `tool_input.file_path` is absolute.
+7. **The server process.** Its cwd is the project directory. Its environment includes `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `CLAUDE_CODE_SESSION_ID` and `CLAUDE_CODE_ENTRYPOINT` (names only were logged; this list first included `CLAUDE_PID`, which was wrong, see spike f). Hook `tool_input.file_path` is absolute.
 
 ## Input substitution (variants/substitution.json, one `-p` run)
 | `input` value | What the tool received |

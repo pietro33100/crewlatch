@@ -40,6 +40,7 @@ process.stdin.on('end', () => {
     input_keys: Object.keys(input),
     env_names: envNames(),
     env_session_id: process.env.CLAUDE_CODE_SESSION_ID,
+    claude_pid: process.env.CLAUDE_PID,
   });
   // {rand} in --inject becomes a fresh token, so the model can't guess it from earlier context.
   const inject = opt('--inject')?.replace('{rand}', Math.random().toString(36).slice(2, 7).toUpperCase());

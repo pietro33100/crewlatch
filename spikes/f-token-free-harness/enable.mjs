@@ -1,0 +1,22 @@
+// defaultEnabled:false: does --plugin-dir still load the plugin? And from a marketplace, on only where a repo enables it?
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { join } from 'node:path';
+import { cleanEnv, count, runP, sandbox } from './lib.mjs';
+import { startStub } from './stub.mjs';
+const sb = sandbox('e-session-identity'); const stub = await startStub(() => [{ text: 'ok' }]);
+const mf = join(sb.plugin, '.claude-plugin/plugin.json'); const m = JSON.parse(readFileSync(mf, 'utf8'));
+writeFileSync(mf, JSON.stringify({ ...m, defaultEnabled: false, engines: { 'claude-code': '>=2.1.328' } }));
+const starts = () => count(sb.server(), (e) => e.ev === 'start');
+await runP(sb, stub, ['go']); console.log('--plugin-dir, defaultEnabled false → server started:', starts() === 1);
+const env = cleanEnv(sb, stub);
+mkdirSync(join(sb.root, '.claude-plugin')); writeFileSync(join(sb.root, '.claude-plugin/marketplace.json'), JSON.stringify({ name: 'mkt', owner: { name: 'spike' }, plugins: [{ name: m.name, source: './plugin' }] }));
+const cc = (...a) => { try { return execFileSync('claude', a, { cwd: sb.proj, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim().slice(0, 300); } catch (e) { return `exit ${e.status}: ${(e.stdout + e.stderr).slice(0, 300)}`; } };
+console.log(cc('plugin', 'marketplace', 'add', sb.root)); console.log(cc('plugin', 'install', `${m.name}@mkt`));
+const us = join(sb.config, 'settings.json'); console.log('user settings after install:', existsSync(us) ? readFileSync(us, 'utf8').replace(/\s+/g, ' ') : 'none');
+const plain = () => new Promise((r) => { const c = spawn('claude', ['-p', 'go'], { cwd: sb.proj, env, stdio: 'ignore' }); c.on('exit', r); });
+let n = starts(); await plain(); console.log('installed, repo says nothing → started:', starts() > n);
+mkdirSync(join(sb.proj, '.claude')); writeFileSync(join(sb.proj, '.claude/settings.json'), JSON.stringify({ enabledPlugins: { [`${m.name}@mkt`]: true } }));
+n = starts(); await plain(); console.log('repo enables it → started:', starts() > n);
+await stub.close();

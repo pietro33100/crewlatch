@@ -1,4 +1,6 @@
-# Facts Crewlatch relies on (Phase 0, 2026-12-19)
+# Facts Crewlatch relies on (Phase 0, 2026-12-19; re-checked 2026-12-22 on 2.1.355)
+
+**Phase 3 re-check (S-f, `spikes/f-token-free-harness`).** F7, F8, F9 and F14 hold on 2.1.355. F17 was wrong and is corrected. New facts: F39–F42.
 
 These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 27. **Crewlatch's minimum Claude Code is 2.1.328**, the first version with `onFailure` on `mcp_tool`. Everything else used is older or unversioned in the docs. CI and contract tests pin 2.1.353. Each fact has a minimum version where the docs state one, and a source: a research sheet (R1–R5, with doc URLs inside) or a spike (S-a … S-e, with measured numbers). **Bold** marks facts that change the spec. Re-verify everything here when Claude Code's minor version moves.
 
@@ -25,7 +27,7 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 |---|---|---|
 | F15 | `session_id` is in every hook input. It is stable across compaction, `--resume` and `--continue`. It **changes on `/clear`** and on `--fork-session` (source `fork`). | S-e |
 | F16 | **There is one MCP server process per Claude Code process.** It survives `/clear` and in-session `/resume`. A launch with `--resume`, `--continue` or a fork starts a new one. Its env `CLAUDE_CODE_SESSION_ID` is set at spawn, so it goes stale after `/clear`. | S-e, R2 |
-| F17 | The server's cwd is the project directory. It gets `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA`, `CLAUDE_PID` and `CLAUDE_CODE_SESSION_ID`. Command hooks get the same plus their own current `CLAUDE_CODE_SESSION_ID`. | S-a, S-e |
+| F17 | The server's cwd is the project directory. It gets `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA` and `CLAUDE_CODE_SESSION_ID`. **It does not get `CLAUDE_PID`** (corrected 2026-12-22: missing on 2.1.319, .352, .353 and .355). Its parent pid is the Claude Code process, and equals the `CLAUDE_PID` that command hooks get. That is undocumented, so it has a contract test (U3). Command hooks also get their own current `CLAUDE_CODE_SESSION_ID`. | S-a, S-e, S-f |
 | F18 | On shutdown the server gets SIGINT, then SIGTERM after 100 ms, then SIGKILL after another 400 ms. | R2, R4 |
 
 ## Waking an idle session (S-c, interactive, n=5)
@@ -65,3 +67,9 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
   - acknowledged "quiet windows" for exclusive operations, TTL presence, `ask` (blocks for a correlated reply), `wait`, and work handoff.
 
   It integrates with Claude Code through command hooks: SessionStart (a boot digest), UserPromptSubmit (a presence refresh) and SessionEnd. Codex and Pi integrate through an `AGENTS.md` block. Its docs call delivery "pull-on-demand, not a push". Access is one shared Redis credential, with no per-person identity, roles or invites. It has no merge queue. Sources: its README, `docs/integrations.md` and `docs/agent-guide.md`. **We study its ideas only. No code.**
+
+## Phase 3 additions (2026-12-22, Claude Code 2.1.355)
+- F39: **`mcp_tool` hooks may run twice.** Since 2.1.354 they are retried when their server restarts or its connection keeps dropping (changelog). Every `_hook` handler must be idempotent.
+- F40: **`defaultEnabled: false` also applies to `--plugin-dir`:** the plugin doesn't load until `enabledPlugins["<name>@inline"]` is `true` in project, local or flag settings (S-f). From a marketplace, install writes an explicit `false` to user settings, and a repo's `enabledPlugins` overrides it.
+- F41: The real `claude` runs against a loopback Messages API stub with a temporary `CLAUDE_CONFIG_DIR` and a dummy `ANTHROPIC_AUTH_TOKEN`, in `-p` and interactive sessions. No login, no tokens (S-f).
+- F42: The PowerShell tool's input matches Bash's, with the command in `command`. The docs tell hooks that inspect shell commands to match `Bash|PowerShell`.

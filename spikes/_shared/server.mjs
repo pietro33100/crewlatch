@@ -29,6 +29,7 @@ log(LOG, {
   argv: process.argv.slice(2),
   env_names: envNames(),
   env_session_id: process.env.CLAUDE_CODE_SESSION_ID, // not a secret; compared with hook input
+  claude_pid: process.env.CLAUDE_PID,
   channel,
 });
 
