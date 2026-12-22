@@ -141,6 +141,6 @@ Each item's decision is recorded under its heading.
 - **Cost of option 3:** one rule in core's `lease_acquire` and `checkEdit`, with property tests.
 - **As built, beyond the text above:**
   - **It is an exception to invariant 8** ("released after `abandon_grace_min`, and never before"). Such a lease can end earlier, but only by passing to an agent of the same member. The invariant's test now allows exactly that and nothing else.
-  - **A lease moves whole.** If it covers files the new agent didn't ask for, those go to it too, until the time they had. Otherwise teammates could edit files in which this person has uncommitted work.
+  - **A lease moves only if all of it is asked for.** Otherwise it blocks as before. Moving part of it would leave the rest open to teammates, or held by both agents. The edit gate leases one file at a time, so people never notice this rule.
   - **Claiming a task follows the same rule**, with or without an id. Otherwise you could edit a file your last session left, but not claim the task that touches it.
   - **"Offline" is what the relay sees.** If your session loses its connection while another of yours is open, the other one may take over its automatic leases.

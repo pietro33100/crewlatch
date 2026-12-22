@@ -14,7 +14,7 @@ The plugin connects Claude Code to the room: an edit of a file another agent has
 - **CI:** a new job, `contract`, on Ubuntu and Windows with Claude Code pinned to 2.1.355.
 - **Docs:** ADR 0011, ADRs 0001, 0002, 0006, 0007 and 0008 updated, DESIGN §3–6, §8 and §12, FACTS F39–F51, `docs/demo.md`, and A16.
 
-**Tests:** 685 in 54 files (core 247, local 277, CLI 44, the bundles as real processes 10, relay 107), plus 20 contract tests, of which one runs only on Windows and six don't run there.
+**Tests:** 686 in 54 files (core 248, local 277, CLI 44, the bundles as real processes 10, relay 107), plus 20 contract tests, of which one runs only on Windows and six don't run there.
 - Coverage (lines): `packages/local` about 96%, its client 95%, core 100%. `cli/src` is at about 87%, `cli/src/probe` at about 12% and `plugin/src` at 0%: those last two run only inside the contract tests and the bundles, which v8 coverage doesn't see.
 - The push guard is compared with a real bash and a stand-in git, on the integration branch and on a task branch.
 - `pnpm demo --auto` passes: two worktrees and three haiku sessions.
@@ -53,7 +53,8 @@ The plugin connects Claude Code to the room: an edit of a file another agent has
 - The push guard's time test limited the sum of 20 hostile inputs to 2 s; Windows took 2.2 s. Each input now has to stay under the hook's own limit.
 
 **A16, approved and built at the end of the phase:** your next session takes over the automatic leases your last one left, instead of being locked out for up to 30 minutes. `/branch` too. Teammates, sessions that are still open, tasks, and leases asked for are as before.
-- Tests first: examples, a property over all patterns, the exact exception to invariant 8, and the gate, the relay engine and the real Claude Code end to end. 15 planted bugs in the rule: 14 were caught at once, and the last one after a test was added.
+- Tests first: examples, a property over all patterns, the exact exception to invariant 8, and the gate, the relay engine and the real Claude Code end to end. 14 planted bugs in the rule, all caught.
+- **The first version broke invariant 2**, and CI's random walks caught it (`main` hadn't moved). It moved a lease whole, files that weren't asked for included; if the old agent held one of those through a second lease, both agents had it. The plugin leases one file at a time and couldn't have caused it, but core must hold for any client. Now a lease moves only if all of it is asked for. A denser property covers several overlapping leases, and the lease properties are clean at `FC_NUM_RUNS=40000`; the 2,000 used before had missed it.
 - The random walks never reached a lease ended by abandonment. They now include the edit gate's own leases, holders leaving, and people asking for what they left, and `walk-coverage.test.ts` requires every way a lease can end.
 
 **Tests changed to new behaviour** (not weakened):

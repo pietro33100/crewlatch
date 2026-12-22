@@ -55,9 +55,12 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
 - **A lease that gives way (A16).** A new session is a new agent (ADR 0006), so without this rule people would be locked out of the files they were just editing. A live exclusive lease gives way to an agent if all of these hold:
   - it was taken automatically (`auto`) and has no task;
   - its holder is offline;
-  - both agents belong to the same member.
+  - both agents belong to the same member;
+  - the request covers every pattern of the lease.
 
-  It is no conflict for that agent in `checkEdit`, `lease_acquire`, `claim_task` and the scheduler. An exclusive `lease_acquire` or a claim that overlaps it ends it (`lease_released`, reason `taken_over`) and leases the files to the new agent in the same command, so teammates never see them free. The lease moves whole: patterns the request doesn't cover become an automatic lease of the new agent with the old expiry, which isn't renewed until it covers an edit. If the request is refused, nothing moves. For everyone else the lease blocks as before.
+  It is no conflict for that agent in `checkEdit`, `lease_acquire`, `claim_task` and the scheduler. An exclusive `lease_acquire` or a claim that overlaps it ends it (`lease_released`, reason `taken_over`) and leases the files to the new agent in the same command, so teammates never see them free. If the request is refused, nothing moves. For everyone else the lease blocks as before.
+
+  The last condition keeps invariant 2 simple: whatever moves lies inside the request, which has just been checked against every other lease. A first version moved the lease whole, files that weren't asked for included, and broke the invariant when the old agent held one of those files through a second lease. The random walks found it in CI.
 - When `shared_paths` changes, existing leases keep their modes.
 - `checkEdit` refuses a path of `**` or ending in `/**` as `invalid`: a file literally named `**` is legal on POSIX, but it would read as a directory prefix.
 - **Budget:** each agent may hold up to 500 of the room's 2,000 leases, so one agent can't starve the rest. An agent near the cap should lease a directory instead of single files.
