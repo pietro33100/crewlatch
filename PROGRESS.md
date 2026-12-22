@@ -21,6 +21,7 @@ A team can plan work in `tasks.yaml`, approve it, and have agents work through i
 **Tests:** 910 in 69 files, plus 1 that runs only on Windows, and 41 contract tests on the real Claude Code 2.1.356 (2 of them only on Windows).
 - Coverage (lines): 91.7% overall, core over 99%, `packages/local` 97%, `cli/src/tasks` 99%.
 - Both suites also pass side by side. Property tests pass with 2,000 runs each.
+- `pnpm demo --auto` passes with haiku, and now imports its tasks from a `tasks.yaml`. The slowest edit check took 10 ms, and an urgent message woke an idle session in 44 ms.
 - **Teeth check:** 66 planted bugs. Four survived at first, and one of those changed nothing, so the option it removed is gone. The tests now catch the rest.
 
 **Measured** (macOS, Node 24.18, Claude Code 2.1.356):
@@ -363,7 +364,6 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - If only a password helper such as VS Code's has the login for `origin`, fetching at claim time fails, and Claude is told to fetch by itself.
   - `shared_paths` can only be chosen when a room is made.
   - `claude -p` prints `SessionEnd hook … failed: MCP server … is not connected` as it exits. The hook is from Phase 3 and never arrives there (F44); the relay notices the closed connection instead.
-  - `pnpm demo --auto` hasn't been run since the demo began to import its tasks from `tasks.yaml`. That file was checked with the real CLI.
 - Carried over from Phase 0:
   - An interactive session doesn't restart a crashed local process (A11: the user is told within one turn).
   - The asyncRewake waiter is deaf after its `timeout` (4 h), so it re-arms at every Stop.
