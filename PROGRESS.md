@@ -1,7 +1,56 @@
 # Progress
 
 ## Current phase
-**Phase 3: the local agent process, the plugin and the CLI. Complete.** Branch `phase-3`, from `phase-2`, pushed on 2026-12-22. CI runs six jobs on it: the tests on Ubuntu and Windows with Node 24 and 26, and the contract tests on both systems. `main` moves to it once they are green. Nothing has been deployed. Phase 4 starts in plan mode in a new session.
+**Phase 4: messaging and delivery. Complete, waiting for your review.** Branch `phase-4`, from `phase-3`. Not pushed. Phase 5 starts in plan mode in a new session.
+
+## Phase 4 (2026-12-22)
+Agents can now write to each other, and an urgent message reaches an agent by itself. ADR 0012 records the design; A17 and A18 the changes to the spec.
+
+**Built:**
+- **`send`, `inbox` and `contract`**, which makes seven tools. Messages that concern an agent come with its next prompt; urgent ones after its next tool call, or by waking its idle session.
+- **Loop guards** (A18): limits per sender, on repeats, on threads without a person, per turn, and on wakes. Core enforces them for every relay.
+- **`/crewlatch:say` and `crewlatch say`**, for people. An agent can't use them by itself.
+- **The edit gate waits up to 5 s** instead of 1 s (A17). An edit that still goes unchecked is named to Claude in one line, checked again later, and counted.
+- **`crewlatch doctor --stats`**: edits checked, refused and unchecked by reason, hook times, characters added to the context, messages and wakes; per repo and per session.
+- **U4**, a fourth behaviour of Claude Code that we rely on and its docs don't promise: a wake starts a turn that we recognise. Checked like U1–U3.
+- **`pnpm demo --clean`**, and a message step in the demo.
+
+**Tests:** 800 in 60 files, plus 1 that runs only on Windows, and 35 contract tests on the real Claude Code (2 of them only on Windows). All pass, with the two suites running side by side. Coverage by lines: core 99.8% or more, `local` 96%, everything 91%.
+- Property tests at `FC_NUM_RUNS=2000` pass. They first found a gap in our own test walk: its new step ran four commands, and the checks saw only the last. A step is now one command at most.
+- `pnpm demo --auto` passes with haiku, message step included.
+- **Teeth check:** 60 planted bugs. Each is now caught by a test, except one that changes nothing.
+- Linux and Windows haven't run this phase's code yet: that is CI's job, after a push.
+
+**Measured** (macOS, Node 24.18, Claude Code 2.1.355 and 2.1.356):
+
+| | Result | Limit |
+|---|---|---|
+| Urgent message to the model's request, idle session | 51–66 ms; 0.4–1.4 s with the whole test suite running beside it | 2 s |
+| Normal and low messages to an idle session | no wake, no request | none |
+| Two real Claude Codes that answer everything, urgently | silent after 7 messages: one a person asked for, 6 on their own | |
+| 7 tools and the instructions | about 940 tokens | 2,000 |
+| Server frozen for 2 s during an edit | still refused | |
+| Server frozen for 5.8 s | the edit goes on; Claude is told who holds the file, and it is counted | |
+
+**Review** (a fresh reviewer subagent, against the acceptance criteria): five of six passed. Fixed, each with a test that failed first:
+- **In `open` rooms, edits counted as checked while the relay was away** (the failed criterion).
+- **Messages could be lost**: to a person who came back in a new session, and to whoever held a file or task but gave it up before reading. The second kind could also reach the wrong agent.
+- **Two agents that wrote to each other by their people's names were never stopped by the thread limit**, only by the cap on wakes.
+- Task titles, goals and notes weren't defused as messages are, and invisible or look-alike characters got past it.
+- A process that another one had replaced overwrote its successor's record, so messages came twice.
+- Seven of the reviewer's 13 planted bugs had survived our tests.
+- Smaller: `crewlatch say` through `pnpm exec` and others, a prompt that starts with a tag, half an emoji, one's own words coming back.
+
+**Found and fixed while testing:**
+- **`crewlatch` isn't always on the PATH** of Claude's shell (F62): if `~/.zshrc` fails or takes over 10 s, Claude Code leaves out every plugin's `bin/`. `say` and `join` now give the full path too. **Phase 6's `crewlatch merge` must do the same.**
+- An agent could speak as its person if the plugin's path had a space in it.
+- After a hang, the hook that names an unchecked file could overrun its own limit, so Claude heard one step late.
+
+**Tests changed to new behaviour** (not weakened):
+- core: the 1,000-message ring test advances its clock (rate limit); `inv9`, `hardening`, `walk-coverage` and the walk generator know the new messages.
+- local: the tool list and its budget (4 tools within 1,200 tokens → 7 within 2,000), the deny text (`send`), the gate's two waits, the waiter that stays.
+- cli and plugin: four behaviours in doctor (U4), and the bundle tests for the tool list and the waiter.
+- `compat.json` started again, because its entries were recorded before U4 existed. It has 2.1.355 and 2.1.356 on macOS.
 
 ## Phase 3 (2026-12-22)
 The plugin connects Claude Code to the room: an edit of a file another agent has leased is denied. ADR 0011 records the design.
@@ -229,9 +278,12 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - Tools say `low`, `normal`, `high` and `urgent` instead of the spec's 0–3.
   - A16, option 3: automatic leases without a task pass from your offline sessions to your next one. It is an exception to invariant 8. `main` was approved to move to `phase-3` with it.
 
+- **Phase 4 (2026-12-22, approved with the plan):** A17 (gate limit 5 s, unchecked edits named and counted) and A18 (sending limits, `reply_to`, `say`, no monitor fallback).
+
 ## Next
-1. **Phase 4**, starting in plan mode: `send`, `inbox`, `contract`, the digest, PostToolBatch, the waiter's long poll, `doctor --stats`.
-2. Phase branches stay stacked: `phase-4` starts from `phase-3`, and `main` is fast-forwarded once a phase's CI is green.
+1. **Push `phase-4`** once approved, so that CI runs it on Linux and Windows. `packages/plugin/compat.json` then needs its Linux entry for 2.1.355 from the `contract` job; until it has one, doctor probes there by itself.
+2. **Phase 5**, starting in plan mode: tasks end to end, the nudge to claim the next task, and following a task's contracts automatically.
+3. Phase branches stay stacked: `phase-5` starts from `phase-4`, and `main` is fast-forwarded once a phase's CI is green.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
@@ -245,17 +297,23 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **The lease index** is a per-process cache of 16 rooms. A relay hosting more rooms in one isolate rebuilds the index when it switches; correct, just slower.
 - **From Phase 3:**
   - **Windows is only partly tested.** U1, U3, the lease gate and the end of `claude -p` are checked there in CI. There is no pseudo-terminal we can drive, so the U2, crash and `/branch` contract tests don't run on it, and doctor says `NOT CHECKED` for U2. How an interactive session ends there is unknown (F50).
-  - **The first edit can still go unchecked** if connecting to the room takes longer than the gate can wait (600 ms, on top of the first prompt's 1.5 s). Nothing tells Claude about it yet; Phase 4's delivery could.
-  - **So can any edit, if the machine is so busy that our answer takes over 1 s.** Claude Code then drops the hook and lets the edit through. Seen once, on a 4-core Windows runner with about a dozen Claude Codes at once; the check itself takes a few milliseconds. The contract tests now start fewer at a time, which avoids it there but doesn't change the limit. A longer hook timeout would, at the price of a longer wait per edit when our process hangs (DESIGN §3 chose 1 s). **To decide in Phase 4's plan.**
+  - **An edit can still go unchecked** if the room takes over 3 s to connect, or our answer over 5 s (A17). Claude is then told which file it was, and it is counted.
   - **Agents can't land work until Phase 6.** The push guard blocks pushes to the integration branch, and `crewlatch merge` doesn't exist yet. A person merges.
   - The push guard doesn't expand variables or aliases, or open scripts. Shell commands can also write files without the gate. Phase 6's git guards are the backstop for both.
   - Until there is a marketplace (Phase 8), sessions start with `--plugin-dir` and a `--settings` line, which `join` prints.
   - Two `relay dev` on the same state folder fail with `database is locked`.
   - The probe types into a real terminal session, so it depends on the wording of Claude Code's first-launch dialogs. If that changes, U2 becomes `NOT CHECKED`, not a false pass.
   - `claude plugin validate` gives one warning: no icon.
+- **From Phase 4** (ADR 0012, Consequences):
+  - After Esc or an API error an urgent message waits for the next prompt, because no Stop hook runs (F59). `claude -p` can't be woken.
+  - After reconnecting in `/mcp`, an idle session can't be woken until its next turn has ended.
+  - If our server isn't connected for a whole turn, there is no line per file, only the warning that it isn't running.
+  - Prompts from `/loop` count as a person's, so they start the loop guards' counts again.
+  - The guard on `crewlatch say` reads the command, as the push guard does. It isn't a sandbox.
+  - U4, like U2, can't be tested on Windows.
+  - Earlier demos left traces in Claude Code's configuration on this machine; `pnpm demo --clean` lists and removes them.
 - Carried over from Phase 0:
   - An interactive session doesn't restart a crashed local process (A11: the user is told within one turn).
-  - The asyncRewake waiter is deaf after its `timeout`, so it re-arms at every Stop.
-  - The asyncRewake and monitor wakes are untested in `-p` mode.
+  - The asyncRewake waiter is deaf after its `timeout` (4 h), so it re-arms at every Stop.
   - `additionalContext` on SessionStart(`clear`) is not separately verified in the real Claude Code.
   - The Stop waiter costs about 60 ms of CPU in unconfigured repos.
