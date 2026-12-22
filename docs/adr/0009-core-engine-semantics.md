@@ -1,6 +1,6 @@
 # ADR 0009: Core engine semantics
 
-- Status: Accepted (Phase 1). The idempotency rule follows your plan review on 2026-12-19. A14 (literal `[ ]` and `( )`, refused braces) was approved on 2026-12-20.
+- Status: Accepted (Phase 1). The idempotency rule follows your plan review on 2026-12-19. A14 (literal `[ ]` and `( )`, refused braces) was approved on 2026-12-20, and A16 (your next session takes over what your last one left leased) on 2026-12-22.
 - Date: 2026-12-19
 
 ## Context
@@ -47,11 +47,17 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
 - **Claim leases:** the task's `touches` are split the same way into at most two leases, exclusive first. They are linked to the task (`task.lease_ids`) and last `lease_ttl_min`; the client renews them while the task stays claimed (DESIGN §5). They are released when the task is released, merged, cancelled or abandoned.
 - **`checkEdit` order:**
   1. under `shared_paths`: allowed;
-  2. another agent's **live exclusive** lease covers the path: **blocked**;
+  2. another agent's **live exclusive** lease covers the path: **blocked**, unless it gives way to me (below): then free, even if I hold a shared lease on it;
   3. a live lease of mine covers it: allowed;
   4. otherwise free, under the room's `edit_policy`.
   
   A shared lease of mine never overrides someone else's exclusive one. This corrects the earlier order in DESIGN §5.
+- **A lease that gives way (A16).** A new session is a new agent (ADR 0006), so without this rule people would be locked out of the files they were just editing. A live exclusive lease gives way to an agent if all of these hold:
+  - it was taken automatically (`auto`) and has no task;
+  - its holder is offline;
+  - both agents belong to the same member.
+
+  It is no conflict for that agent in `checkEdit`, `lease_acquire`, `claim_task` and the scheduler. An exclusive `lease_acquire` or a claim that overlaps it ends it (`lease_released`, reason `taken_over`) and leases the files to the new agent in the same command, so teammates never see them free. The lease moves whole: patterns the request doesn't cover become an automatic lease of the new agent with the old expiry, which isn't renewed until it covers an edit. If the request is refused, nothing moves. For everyone else the lease blocks as before.
 - When `shared_paths` changes, existing leases keep their modes.
 - `checkEdit` refuses a path of `**` or ending in `/**` as `invalid`: a file literally named `**` is legal on POSIX, but it would read as a directory prefix.
 - **Budget:** each agent may hold up to 500 of the room's 2,000 leases, so one agent can't starve the rest. An agent near the cap should lease a directory instead of single files.
@@ -101,7 +107,7 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
 - **The agent cap** (50) counts only agents that aren't offline, so old sessions don't fill the room. It applies to reconnects too: a known offline agent can't come back while 50 others are connected.
 - **Agent records** are capped at 200, offline ones included. A new agent past that forgets the least recently seen offline agent holding no task and no lease (`agent_forgotten`, which also drops its contract subscriptions). If every offline agent still holds work, the new agent gets `too_large`.
 - **Revoking** a member takes their agents offline. Abandonment then releases their work after the grace period. The last admin can't be revoked.
-- **Abandonment** (invariant 8) happens at the first tick at or after the agent's deadline: the later of `offline_at` plus the grace in force when it went offline (recorded in `agent_offline` as `abandon_at`) and `offline_at` plus the current grace. Changing `abandon_grace_min` therefore never shortens anyone's grace period; raising it extends it. It releases the agent's leases, returns its active tasks to `ready` with their branches kept, and frees the slot if the agent held it. A reconnect before then clears `offline_at`.
+- **Abandonment** (invariant 8) happens at the first tick at or after the agent's deadline: the later of `offline_at` plus the grace in force when it went offline (recorded in `agent_offline` as `abandon_at`) and `offline_at` plus the current grace. Changing `abandon_grace_min` therefore never shortens anyone's grace period; raising it extends it. It releases the agent's leases, returns its active tasks to `ready` with their branches kept, and frees the slot if the agent held it. A reconnect before then clears `offline_at`. The one thing that may end earlier is an automatic lease without a task, by passing to the same member's next agent (A16).
 - **Pause** stops new claims only. Merges, the slot and messages keep working.
 
 ### Messages and contracts

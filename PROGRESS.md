@@ -12,9 +12,9 @@ The plugin connects Claude Code to the room: an edit of a file another agent has
 - **`packages/cli`**: `relay dev`, `room create`, `invite`, `join`, `doctor`.
 - **The guard against Claude Code changing under us** (three behaviours its docs don't promise: U1, U2, U3): contract tests on the real `claude`, checks at run time that warn within the turn, and `crewlatch doctor`, which probes versions it doesn't know and exits 1 with a banner if one is broken. The probe and the contract tests run against a local stub: no login, no tokens.
 - **CI:** a new job, `contract`, on Ubuntu and Windows with Claude Code pinned to 2.1.355.
-- **Docs:** ADR 0011, ADRs 0001, 0002, 0006, 0007 and 0008 updated, DESIGN §3–6, §8 and §12, FACTS F39–F51, `docs/demo.md`, and A16 (open).
+- **Docs:** ADR 0011, ADRs 0001, 0002, 0006, 0007 and 0008 updated, DESIGN §3–6, §8 and §12, FACTS F39–F51, `docs/demo.md`, and A16.
 
-**Tests:** 675 in 53 files (core 239, local 275, CLI 44, the bundles as real processes 10, relay 107), plus 19 contract tests, of which one runs only on Windows and six don't run there.
+**Tests:** 685 in 54 files (core 247, local 277, CLI 44, the bundles as real processes 10, relay 107), plus 20 contract tests, of which one runs only on Windows and six don't run there.
 - Coverage (lines): `packages/local` about 96%, its client 95%, core 100%. `cli/src` is at about 87%, `cli/src/probe` at about 12% and `plugin/src` at 0%: those last two run only inside the contract tests and the bundles, which v8 coverage doesn't see.
 - The push guard is compared with a real bash and a stand-in git, on the integration branch and on a task branch.
 - `pnpm demo --auto` passes: two worktrees and three haiku sessions.
@@ -52,7 +52,13 @@ The plugin connects Claude Code to the room: an edit of a file another agent has
 - **On a slow machine, doctor called Claude Code broken.** The launch hook hit its 3 s limit, and the U3 check took its silence for a missing `CLAUDE_PID`. The limit is 10 s now, and a `FAIL` for U3 needs evidence.
 - The push guard's time test limited the sum of 20 hostile inputs to 2 s; Windows took 2.2 s. Each input now has to stay under the hook's own limit.
 
+**A16, approved and built at the end of the phase:** your next session takes over the automatic leases your last one left, instead of being locked out for up to 30 minutes. `/branch` too. Teammates, sessions that are still open, tasks, and leases asked for are as before.
+- Tests first: examples, a property over all patterns, the exact exception to invariant 8, and the gate, the relay engine and the real Claude Code end to end. 15 planted bugs in the rule: 14 were caught at once, and the last one after a test was added.
+- The random walks never reached a lease ended by abandonment. They now include the edit gate's own leases, holders leaving, and people asking for what they left, and `walk-coverage.test.ts` requires every way a lease can end.
+
 **Tests changed to new behaviour** (not weakened):
+- The push guard's time test measures CPU time, against the same limit. Wall-clock time failed on a busy machine: 1.3 s for work that takes 0.07 s.
+- "Switches agents on an edit too" holds its file with a claimed task, not an automatic lease (A16).
 - Releasing one of two patterns is refused (was: both released).
 - `lease` answers repeat the caller's own patterns, and `claim_task` lists leases after the label.
 - Two `room create` tests were replaced by ones that run the printed steps against a bare origin.
@@ -220,12 +226,11 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - The Stop nudge moved from Phase 3 to Phase 5, because it needs merged tasks.
   - Contract tests fail without `claude`; they never skip. CI pins the Claude Code version. There is no scheduled run on the newest version.
   - Tools say `low`, `normal`, `high` and `urgent` instead of the spec's 0–3.
+  - A16, option 3: automatic leases without a task pass from your offline sessions to your next one. It is an exception to invariant 8. `main` was approved to move to `phase-3` with it.
 
 ## Next
-1. **Decide A16** (`docs/AMENDMENTS.md`): your own ended session, or the original after `/branch`, blocks your next session's edits for up to 30 minutes. Option 3 is recommended.
-2. **Fast-forward `main` to `phase-3`** once CI is green on its last commit.
-3. **Phase 4**, starting in plan mode: `send`, `inbox`, `contract`, the digest, PostToolBatch, the waiter's long poll, `doctor --stats`.
-4. Phase branches stay stacked: `phase-4` starts from `phase-3`, and `main` is fast-forwarded once a phase's CI is green.
+1. **Phase 4**, starting in plan mode: `send`, `inbox`, `contract`, the digest, PostToolBatch, the waiter's long poll, `doctor --stats`.
+2. Phase branches stay stacked: `phase-4` starts from `phase-3`, and `main` is fast-forwarded once a phase's CI is green.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.

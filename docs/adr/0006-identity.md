@@ -23,4 +23,4 @@
 - Nothing that identifies the user leaves the machine. The relay sees an `agent_id` it issued itself, and a `machine_label` the human chose (default `machine-<4 hex>`, never the hostname). It never sees session ids, paths or usernames.
 
 ## Consequences
-`/clear` is a cheap way for a human to reset Claude's context without losing their place in the room. Two `claude` processes in the same worktree are two agents. Their leases can conflict with each other, which is correct.
+`/clear` is a cheap way for a human to reset Claude's context without losing their place in the room. Two `claude` processes in the same worktree are two agents. Their leases can conflict with each other, which is correct. Once one of them ends, its automatic leases give way to the other, or to that person's next session (A16, ADR 0009).

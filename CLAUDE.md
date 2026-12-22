@@ -10,7 +10,7 @@ Crewlatch lets Claude Code agents on different machines, run by different people
 - `docs/MASTER_PROMPT.md` (the v0.1 spec);
 - `docs/DESIGN.md` (how we build it);
 - `docs/adr/` (decisions);
-- `docs/AMENDMENTS.md` (spec changes: A1–A15 approved, A16 open);
+- `docs/AMENDMENTS.md` (spec changes: A1–A16, all approved);
 - `PROGRESS.md` (phase status, next steps, known issues).
 
 Read PROGRESS first in every session.

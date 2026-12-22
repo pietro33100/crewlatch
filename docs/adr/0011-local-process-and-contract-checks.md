@@ -1,6 +1,6 @@
 # ADR 0011: The local process, and how we notice when Claude Code changes under us
 
-- Status: Accepted with the Phase 3 plan on 2026-12-22. One open proposal: A16.
+- Status: Accepted with the Phase 3 plan on 2026-12-22.
 - Date: 2026-12-22. Tested on Claude Code 2.1.355: macOS, Ubuntu, and Windows without U2.
 
 ## Context

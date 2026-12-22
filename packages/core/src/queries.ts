@@ -30,7 +30,8 @@ export type EditCheck =
 /**
  * May `agentId` edit `path` now? Order (ADR 0009): shared_paths, then another
  * agent's live exclusive lease (blocked, even if I hold a shared lease too; but
- * free if it gives way to me, A16), then a live lease of mine, then free under the room's edit policy.
+ * free if it gives way to me, A16), then a live lease of mine, then free under
+ * the room's edit policy.
  */
 export const checkEdit = (
   s: RoomState,
