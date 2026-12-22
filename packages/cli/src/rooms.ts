@@ -132,6 +132,14 @@ export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
     throw new Fail(`${flag[field as keyof typeof flag] ?? "a setting"} isn't valid`);
   }
   const branch = settings.data.integration_branch;
+  for (const at of [branch, `origin/${branch}`]) {
+    const ref = `refs/${at === branch ? "heads" : "remotes"}/${at}`;
+    if (git(repo.root, "cat-file", "-e", `${ref}:${CONFIG_FILE}`) !== null) {
+      throw new Fail(
+        `${at} already has ${CONFIG_FILE}, so this repo has a room. Switch to ${branch}, then run: crewlatch join <invite code>`,
+      );
+    }
+  }
   const name = await memberName(io, o.name);
   const label = machineLabel(o.label);
   const secret = await createSecret(io, relay);
@@ -151,36 +159,67 @@ export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
   io.out(`  Invite code: ${room.invite.code}`);
   io.out(`  It works ${times(room.invite.uses)}, for 24 hours. Send it privately.`);
   io.out("");
-  const made = makeBranch(repo, branch);
-  io.out(made.line);
+  const next = integrationBranch(repo, branch);
+  io.out(next.line);
   io.out("Next, so teammates can join:");
-  io.out(`  git add ${CONFIG_FILE} && git commit -m "Add the Crewlatch room"`);
-  if (made.exists) io.out(`  git push -u origin ${branch}`);
-  io.out("They pull, then run: crewlatch join <invite code>");
+  for (const s of next.steps) io.out(`  ${s}`);
+  io.out(`They ${next.arrive}, then run: crewlatch join <invite code>`);
   io.out("");
   for (const l of launchHint(io)) io.out(l);
   await offerTools(io, repo);
 };
 
-/** Makes the integration branch if it's missing. Never pushes it. */
-const makeBranch = (repo: RepoRoot, branch: string): { line: string; exists: boolean } => {
-  const has = (ref: string): boolean =>
-    git(repo.root, "show-ref", "--verify", "--quiet", ref) !== null;
-  if (has(`refs/heads/${branch}`)) {
-    return { line: `The integration branch ${branch} is already here.`, exists: true };
+interface Next {
+  line: string;
+  steps: string[];
+  /** How a teammate gets a checkout that has the config. */
+  arrive: string;
+}
+
+/**
+ * Makes the integration branch if it's missing, and says what is left to do.
+ * The config has to be on that branch, because tasks' branches start there and
+ * Crewlatch is off in a checkout without it; and best on the current one too.
+ * Nothing is committed or pushed here.
+ */
+const integrationBranch = (repo: RepoRoot, branch: string): Next => {
+  const ok = (...args: string[]): boolean => git(repo.root, ...args) !== null;
+  const commit = `git add ${CONFIG_FILE} && git commit -m "Add the Crewlatch room"`;
+  const push = (...refs: string[]): string => `git push -u origin ${refs.join(" ")}`;
+  const switched = { arrive: `check out ${branch}` };
+
+  const here = git(repo.root, "symbolic-ref", "--short", "--quiet", "HEAD");
+  if (here === branch) {
+    const line = `The integration branch ${branch} is already here.`;
+    return { line, steps: [commit, push(branch)], ...switched };
   }
-  const remote = `origin/${branch}`;
-  const from = has(`refs/remotes/${remote}`) ? remote : "HEAD";
-  if (git(repo.root, "branch", "--no-track", branch, from) !== null) {
-    return {
-      line: `Made the integration branch ${branch} from ${from}. It isn't pushed.`,
-      exists: true,
-    };
+  // It goes into a command that people paste, and git allows `;` and `$` in it.
+  const plain = here !== null && /^\w[\w./-]*$/.test(here);
+  if (!ok("rev-parse", "--verify", "--quiet", "HEAD")) {
+    const line = `There's no commit yet, so the steps below make the integration branch ${branch}.`;
+    return plain
+      ? { line, steps: [commit, `git branch ${branch}`, push(here, branch)], arrive: "pull" }
+      : { line, steps: [`git switch -c ${branch}`, commit, push(branch)], ...switched };
   }
-  return {
-    line: `Couldn't make the integration branch ${branch} (is there a commit yet?). Make it yourself: git branch ${branch}`,
-    exists: false,
-  };
+
+  const local = `refs/heads/${branch}`;
+  let line = `The integration branch ${branch} is already here.`;
+  if (!ok("show-ref", "--verify", "--quiet", local)) {
+    const remote = ok("show-ref", "--verify", "--quiet", `refs/remotes/origin/${branch}`);
+    const from = remote ? `origin/${branch}` : "HEAD";
+    if (!ok("branch", "--no-track", branch, from)) {
+      return {
+        line: `Couldn't make the integration branch ${branch}: another branch's name may clash with it.`,
+        steps: [`git switch -c ${branch}`, commit, push(branch)],
+        ...switched,
+      };
+    }
+    line = `Made the integration branch ${branch} from ${from}. It isn't pushed.`;
+  }
+  // `git fetch .` moves a branch that isn't checked out, and only ever forwards.
+  return plain && ok("merge-base", "--is-ancestor", local, "HEAD")
+    ? { line, steps: [commit, `git fetch . HEAD:${branch}`, push(here, branch)], arrive: "pull" }
+    : { line, steps: [`git switch ${branch}`, commit, push(branch)], ...switched };
 };
 
 const NOT_READY: Readonly<Record<Exclude<LoadedRepo["kind"], "ready">, string>> = {

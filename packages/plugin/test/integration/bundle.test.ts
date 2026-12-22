@@ -288,6 +288,21 @@ describe("the crewlatch command", () => {
     return { code: r.status, out: r.stdout + r.stderr };
   };
 
+  it("ends quietly when nobody reads its output, as in `| head`", async () => {
+    const child = spawn(process.execPath, [dist("cli.js"), "--help"], {
+      cwd: repo,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    children.push(child);
+    child.stdout?.destroy();
+    let err = "";
+    child.stderr?.on("data", (d) => {
+      err += String(d);
+    });
+    await new Promise((r) => child.once("close", r));
+    expect(err).toBe("");
+  });
+
   it("creates a room and brings a second clone into it", () => {
     const made = crewlatch(repo, "room", "create", "--relay", inject("relay"), "--name", "Ada");
     expect(made).toMatchObject({ code: 0 });

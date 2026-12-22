@@ -1,9 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type Credentials, findRepo } from "../../local/src/repo.js";
 import { TOOLS_RULE } from "../src/files.js";
-import { relayUrl } from "../src/relay.js";
+import { asMember, relayUrl } from "../src/relay.js";
 import { Bench, git, RELAY } from "./support/bench.js";
 
 let b: Bench;
@@ -36,7 +47,6 @@ describe("room create", () => {
     expect(b.invite).toMatch(/^[0-9A-Z]{26}$/);
     // Nothing is pushed or committed, and the token and the secret are never shown.
     expect(git(b.repo, "status", "--short")).toBe("?? .crewlatch.json");
-    expect(b.out).toContain("git push -u origin hack/main");
     expect(b.out).not.toContain(b.credentials().token);
     expect(b.out).not.toContain("the-create-secret");
     expect(b.out).toContain(`claude --plugin-dir "${b.plugin}"`);
@@ -47,19 +57,105 @@ describe("room create", () => {
     expect(b.credentials().machine_label).toMatch(/^machine-[0-9a-f]{4}$/);
   });
 
-  it("starts the integration branch from the remote's, if there is one", async () => {
-    git(b.repo, "update-ref", "refs/remotes/origin/hack/main", "HEAD");
-    await b.create();
-    expect(b.out).toContain("Made the integration branch hack/main from origin/hack/main");
-    await b.run(["room", "create", "--relay", RELAY, "--name", "Ada"]);
-    expect(b.out).toContain("already here, so this repo has a room");
+  describe("the steps it prints", () => {
+    /** Runs them, then looks at what a teammate gets: on arrival, and on a task's branch. */
+    const follow = (): { arrival: boolean; task: boolean; branch: string } => {
+      const steps = b.out.split("\n").filter((l) => l.startsWith("  git "));
+      for (const s of steps) {
+        execSync(s, {
+          cwd: b.repo,
+          stdio: "ignore",
+          env: {
+            ...process.env,
+            ...{ GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid" },
+            ...{ GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" },
+          },
+        });
+      }
+      const theirs = join(b.dir, "theirs");
+      git(b.dir, "clone", "-q", join(b.dir, "origin"), "theirs");
+      const told = /They (?:pull|check out (\S+)), then run: crewlatch join/.exec(b.out);
+      if (told?.[1] !== undefined) git(theirs, "switch", "-q", told[1]);
+      const has = () => existsSync(join(theirs, ".crewlatch.json"));
+      const arrival = told !== null && has();
+      git(theirs, "switch", "-q", "-c", "task/x", "origin/hack/main");
+      return { arrival, task: has(), branch: git(b.repo, "branch", "--show-current") };
+    };
+    const commit = (name: string): void => {
+      writeFileSync(join(b.repo, name), name);
+      git(b.repo, "add", name);
+      git(b.repo, "commit", "-q", "-m", name);
+    };
+    beforeEach(() => {
+      git(b.dir, "init", "-q", "--bare", "-b", "main", "origin");
+      git(b.repo, "remote", "add", "origin", join(b.dir, "origin"));
+    });
+
+    it("give everyone the config in a new repo", async () => {
+      await b.create();
+      expect(b.out).toContain("Made the integration branch hack/main from HEAD");
+      expect(follow()).toEqual({ arrival: true, task: true, branch: "main" });
+    });
+
+    it("do so from the integration branch itself", async () => {
+      git(b.repo, "push", "-q", "origin", "main");
+      git(b.repo, "switch", "-q", "-c", "hack/main");
+      await b.create();
+      expect(b.out).toContain("already here");
+      expect(follow()).toEqual({ arrival: true, task: true, branch: "hack/main" });
+    });
+
+    it("do so when the integration branch has gone its own way", async () => {
+      git(b.repo, "switch", "-q", "-c", "hack/main");
+      commit("theirs.txt");
+      git(b.repo, "switch", "-q", "main");
+      commit("ours.txt");
+      git(b.repo, "push", "-q", "origin", "main");
+      await b.create();
+      expect(follow()).toEqual({ arrival: true, task: true, branch: "hack/main" });
+    });
+
+    it("do so when only the remote has the integration branch", async () => {
+      git(b.repo, "switch", "-q", "-c", "hack/main");
+      commit("theirs.txt");
+      git(b.repo, "push", "-q", "origin", "main", "hack/main");
+      git(b.repo, "switch", "-q", "main");
+      git(b.repo, "branch", "-D", "hack/main");
+      await b.create();
+      expect(b.out).toContain("Made the integration branch hack/main from origin/hack/main");
+      expect(follow()).toEqual({ arrival: true, task: true, branch: "hack/main" });
+    });
+
+    it("do so in a repo without a commit, and on a detached HEAD", async () => {
+      git(b.repo, "update-ref", "-d", "HEAD");
+      expect(await b.create()).toBe(0);
+      expect(b.out).toContain("no commit yet");
+      expect(follow()).toEqual({ arrival: true, task: true, branch: "main" });
+    });
+
+    it("never put a branch's odd name into a command", async () => {
+      git(b.repo, "switch", "-q", "-c", "x;touch$IFS$PWD/pwned");
+      git(b.repo, "push", "-q", "origin", "HEAD:main");
+      await b.create();
+      expect(b.out).not.toContain("pwned");
+      expect(follow()).toEqual({ arrival: true, task: true, branch: "hack/main" });
+    });
   });
 
-  it("explains an empty repo, and works anyway", async () => {
-    git(b.repo, "update-ref", "-d", "HEAD");
-    expect(await b.create()).toBe(0);
-    expect(b.out).toContain("Couldn't make the integration branch hack/main");
-    expect(b.out).not.toContain("git push -u origin");
+  it("won't make a second room when the integration branch already has one", async () => {
+    await b.create();
+    git(b.repo, "add", ".crewlatch.json");
+    git(b.repo, "commit", "-q", "-m", "room");
+    git(b.repo, "update-ref", "refs/remotes/origin/hack/main", "HEAD");
+    git(b.repo, "branch", "-f", "hack/main", "HEAD~1");
+    git(b.repo, "reset", "-q", "--hard", "HEAD~1");
+    const before = b.requests.length;
+    expect(await b.create("--replace")).toBe(1);
+    expect(b.out).toContain("origin/hack/main already has .crewlatch.json");
+    expect(b.requests.length).toBe(before);
+    git(b.repo, "reset", "-q", "--hard", "origin/hack/main");
+    expect(await b.create()).toBe(1);
+    expect(b.out).toContain("already here, so this repo has a room");
   });
 
   it("changes nothing when it can't go ahead", async () => {
@@ -97,6 +193,17 @@ describe("room create", () => {
     };
     await b.create();
     expect(b.out).toContain(`can't reach the relay at ${RELAY}`);
+  });
+
+  it("won't print an invite code that isn't one", async () => {
+    b.respond = async () =>
+      Response.json({
+        ...{ room_id: "r_x", member_id: "m_x", token: "tok" },
+        invite: { code: "\u001b]0;evil\u0007X", expires_at: 1, uses: 1 },
+      });
+    expect(await b.create()).toBe(1);
+    expect(b.out).toContain("an answer that isn't Crewlatch's");
+    expect(b.out).not.toContain("evil");
   });
 
   it("asks a person for what's missing, without echoing the secret", async () => {
@@ -151,6 +258,20 @@ describe("invite and join", () => {
     expect(b.out).toContain("ADMIN");
   });
 
+  it("never sends a local path or the token", async () => {
+    await b.create();
+    const repo = findRepo(b.repo);
+    if (repo === null) throw new Error("no repo");
+    const creds = b.credentials() as unknown as Credentials;
+    for (const text of [join(b.repo, "src/a.ts"), creds.token, homedir()]) {
+      const r = await asMember(b.io(), creds, repo.root, (m) => m.cmd("invite_create", { text }));
+      expect(r).toMatchObject({ ok: true, value: { ok: false, code: "bad_request" } });
+    }
+    const sent = b.hub.sockets.flatMap((s) => s.sentByClient.slice(1)).join("\n");
+    expect(sent).not.toContain(b.repo);
+    expect(sent).not.toContain(creds.token);
+  });
+
   it("explains itself outside a room, without a code, and with the relay gone", async () => {
     expect(await b.run(["join", "X", "--name", "Bo"])).toBe(1);
     expect(b.out).toContain("no .crewlatch.json here");
@@ -196,6 +317,20 @@ describe("the y/N about tool prompts (A12)", () => {
     b.asked = [];
     await b.run(["join"]); // already allowed: nothing to ask
     expect(b.asked).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the file's mode, and a link a link", async () => {
+    await b.create();
+    b.interactive = true;
+    const real = join(b.home, "settings.json");
+    writeFileSync(real, "{}", { mode: 0o600 });
+    mkdirSync(join(b.repo, ".claude"));
+    symlinkSync(real, localSettings(b.repo));
+    b.answers = ["y"];
+    await b.run(["join"]);
+    expect(lstatSync(localSettings(b.repo)).isSymbolicLink()).toBe(true);
+    expect(read(real)).toEqual({ permissions: { allow: [TOOLS_RULE] } });
+    expect(statSync(real).mode & 0o777).toBe(0o600);
   });
 
   it("leaves a committed or damaged settings file alone", async () => {

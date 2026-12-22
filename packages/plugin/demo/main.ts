@@ -105,6 +105,7 @@ const setUp = async (): Promise<string> => {
   });
   git(a, "add", ".crewlatch.json");
   git(a, "commit", "-q", "-m", "share this repo through Crewlatch");
+  git(a, "fetch", "-q", ".", "HEAD:hack/main"); // as room create says
   git(a, "worktree", "add", "-q", "-b", "b", b);
 
   const { room, token } = JSON.parse(

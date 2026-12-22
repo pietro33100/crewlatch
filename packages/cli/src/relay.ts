@@ -34,7 +34,7 @@ export const isLoopback = (relay: string): boolean =>
 
 const ErrorBody = z.object({ code: z.string(), message: z.string() });
 export const InviteSchema = z.object({
-  code: z.string().min(1).max(64),
+  code: z.string().regex(/^[0-9A-Za-z-]{1,64}$/), // printed as it is
   expires_at: z.number(),
   uses: z.number(),
 });

@@ -88,10 +88,14 @@ describe("U1, U2 and U3", () => {
       expect(await doctor()).toBe(1);
       const ID = u.toUpperCase();
       expect(b.out).toContain(`FAIL  ${ID}`);
-      expect(b.out.match(/={70,}/g)?.length).toBe(4);
       expect(b.out).toContain("How to fix it:");
-      const tail = b.out.slice(b.out.indexOf("CREWLATCH IS NOT WORKING PROPERLY"));
-      expect(tail).toContain({ u1: "NOT BEING CHECKED", u2: "PREVIOUS AGENT", u3: "AT LAUNCH" }[u]);
+      const banner = "CREWLATCH IS NOT WORKING PROPERLY";
+      const [top = "", middle = "", tail = ""] = b.out.split(banner);
+      const what = { u1: "NOT BEING CHECKED", u2: "PREVIOUS AGENT", u3: "AT LAUNCH" }[u];
+      expect(top).not.toContain("ok   ");
+      expect(top.split("\n").length).toBeLessThan(6);
+      for (const part of [middle, tail]) expect(part).toContain(what);
+      expect(middle).toContain(`FAIL  ${ID}`);
       expect(b.out).not.toContain("All good");
       expect(b.out).not.toContain(`PASS  ${ID}`);
     });
@@ -159,6 +163,10 @@ describe("the other checks", () => {
     expect(b.out).toContain("accepts this machine as Ada (admin)");
     expect(b.out).toContain("No running session has Crewlatch loaded");
     expect(b.out).not.toContain(b.credentials().token);
+    expect(b.out).not.toContain(b.home);
+    writeFileSync(join(b.home, ".claude", "settings.json"), "{");
+    await doctor();
+    expect(b.out).toContain(join("~", ".claude", "settings.json"));
     expect(b.out).not.toContain(b.home);
     expect(redact("x tok y /h/a/z", "/h/a", ["tok", ""])).toBe("x [token] y ~/z");
   });

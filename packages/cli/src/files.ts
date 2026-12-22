@@ -3,6 +3,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
+  chmodSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -15,6 +16,7 @@ import {
   type Credentials,
   credentialsPath,
   type RepoRoot,
+  realTarget,
   writeCredentials,
 } from "../../local/src/repo.js";
 import type { Io } from "./io.js";
@@ -109,9 +111,13 @@ export const allowTools = (repo: RepoRoot): "done" | "unreadable" | "tracked" =>
   }
   if (allowed(s)) return "done";
   const allow = [...((p.allow as unknown[] | undefined) ?? []), TOOLS_RULE];
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify({ ...s, permissions: { ...p, allow } }, null, 2)}\n`);
-  renameSync(tmp, path);
+  const real = realTarget(path) ?? path; // a link stays a link, and the mode stays what it was
+  const mode = (statSync(real, { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777;
+  mkdirSync(dirname(real), { recursive: true });
+  const tmp = `${real}.${process.pid}.tmp`;
+  const text = `${JSON.stringify({ ...s, permissions: { ...p, allow } }, null, 2)}\n`;
+  writeFileSync(tmp, text, { mode: 0o600 });
+  chmodSync(tmp, mode);
+  renameSync(tmp, real);
   return "done";
 };

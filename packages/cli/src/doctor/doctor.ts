@@ -80,6 +80,15 @@ export const doctor = async (
   }
 
   say("Crewlatch doctor");
+  const claude = deps.findClaude(io.env, io.platform);
+  const version = claude === null ? null : deps.claudeVersion(claude);
+  // Everything slow comes first, so that bad news can open the report.
+  const [results, repo] = await Promise.all([
+    behaviours(io, o, deps, { claude, version, say }),
+    repoLines(io, secrets),
+  ]);
+  const failed = results.filter(([, r]) => r.result === "fail").map(([b]) => b);
+  if (failed.length > 0) banner(failed, say);
   say("");
   line(
     nodeIsOldEnough(deps.node)
@@ -90,8 +99,6 @@ export const doctor = async (
           fix: `install Node ${MIN_NODE} or newer`,
         },
   );
-  const claude = deps.findClaude(io.env, io.platform);
-  const version = claude === null ? null : deps.claudeVersion(claude);
   if (version === null) {
     line({ status: "fail", text: "Claude Code wasn't found", fix: "put `claude` on your PATH" });
   } else if (!nodeIsOldEnough(version, MIN_CLAUDE)) {
@@ -103,18 +110,16 @@ export const doctor = async (
   } else line({ status: "ok", text: `Claude Code ${version}` });
 
   for (const l of hookSettings(io, deps.managedDir)) line(l);
-  for (const l of await repoLines(io, secrets)) line(l);
+  for (const l of repo) line(l);
   line(sessionLine(dirs));
 
   say("");
   say("Claude Code behaviour that Crewlatch relies on, and that isn't documented:");
-  const results = await behaviours(io, o, deps, { claude, version, say });
   for (const [b, r] of results) {
     statuses.push(r.result === "pass" ? "ok" : r.result === "fail" ? "fail" : "not_checked");
     block(b, r, say);
   }
 
-  const failed = results.filter(([, r]) => r.result === "fail").map(([b]) => b);
   say("");
   if (failed.length > 0) banner(failed, say);
   const code = statuses.includes("fail") ? 1 : statuses.includes("not_checked") ? 2 : 0;
