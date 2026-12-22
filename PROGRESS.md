@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 4: messaging and delivery. Complete, waiting for your review.** Branch `phase-4`, from `phase-3`. Not pushed. Phase 5 starts in plan mode in a new session.
+**Phase 4: messaging and delivery. Complete, waiting for your review.** Branch `phase-4`, from `phase-3`, pushed; CI is green on Linux and Windows. Phase 5 starts in plan mode in a new session.
 
 ## Phase 4 (2026-12-22)
 Agents can now write to each other, and an urgent message reaches an agent by itself. ADR 0012 records the design; A17 and A18 the changes to the spec.
@@ -15,11 +15,11 @@ Agents can now write to each other, and an urgent message reaches an agent by it
 - **U4**, a fourth behaviour of Claude Code that we rely on and its docs don't promise: a wake starts a turn that we recognise. Checked like U1–U3.
 - **`pnpm demo --clean`**, and a message step in the demo.
 
-**Tests:** 800 in 60 files, plus 1 that runs only on Windows, and 35 contract tests on the real Claude Code (2 of them only on Windows). All pass, with the two suites running side by side. Coverage by lines: core 99.8% or more, `local` 96%, everything 91%.
+**Tests:** 800 in 60 files, plus 1 that runs only on Windows, and 36 contract tests on the real Claude Code (2 of them only on Windows). All pass, with the two suites running side by side. Coverage by lines: core 99.8% or more, `local` 96%, everything 91%.
 - Property tests at `FC_NUM_RUNS=2000` pass. They first found a gap in our own test walk: its new step ran four commands, and the checks saw only the last. A step is now one command at most.
 - `pnpm demo --auto` passes with haiku, message step included.
 - **Teeth check:** 60 planted bugs. Each is now caught by a test, except one that changes nothing.
-- Linux and Windows haven't run this phase's code yet: that is CI's job, after a push.
+- **CI** (Ubuntu and Windows, Node 24 and 26, and the contract tests on both) passes. Its first run found that `pnpm demo --clean` didn't work on Windows: it couldn't start a `claude` that npm had installed, and it would have missed the folder-trust entries (F64). Both are fixed. `pnpm demo` had the first problem too. That fix hasn't been run on Windows, because the demo needs a login.
 
 **Measured** (macOS, Node 24.18, Claude Code 2.1.355 and 2.1.356):
 
@@ -50,7 +50,7 @@ Agents can now write to each other, and an urgent message reaches an agent by it
 - core: the 1,000-message ring test advances its clock (rate limit); `inv9`, `hardening`, `walk-coverage` and the walk generator know the new messages.
 - local: the tool list and its budget (4 tools within 1,200 tokens → 7 within 2,000), the deny text (`send`), the gate's two waits, the waiter that stays.
 - cli and plugin: four behaviours in doctor (U4), and the bundle tests for the tool list and the waiter.
-- `compat.json` started again, because its entries were recorded before U4 existed. It has 2.1.355 and 2.1.356 on macOS.
+- `compat.json` started again, because its entries were recorded before U4 existed. It has 2.1.355 on macOS and Linux, and 2.1.356 on macOS.
 
 ## Phase 3 (2026-12-22)
 The plugin connects Claude Code to the room: an edit of a file another agent has leased is denied. ADR 0011 records the design.
@@ -281,7 +281,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Phase 4 (2026-12-22, approved with the plan):** A17 (gate limit 5 s, unchecked edits named and counted) and A18 (sending limits, `reply_to`, `say`, no monitor fallback).
 
 ## Next
-1. **Push `phase-4`** once approved, so that CI runs it on Linux and Windows. `packages/plugin/compat.json` then needs its Linux entry for 2.1.355 from the `contract` job; until it has one, doctor probes there by itself.
+1. **Fast-forward `main` to `phase-4`** once approved: its CI is green.
 2. **Phase 5**, starting in plan mode: tasks end to end, the nudge to claim the next task, and following a task's contracts automatically.
 3. Phase branches stay stacked: `phase-5` starts from `phase-4`, and `main` is fast-forwarded once a phase's CI is green.
 
