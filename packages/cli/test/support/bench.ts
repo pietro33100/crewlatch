@@ -40,6 +40,7 @@ export class Bench {
   answers: string[] = [];
   asked: string[] = [];
   interactive = false;
+  connectMs: number | undefined;
   env: Record<string, string | undefined> = {};
   /** Set to make the relay unreachable, or to answer something else. */
   respond: (() => Promise<Response>) | null = null;
@@ -92,6 +93,7 @@ export class Bench {
       askSecret: ask,
       fetch: this.fetch as typeof fetch,
       open: this.hub.open,
+      ...(this.connectMs === undefined ? {} : { connectMs: this.connectMs }),
     };
   }
 

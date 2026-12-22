@@ -20,6 +20,8 @@ export interface Io {
   askSecret(question: string): Promise<string>;
   fetch: typeof fetch;
   open?: (url: string) => ClientSocket;
+  /** How long to wait for the relay before giving up on it. */
+  connectMs?: number;
 }
 
 /** A problem the person can act on. Its message is shown as it is. */

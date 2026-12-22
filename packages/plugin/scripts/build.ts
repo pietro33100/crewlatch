@@ -32,7 +32,12 @@ export const buildPlugin = async (outdir = join(PLUGIN, "dist")): Promise<void> 
     format: "esm",
     platform: "node",
     outdir,
-    alias: { "@crewlatch/core": join(packages, "core", "src", "index.ts") },
+    alias: {
+      "@crewlatch/core": join(packages, "core", "src", "index.ts"),
+      // Its Node build is CommonJS and calls require(), which an ES module
+      // doesn't have. This is the same code as ES modules.
+      yaml: join(packages, "cli", "node_modules", "yaml", "browser", "index.js"),
+    },
     define: { __CREWLATCH_VERSION__: JSON.stringify(version) },
     legalComments: "eof",
     logLevel: "warning",

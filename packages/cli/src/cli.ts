@@ -5,6 +5,14 @@ import { type DoctorDeps, doctor } from "./doctor/doctor.js";
 import { stats } from "./doctor/stats.js";
 import { Fail, type Io, Usage } from "./io.js";
 import { invite, join_, relayDev, roomCreate, sayAs } from "./rooms.js";
+import {
+  cancelTask,
+  checkTasks,
+  exportTasks,
+  importTasks,
+  setPaused,
+  showTasks,
+} from "./tasks/commands.js";
 
 declare const __CREWLATCH_VERSION__: string | undefined;
 
@@ -21,6 +29,19 @@ const HELP = `crewlatch: several people's Claude Code agents in one repository
   crewlatch say [--to <name>] [--urgent] <message>
       Send a message as yourself: to everyone, or to one person or agent.
       --urgent interrupts agents at work and wakes idle ones.
+  crewlatch tasks
+      Show the task board.
+  crewlatch tasks check
+      Look tasks.yaml over: what's wrong with it, and what an import would do.
+  crewlatch tasks import [--approve]
+      Bring tasks.yaml into the room. Tasks can be claimed once approved.
+      Admins only.
+  crewlatch tasks export [--force]
+      Write the room's tasks to tasks.yaml.
+  crewlatch tasks cancel <id>
+      Cancel a task. Admins only.
+  crewlatch pause, crewlatch resume
+      Stop new claims, or allow them again. Admins only.
   crewlatch doctor [--probe] [--list-hook | --no-list-hook]
       Check that edits are really being protected. --probe tests Claude Code
       again even if this version is known to work.
@@ -116,6 +137,26 @@ const dispatch = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<numb
   if (a === "say") {
     const { values: v, positionals } = parse(argv.slice(1), { to: text, urgent: flag });
     await sayAs(io, { to: v.to, urgent: v.urgent === true, text: positionals.join(" ") });
+    return 0;
+  }
+  if (a === "tasks") {
+    const { values: v, positionals } = parse(argv.slice(1), { approve: flag, force: flag });
+    const [sub, ...rest] = positionals;
+    const given = Object.entries(v).find(([, on]) => on === true)?.[0];
+    const takes = { import: "approve", export: "force" }[sub ?? ""];
+    if (given !== undefined && given !== takes) throw new Usage(`unexpected: --${given}`);
+    none(sub === "cancel" ? rest.slice(1) : rest);
+    if (sub === undefined) await showTasks(io);
+    else if (sub === "check") await checkTasks(io);
+    else if (sub === "import") await importTasks(io, { approve: v.approve === true });
+    else if (sub === "export") await exportTasks(io, { force: v.force === true });
+    else if (sub === "cancel") await cancelTask(io, rest[0]);
+    else throw new Usage(`there's no command "tasks ${sub.slice(0, 40)}"`);
+    return 0;
+  }
+  if (a === "pause" || a === "resume") {
+    none(parse(argv.slice(1), {}).positionals);
+    await setPaused(io, a === "pause");
     return 0;
   }
   if (a === "doctor") {

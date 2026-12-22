@@ -98,7 +98,7 @@ describe("claim_task and task_update", () => {
     await seed(task("low", { priority: 0 }), task("high", { priority: 3 }));
     expect(await call(a, "claim_task")).toContain("Claimed high.");
     const b = await w.online("s-b");
-    expect(await call(b, "room_status")).toContain("- low [ready, low priority, size ");
+    expect(await call(b, "room_status")).toContain("- low [low priority, size ");
     expect(await call(b, "claim_task")).toContain("Claimed low.");
     const c = await w.online("s-c");
     expect(await call(c, "claim_task")).toMatch(/^ERROR [a-z_]+: /);
@@ -118,7 +118,7 @@ describe("claim_task and task_update", () => {
     expect(await call(b, "task_update", { id: "t2", action: "submit" })).toBe(
       "t2 is queued, number 1 in the merge queue.",
     );
-    expect(await call(b, "room_status")).toMatch(/- t2 \[\w+ #1, normal priority, size \w, you\]/);
+    expect(await call(b, "room_status")).toMatch(/- t2 \[queued #1, normal priority, size \w\]/);
     expect(await call(a, "task_update", { id: "zz", action: "release" })).toMatch(/^ERROR/);
   });
 });
@@ -189,7 +189,7 @@ describe("room_status", () => {
     expect(s).toContain("(+1 more; use filter)");
     expect(await call(a, "room_status", { filter: "leases" })).toContain("src/b.ts");
     const all = await call(a, "room_status", { filter: "tasks" });
-    expect(all).toMatch(/- t1 \[\w+, normal priority, size \w, .+\] /);
+    expect(all).toContain(`In progress:\n- t1 [${w.agentRecord(b).name} (Ada)] Task t1`);
     expect(all.split("\n").filter((l) => l.startsWith("- t")).length).toBe(7);
     await b.hook("session_end", { reason: "other" });
     expect(await call(a, "room_status", { filter: "agents" })).toContain("offline");

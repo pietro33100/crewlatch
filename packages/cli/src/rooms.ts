@@ -5,11 +5,10 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LIMITS, NameSchema, RoomSettingsSchema } from "@crewlatch/core";
+import { LIMITS, NameSchema, RoomSettingsSchema, type RoomState } from "@crewlatch/core";
 import { clean, safeName } from "../../local/src/render.js";
 import {
   CONFIG_FILE,
-  type Credentials,
   credentialsPath,
   findRepo,
   type LoadedRepo,
@@ -19,7 +18,15 @@ import {
 import { address } from "../../local/src/talk.js";
 import { allowTools, git, saveCredentials, TOOLS_RULE, toolsAllowed } from "./files.js";
 import { Fail, type Io, Usage } from "./io.js";
-import { asMember, createRoom, InviteSchema, isLoopback, joinRoom, relayUrl } from "./relay.js";
+import {
+  asMember,
+  createRoom,
+  InviteSchema,
+  isLoopback,
+  joinRoom,
+  type Member,
+  relayUrl,
+} from "./relay.js";
 
 const NAME_RULE = "use 1 to 32 letters, digits, spaces, dots, dashes or underscores";
 
@@ -223,7 +230,7 @@ const integrationBranch = (repo: RepoRoot, branch: string): Next => {
     : { line, steps: [`git switch ${branch}`, commit, push(branch)], ...switched };
 };
 
-const NOT_READY: Readonly<Record<Exclude<LoadedRepo["kind"], "ready">, string>> = {
+export const NOT_READY: Readonly<Record<Exclude<LoadedRepo["kind"], "ready">, string>> = {
   unconfigured: `there's no ${CONFIG_FILE} here. Pull the branch that has it, or make a room with: crewlatch room create`,
   invalid_config: `${CONFIG_FILE} isn't valid`,
   not_joined: "this machine hasn't joined the room. Run: crewlatch join <invite code>",
@@ -231,33 +238,47 @@ const NOT_READY: Readonly<Record<Exclude<LoadedRepo["kind"], "ready">, string>> 
   mismatch: `${CONFIG_FILE} names a different relay or room than the one this machine joined`,
 };
 
-export const joinedRepo = (io: Io): { repo: RepoRoot; creds: Credentials } => {
+export const joinedRepo = (io: Io): Extract<LoadedRepo, { kind: "ready" }> => {
   const r = loadRepo(io.cwd);
   if (r.kind !== "ready") throw new Fail(NOT_READY[r.kind]);
   return r;
 };
 
-const DISCONNECTED: Readonly<Record<string, string>> = {
+export const DISCONNECTED: Readonly<Record<string, string>> = {
   unreachable: "can't reach the relay",
   unauthorized: "the relay doesn't accept this machine's token. Join again with a new invite",
   revoked: "you were removed from this room",
+};
+
+const NOT_OURS = "the relay gave an answer that isn't Crewlatch's";
+
+/** Runs `use` as this machine's member, connected to the room this repo is in. */
+export const inRoom = async <T>(
+  io: Io,
+  use: (m: Member, state: RoomState, at: ReturnType<typeof joinedRepo>) => Promise<T>,
+): Promise<T> => {
+  const at = joinedRepo(io);
+  const r = await asMember(io, at.creds, at.repo.root, async (m) => {
+    if (m.state === null) throw new Fail(NOT_OURS);
+    return use(m, m.state, at);
+  });
+  if (!r.ok) throw new Fail(DISCONNECTED[r.why] ?? "the relay closed the connection");
+  return r.value;
 };
 
 export const invite = async (
   io: Io,
   o: { uses: number | undefined; hours: number | undefined; admin: boolean },
 ): Promise<void> => {
-  const { repo, creds } = joinedRepo(io);
   const payload = {
     uses: o.uses ?? 10,
     ttl_min: Math.round((o.hours ?? 24) * 60),
     role: o.admin ? "admin" : "member",
   };
-  const r = await asMember(io, creds, repo.root, (m) => m.cmd("invite_create", payload));
-  if (!r.ok) throw new Fail(DISCONNECTED[r.why] ?? "the relay closed the connection");
-  if (!r.value.ok) throw new Fail(`the relay refused: ${clean(r.value.message, 200)}`);
-  const i = InviteSchema.safeParse(r.value.result);
-  if (!i.success) throw new Fail("the relay gave an answer that isn't Crewlatch's");
+  const r = await inRoom(io, (m) => m.cmd("invite_create", payload));
+  if (!r.ok) throw new Fail(`the relay refused: ${clean(r.message, 200)}`);
+  const i = InviteSchema.safeParse(r.result);
+  if (!i.success) throw new Fail(NOT_OURS);
   io.out(`Invite code: ${i.data.code}`);
   const as = o.admin ? "as an ADMIN, who can remove others" : "as a member";
   io.out(`It works ${times(i.data.uses)}, for ${hours(o.hours ?? 24)}, ${as}. Send it privately.`);
@@ -274,18 +295,14 @@ export const sayAs = async (
   if (text.length > LIMITS.text) {
     throw new Fail(`that's ${text.length} characters, and a message has at most ${LIMITS.text}`);
   }
-  const { repo, creds } = joinedRepo(io);
-  const r = await asMember(io, creds, repo.root, async (m) => {
-    if (m.state === null) return null;
-    const to = address(m.state, o.to ?? "all");
+  const r = await inRoom(io, async (m, state) => {
+    const to = address(state, o.to ?? "all");
     if (to === null) throw new Fail("nobody in the room has that name");
     if (to === "ambiguous") throw new Fail("more than one person has that name");
     const priority = o.urgent ? "urgent" : "normal";
     return m.cmd("send", { to, type: "heads_up", text, priority });
   });
-  if (!r.ok) throw new Fail(DISCONNECTED[r.why] ?? "the relay closed the connection");
-  if (r.value === null) throw new Fail("the relay gave an answer that isn't Crewlatch's");
-  if (!r.value.ok) throw new Fail(`not sent: ${clean(r.value.message, 200)}`);
+  if (!r.ok) throw new Fail(`not sent: ${clean(r.message, 200)}`);
   const who = o.to === undefined || o.to === "all" ? "everyone" : clean(o.to, 80);
   io.out(`Sent to ${who}${o.urgent ? ", as urgent" : ""}.`);
 };

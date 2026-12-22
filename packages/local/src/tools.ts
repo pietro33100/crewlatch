@@ -10,9 +10,11 @@ import {
   parsePattern,
   type RoomState,
   rankTasks,
+  type Task,
 } from "@crewlatch/core";
 import { z } from "zod";
 import type { LocalAgent } from "./agent.js";
+import { board, taskLine, weight } from "./board.js";
 import { PEER_LABEL, peerText } from "./peer.js";
 import { clean, clockTime, safeName, tasksOf } from "./render.js";
 import { type Ask, cap, problem, refused, say, type ToolResult } from "./results.js";
@@ -275,8 +277,7 @@ const status = (agent: LocalAgent, filter: (typeof FILTERS)[number]): ToolResult
   if (filter === "summary" || filter === "leases") {
     theirs.push(...leases(agent, st, me, full, nameOf));
   }
-  if (filter === "summary" || filter === "tasks")
-    theirs.push(...tasks(agent, st, me, full, nameOf));
+  if (filter === "summary" || filter === "tasks") theirs.push(...tasks(agent, st, me, full));
   if (theirs.some((l) => l.startsWith("- "))) lines.push(PEER_LABEL);
   lines.push(...theirs);
   return say(cap(lines, full ? 6_000 : 2_000));
@@ -322,34 +323,23 @@ const leases = (
   return [full ? "Leases:" : "Your leases:", ...shown.map(line), ...more];
 };
 
-/** Spec §5: 0 is low, 3 is urgent. A bare number reads backwards to anyone used to P0. */
-const PRIORITY = ["low", "normal", "high", "urgent"] as const;
-
-const tasks = (
-  agent: LocalAgent,
-  st: RoomState,
-  me: string,
-  full: boolean,
-  nameOf: (id: string) => string,
-): string[] => {
-  const line = (t: RoomState["tasks"][string]): string => {
-    const q = st.slot.queue.indexOf(t.id);
-    const who = t.claimant === null ? "" : `, ${t.claimant === me ? "you" : nameOf(t.claimant)}`;
-    return `- ${safeName(t.id, 64)} [${t.status}${q < 0 ? "" : ` #${q + 1}`}, ${PRIORITY[t.priority] ?? "low"} priority, size ${t.size}${who}] ${peerText(t.title, 100)}`;
-  };
-  if (full) {
-    const all = Object.values(st.tasks).sort((a, b) => (a.id < b.id ? -1 : 1));
-    return all.length === 0 ? ["No tasks."] : ["Tasks:", ...all.map(line)];
-  }
+/** The summary: what I hold and what I could take. The full list is the board. */
+const tasks = (agent: LocalAgent, st: RoomState, me: string, full: boolean): string[] => {
+  const view = { me, now: agent.cache.now(), recent: agent.recentPaths };
+  if (full) return board(st, view);
   const mine = tasksOf(st, me);
-  const ready = rankTasks(st, me, agent.recentPaths, agent.cache.now()).flatMap(
-    (id) => st.tasks[id] ?? [],
-  );
+  const ready = rankTasks(st, me, view.recent, view.now).flatMap((id) => st.tasks[id] ?? []);
   const { shown, more } = some(ready, false, 5);
+  const inHand = (t: Task): string => {
+    const q = st.slot.queue.indexOf(t.id);
+    return `${t.status}${q < 0 ? "" : ` #${q + 1}`}, ${weight(t)}`;
+  };
   return [
-    ...(mine.length === 0 ? ["You hold no task."] : ["Your tasks:", ...mine.map(line)]),
+    ...(mine.length === 0
+      ? ["You hold no task."]
+      : ["Your tasks:", ...mine.map((t) => taskLine(t, inHand(t)))]),
     ...(ready.length === 0
       ? ["No task is ready."]
-      : ["Ready, best first:", ...shown.map(line), ...more]),
+      : ["Ready, best first:", ...shown.map((t) => taskLine(t, weight(t))), ...more]),
   ];
 };

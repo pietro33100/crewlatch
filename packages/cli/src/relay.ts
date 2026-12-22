@@ -117,7 +117,7 @@ export const asMember = async <T>(
   creds: Credentials,
   root: string,
   use: (m: Member) => Promise<T>,
-  waitMs = 8_000,
+  waitMs = io.connectMs ?? 8_000,
 ): Promise<Connected<T>> => {
   let state: RoomState | null = null;
   let settle: (why: "online" | StopReason) => void = () => {};
