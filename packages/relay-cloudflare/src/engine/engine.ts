@@ -45,15 +45,17 @@ import {
   type RoomEvent,
   RoomSettingsSchema,
   type RoomState,
+  resolveCaller,
   SNAPSHOT_PART_UNITS,
   settingsHash,
   validCommandId,
 } from "@crewlatch/core";
+import { sameDigest } from "./auth.js";
 import type { Conn, ConnMeta, Host, HttpReply } from "./host.js";
 import { newId, newInviteCode, newToken, normalizeInvite } from "./ids.js";
 import { LIMITS_RELAY, RateLimiter } from "./limits.js";
 import { Outbox } from "./outbox.js";
-import { type IdemWrite, type InviteRow, Storage } from "./storage.js";
+import { type IdemWrite, type InviteRow, type PushToken, Storage } from "./storage.js";
 
 export interface EngineOptions {
   /** Events between snapshots. */
@@ -83,6 +85,8 @@ export interface CommandResult {
 export type Admission = { ok: true } | { ok: false; status: number; message: string };
 
 const DAY_MS = 24 * 60 * MINUTE_MS;
+/** A push token this many events old has to be asked for again. */
+const MAX_SINCE_TOKEN = 1_000;
 const SYSTEM: Actor = { kind: "system" };
 /** System commands skip idempotency, so their id only has to be valid. */
 const RELAY_ID = "relay";
@@ -111,6 +115,11 @@ const own = <T>(rec: Record<string, T>, key: string): T | undefined =>
 
 const isRelayCommand = (type: string): type is RelayCommandType =>
   Object.hasOwn(RelayCommandSchemas, type);
+
+const tokenIn = (payload: unknown): string | null => {
+  const t = (payload as { token?: unknown } | null | undefined)?.token;
+  return typeof t === "string" ? t : null;
+};
 
 const errFrame = (code: ErrorCode, message: string, id?: string): string =>
   encodeFrame(
@@ -588,12 +597,12 @@ export class RoomEngine {
     const keyed = useIdem && validCommandId(cmd.id) && relay !== "invite_list";
     const key = keyed ? idemKey(actor, cmd.id) : null;
     const hash = keyed ? await this.host.sha256(idemCanon(cmd)) : "";
-    let code: string | null = null;
-    let codeHash = "";
-    if (relay === "invite_create") {
-      code = newInviteCode((n) => this.host.random(n));
-      codeHash = await this.host.sha256(code);
-    }
+    // A secret to hand out, or one that is handed in. Only its hash is stored.
+    let secret: string | null = null;
+    if (relay === "invite_create") secret = newInviteCode((n) => this.host.random(n));
+    if (relay === "slot_token") secret = newToken((n) => this.host.random(n));
+    if (relay === "push_check") secret = tokenIn(cmd.payload);
+    const secretHash = secret === null ? "" : await this.host.sha256(secret);
     // The section: no awaits from here to the commit.
     let res: CommandResult;
     if (useIdem && !validCommandId(cmd.id)) {
@@ -622,8 +631,8 @@ export class RoomEngine {
           cmd,
           at,
           key === null ? null : { key, hash },
-          code,
-          codeHash,
+          secret,
+          secretHash,
         );
       }
     }
@@ -639,24 +648,55 @@ export class RoomEngine {
     return res;
   }
 
-  /** invite_create, invite_revoke and invite_list: relay state, not room state, so no events. */
+  /** Invites and the push token: relay state, not room state, so no events. */
   private relayCommand(
     type: RelayCommandType,
     actor: Actor,
     cmd: Command,
     at: number,
     idem: { key: string; hash: string } | null,
-    code: string | null,
-    codeHash: string,
+    secret: string | null,
+    secretHash: string,
   ): CommandResult {
     let outcome: Outcome;
     let stored: Outcome;
     let write: (() => void) | undefined;
     try {
-      const admin = this.adminOf(actor);
+      const audience = type === "slot_token" ? "agent" : type === "push_check" ? "member" : "admin";
+      const caller = resolveCaller(this.s, actor, audience);
       const parsed = RelayCommandSchemas[type].safeParse(cmd.payload);
       if (!parsed.success) throw new CoreError("bad_request", `invalid ${type} payload`);
-      if (type === "invite_create") {
+      const member = caller.member as Member; // of every actor but the relay itself
+      if (type === "slot_token") {
+        const p = parsed.data as { task_id: string; sha: string };
+        const t = own(this.s.tasks, p.task_id);
+        if (t === undefined) throw new CoreError("not_found", "no such task");
+        if (t.claimant !== caller.agent?.id) {
+          throw new CoreError("forbidden", `task ${t.id} isn't yours`);
+        }
+        const { holder, expires_at } = this.s.slot;
+        if (holder !== t.id || expires_at === null || expires_at <= at) {
+          throw new CoreError("conflict", `task ${t.id} doesn't hold a live merge slot`);
+        }
+        const push: PushToken = {
+          hash: secretHash,
+          task_id: t.id,
+          sha: p.sha,
+          member_id: member.id,
+          seq: this.s.seq,
+        };
+        write = () => this.storage.setPushToken(push);
+        const result = { task_id: t.id, sha: p.sha };
+        outcome = { ok: true, result: { ...result, token: secret } };
+        stored = { ok: true, result: { ...result, token: null } };
+      } else if (type === "push_check") {
+        const p = parsed.data as { branch: string; sha: string };
+        if (!this.mayPush(secretHash, p, member, at)) {
+          throw new CoreError("forbidden", "that token doesn't allow this push");
+        }
+        write = () => this.storage.dropPushToken();
+        outcome = stored = { ok: true, result: { branch: p.branch, sha: p.sha } };
+      } else if (type === "invite_create") {
         const p = parsed.data as { ttl_min: number; uses: number; role: "admin" | "member" };
         if (this.storage.usableInvites(at) >= LIMITS_RELAY.invites) {
           throw new CoreError("too_large", "the room has too many invites");
@@ -666,16 +706,16 @@ export class RoomEngine {
         write = () =>
           this.storage.insertInvite({
             id,
-            hash: codeHash,
+            hash: secretHash,
             role: p.role,
             expires_at,
             uses_left: p.uses,
             revoked: false,
             created_at: at,
-            created_by: admin.id,
+            created_by: member.id,
           });
         const result = { invite_id: id, role: p.role, expires_at, uses: p.uses };
-        outcome = { ok: true, result: { ...result, code } };
+        outcome = { ok: true, result: { ...result, code: secret } };
         // A replay gets everything but the code: it is shown once.
         stored = { ok: true, result: { ...result, code: null } };
       } else if (type === "invite_revoke") {
@@ -707,14 +747,22 @@ export class RoomEngine {
     return { outcome, events: [], replayed: false };
   }
 
-  private adminOf(actor: Actor): Member {
-    if (actor.kind === "system")
-      throw new CoreError("forbidden", "this command must come from a member");
-    const m = own(this.s.members, actor.member_id);
-    if (m === undefined || m.revoked)
-      throw new CoreError("unauthorized", "unknown or revoked member");
-    if (m.role !== "admin") throw new CoreError("forbidden", "only an admin may run this command");
-    return m;
+  /** Whether this is the unused token for that push, and the slot it came with was never let go. */
+  private mayPush(
+    hash: string,
+    push: { branch: string; sha: string },
+    member: Member,
+    at: number,
+  ): boolean {
+    const t = this.storage.pushToken();
+    if (t === null || !sameDigest(t.hash, hash)) return false;
+    if (t.member_id !== member.id || t.sha !== push.sha) return false;
+    if (push.branch !== this.s.settings.integration_branch) return false;
+    const { holder, expires_at } = this.s.slot;
+    if (holder !== t.task_id || expires_at === null || expires_at <= at) return false;
+    // The same task may have lost the slot and got it again. If the log doesn't reach back, say no.
+    const since = this.storage.eventsAfter(t.seq, MAX_SINCE_TOKEN);
+    return since.length === this.s.seq - t.seq && since.every((e) => e.type !== "slot_released");
   }
 
   // ------------------------------------------------------------ the section

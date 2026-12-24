@@ -6,7 +6,14 @@
 import { z } from "zod";
 import { canonicalJson } from "./canon.js";
 import { ERROR_CODES, type ErrorCode } from "./errors.js";
-import { BranchSchema, IdSchema, NameSchema, type RoomSettings } from "./schemas.js";
+import {
+  BranchSchema,
+  CommitSchema,
+  IdSchema,
+  NameSchema,
+  type RoomSettings,
+  TaskIdSchema,
+} from "./schemas.js";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -287,8 +294,10 @@ export const JoinRequestSchema = z.strictObject({
 // ------------------------------------------------------- relay commands
 
 /**
- * Commands the relay handles itself, outside room state: invites are secrets,
- * stored hashed in relay storage (ADR 0004). Admin only (DESIGN §9).
+ * Commands the relay handles itself, outside room state, because they are about
+ * secrets that everyone in the room would see there. It stores them hashed.
+ * Invites are for admins (ADR 0004, DESIGN §9). `slot_token` is for the agent
+ * whose task holds the merge slot; `push_check` uses the token up (A20).
  */
 export const RelayCommandSchemas = {
   invite_create: z.strictObject({
@@ -299,5 +308,11 @@ export const RelayCommandSchemas = {
   }),
   invite_revoke: z.strictObject({ invite_id: IdSchema }),
   invite_list: z.strictObject({}),
+  slot_token: z.strictObject({ task_id: TaskIdSchema, sha: CommitSchema }),
+  push_check: z.strictObject({
+    token: z.string().min(1).max(200),
+    branch: BranchSchema,
+    sha: CommitSchema,
+  }),
 } as const;
 export type RelayCommandType = keyof typeof RelayCommandSchemas;

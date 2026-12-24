@@ -28,6 +28,7 @@ export interface StorageOptions {
 }
 
 const IDEM_PRUNED_AT = "idem_pruned_at";
+const PUSH_TOKEN = "push_token";
 
 export interface IdemWrite {
   key: string;
@@ -45,6 +46,17 @@ export interface InviteRow {
   revoked: boolean;
   created_at?: number;
   created_by?: string;
+}
+
+/** The one push that the merge slot's holder may make (A20). */
+export interface PushToken {
+  /** SHA-256 of the token. */
+  hash: string;
+  task_id: string;
+  sha: string;
+  member_id: string;
+  /** The room's last event when it was issued. */
+  seq: number;
 }
 
 const n = (v: SqlValue | undefined): number => Number(v);
@@ -160,6 +172,12 @@ export class Storage {
     return n(r?.n);
   }
 
+  pushToken(): PushToken | null {
+    if (!this.ready) return null;
+    const [r] = this.store.exec(SQL.getMeta, PUSH_TOKEN);
+    return r === undefined ? null : (JSON.parse(String(r.value)) as PushToken);
+  }
+
   /**
    * One commit: the events, the idem row and any extra writes (tokens, invite
    * uses), atomically. Snapshots and prunes in the same transaction when due.
@@ -229,6 +247,14 @@ export class Storage {
 
   revokeInvitesBy(memberId: string): void {
     this.store.exec(SQL.revokeInvitesBy, memberId);
+  }
+
+  setPushToken(t: PushToken): void {
+    this.store.exec(SQL.setMeta, PUSH_TOKEN, JSON.stringify(t));
+  }
+
+  dropPushToken(): void {
+    this.store.exec(SQL.deleteMeta, PUSH_TOKEN);
   }
 
   private snapshot(state: RoomState, now: number): void {

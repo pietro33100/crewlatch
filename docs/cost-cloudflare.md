@@ -21,6 +21,8 @@
 | A refused command (idem row only) | 1 | 0 | 0 |
 | A retry of a stored command (replay) | **0** | 1 | 0 |
 | `invite_create` (invite + idem) | 2 | 1 | 0 |
+| `slot_token` (token + idem), once per merge | 2 | 0 | 0 |
+| `push_check` (token gone + idem), once per merge | 2 | 3 | 0 |
 | A disconnect (`agent_offline`) | 1 | 1 | 0 |
 | Alarm: a lease expires | 1 | 1 | 1 |
 | Alarm: liveness sweep, nothing due | **0** | 0 | 1 |

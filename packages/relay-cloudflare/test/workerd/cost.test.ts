@@ -89,6 +89,15 @@ describe("rows per operation", () => {
       await admin.until(() => admin.types().includes("agent_offline"));
     });
     await measure("hello, resume from last_seq", () => a.connect());
+    const sha = "a".repeat(40);
+    await a.ok("task_update", { id: "t1", action: "submit" });
+    let push = "";
+    await measure("slot_token", async () => {
+      push = ((await a.ok("slot_token", { task_id: "t1", sha })) as { token: string }).token;
+    });
+    await measure("push_check", () =>
+      a.ok("push_check", { token: push, branch: "hack/main", sha }),
+    );
 
     print("per operation (TestRoom)", table);
     expect(table).toEqual({
@@ -107,6 +116,8 @@ describe("rows per operation", () => {
       "alarm: a lease expires": { written: 1, read: 1, alarms: 1 },
       "alarm: liveness sweep, nothing due": { written: 0, read: 0, alarms: 1 },
       invite_create: { written: 2, read: 1, alarms: 0 },
+      slot_token: { written: 2, read: 0, alarms: 0 },
+      push_check: { written: 2, read: 3, alarms: 0 },
       disconnect: { written: 1, read: 1, alarms: 0 },
       "hello, resume from last_seq": { written: 3, read: 11, alarms: 1 },
     });

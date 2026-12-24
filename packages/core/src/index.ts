@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // @crewlatch/core: the pure room engine. No I/O, no clock, no randomness.
 export { type ApplyResult, apply, type Command, type Context, type Outcome } from "./apply.js";
-export type { Actor, Audience } from "./authz.js";
+export { type Actor, type Audience, resolveCaller } from "./authz.js";
 export { canonicalJson } from "./canon.js";
 export { CoreError, type CoreErrorInfo, ERROR_CODES, type ErrorCode } from "./errors.js";
 export {
@@ -73,6 +73,7 @@ export { checkEdit, type EditCheck, leasesOf, nextDeadline } from "./queries.js"
 export { replay } from "./replay.js";
 export { pickTask, rankTasks } from "./scheduler.js";
 export {
+  BranchSchema,
   CommandSchemas,
   type CommandType,
   type CrewlatchJson,

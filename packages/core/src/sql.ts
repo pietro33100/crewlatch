@@ -12,7 +12,8 @@
 //   the outcome, and the first-run time (invariant 6, 24 h).
 // - tokens: SHA-256 of each member token → member. Tokens are never stored.
 // - invites: SHA-256 of each invite code, with expiry, uses and revocation.
-// - meta: small key/value settings of the store itself.
+// - meta: small key/value settings of the store itself, and the push token of
+//   the merge slot (hashed too), of which there is at most one.
 //
 // Tables keyed by text are WITHOUT ROWID: in a rowid table a TEXT primary key
 // is a second b-tree, and Cloudflare bills its entry as another row written
@@ -85,6 +86,7 @@ export const SQL = {
   getMeta: "SELECT value FROM meta WHERE key = ?",
   setMeta:
     "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+  deleteMeta: "DELETE FROM meta WHERE key = ?",
 } as const;
 
 /**

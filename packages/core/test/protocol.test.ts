@@ -255,6 +255,20 @@ describe("settingsHash", () => {
 });
 
 describe("relay commands", () => {
+  it("slot_token and push_check want whole commit ids", () => {
+    const { slot_token, push_check } = RelayCommandSchemas;
+    const sha = "a".repeat(40);
+    expect(slot_token.safeParse({ task_id: "t1", sha }).success).toBe(true);
+    expect(slot_token.safeParse({ task_id: "t1", sha: "a".repeat(64) }).success).toBe(true);
+    for (const bad of ["abc1234", "a".repeat(41), "A".repeat(40)]) {
+      expect(slot_token.safeParse({ task_id: "t1", sha: bad }).success).toBe(false);
+    }
+    const push = { token: "x", branch: "hack/main", sha };
+    expect(push_check.safeParse(push).success).toBe(true);
+    expect(push_check.safeParse({ ...push, branch: "a..b" }).success).toBe(false);
+    expect(push_check.safeParse({ ...push, force: true }).success).toBe(false);
+  });
+
   it("invite_create has defaults and is strict", () => {
     expect(RelayCommandSchemas.invite_create.parse({})).toEqual({
       ttl_min: 1440,

@@ -43,6 +43,8 @@ export const BranchSchema = z
   .max(200)
   .regex(/^(?![-/.])(?!.*\.\.)(?!.*\/\/)(?!.*[/.]$)(?!.*\.lock$)[A-Za-z0-9._/-]+$/);
 export const ShaSchema = z.string().regex(/^[0-9a-f]{7,64}$/);
+/** A whole commit id (SHA-1 or SHA-256): no two commits share one. */
+export const CommitSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 const VersionLabelSchema = z.string().regex(/^[0-9A-Za-z.+-]{1,32}$/);
 
 const fromParse = (fn: (s: string) => ParseResult) =>
@@ -116,6 +118,13 @@ export const CrewlatchJsonSchema = RoomSettingsSchema.extend({
     ),
   room: IdSchema,
   test_cmd: z.string().min(1).max(LIMITS.summary).optional(),
+  /** What the pre-commit guard does about files someone else has leased (A20). */
+  guard: z
+    .strictObject({
+      agents: z.enum(["block", "warn"]).default("block"),
+      people: z.enum(["block", "warn"]).default("warn"),
+    })
+    .prefault({}),
 });
 export type CrewlatchJson = z.output<typeof CrewlatchJsonSchema>;
 

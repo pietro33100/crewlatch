@@ -44,6 +44,11 @@ export class NodeStore implements Store {
   rowsWritten(): number {
     return this.written;
   }
+  /** Everything stored, as text: for tests of what must never be in it. */
+  dump(): string {
+    const tables = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
+    return JSON.stringify(tables.map((t) => this.db.prepare(`SELECT * FROM ${t.name}`).all()));
+  }
 
   /** Rows returned (node:sqlite doesn't count rows scanned; workerd's cursors do). */
   rowsRead(): number {
