@@ -405,4 +405,38 @@ describe("what only a person may start", () => {
     await a.hook("prompt", { text: "/crewlatch:invite" });
     expect(await bash("crewlatch invite")).toContain("invite");
   });
+
+  // A20: publishing approves commands that run on everyone's machines (A10).
+  it.each([
+    ["tasks publish", "/crewlatch:tasks publish"],
+    ["guard uninstall", "/crewlatch:guard uninstall"],
+  ])("never lets an agent run %s, not even when its user typed that", async (what, typed) => {
+    const lines = [
+      `crewlatch ${what}`,
+      `'/Users/jo/.claude/plugins/crewlatch/bin/crewlatch' ${what}`,
+      `"C:\\Users\\Jo\\plugin\\bin\\crewlatch.cmd" ${what}`,
+      `node /p/crewlatch/dist/cli.js ${what}`,
+      `env -u CLAUDE_CODE_SESSION_ID crewlatch ${what}`,
+      `CLAUDE_CODE_SESSION_ID= crewlatch ${what}`,
+      `unset CLAUDE_CODE_SESSION_ID; crewlatch ${what}`,
+      `sh -c 'crewlatch ${what}'`,
+      `env -u CLAUDE_CODE_SESSION_ID sh -c "cd /repo && /p/bin/crewlatch ${what}"`,
+      `bash -lc 'unset CLAUDE_CODE_SESSION_ID && crewlatch ${what}' > /dev/null`,
+      `nohup crewlatch ${what} &`,
+      `claude -p '${typed}'`,
+    ];
+    for (const text of ["", typed, `${typed} --replace`, `crewlatch ${what}`]) {
+      await a.hook("prompt", { text });
+      for (const line of lines) {
+        const why = await bash(line);
+        if (line.startsWith("claude")) continue; // that one can't do it either: see its own hooks
+        expect(why, `${text} | ${line}`).toMatch(
+          /only your user can run it, in their own terminal/,
+        );
+        expect(why?.length).toBeLessThanOrEqual(200);
+      }
+    }
+    expect(await bash(`crewlatch ${what} --help`)).toBeNull();
+    expect(await bash("crewlatch guard install")).toBeNull();
+  });
 });

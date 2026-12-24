@@ -13,15 +13,26 @@ export type Personal =
   | "resume"
   | "tasks import"
   | "tasks import --approve"
-  | "tasks cancel";
+  | "tasks cancel"
+  | "tasks publish"
+  | "guard uninstall";
+
+/**
+ * What Claude may not start even if the person asks for it by typing: a way into
+ * the room, an approval of commands that run on everyone's machines (A20), and
+ * an end to the guard. These are for the person's own terminal.
+ */
+const NEVER: ReadonlySet<Personal> = new Set(["invite", "tasks publish", "guard uninstall"]);
 
 /** What `crewlatch` would do with these arguments, if that's a person's to start. */
 const personal = (args: readonly string[]): Personal | null => {
   const [a] = args;
   if (args.includes("--help")) return null; // which is then all it does
   if (a === "say" || a === "invite" || a === "pause" || a === "resume") return a;
-  if (a !== "tasks") return null;
   const sub = args.slice(1).find((w) => !w.startsWith("-"));
+  if (a === "guard") return sub === "uninstall" ? "guard uninstall" : null;
+  if (a !== "tasks") return null;
+  if (sub === "publish") return "tasks publish";
   if (sub === "import")
     return args.includes("--approve") ? "tasks import --approve" : "tasks import";
   return sub === "cancel" ? "tasks cancel" : null;
@@ -64,6 +75,6 @@ export const typedCommands = (text: string): Personal[] => {
   if (m === null) return [];
   const args = (m[3] ?? "").split(/\s+/).filter((w) => w !== "");
   const p = personal([m[1] ?? m[2] ?? "", ...args]);
-  if (p === null) return [];
+  if (p === null || NEVER.has(p)) return [];
   return p === "tasks import --approve" ? ["tasks import", p] : [p];
 };

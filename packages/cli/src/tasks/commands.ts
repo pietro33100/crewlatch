@@ -9,7 +9,9 @@ import { PEER_LABEL } from "../../../local/src/peer.js";
 import { ACTIVE, clean, safeName } from "../../../local/src/render.js";
 import { loadRepo, type RepoRoot } from "../../../local/src/repo.js";
 import { makeScrubber } from "../../../local/src/scrub.js";
+import { typed } from "../command.js";
 import { fileAt, git } from "../files.js";
+import { personOnly } from "../guard/install.js";
 import { Fail, type Io, Usage } from "../io.js";
 import { asMember } from "../relay.js";
 import { DISCONNECTED, inRoom, NOT_READY } from "../rooms.js";
@@ -23,6 +25,7 @@ import {
   type TasksFile,
   writeTasks,
 } from "./file.js";
+import { type PublishOptions, publish } from "./publish.js";
 
 const IMPORT = "crewlatch tasks import --approve";
 const plural = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
@@ -78,14 +81,13 @@ interface Landed {
   /** Where merges will read done_when: origin's branch, or the local one if there's no origin. */
   shared: Map<string, string> | null;
   local: Map<string, string> | null;
-  hasOrigin: boolean;
 }
 const landed = ({ repo, config }: Here): Landed => {
   const branch = config.integration_branch;
   const hasOrigin = git(repo.root, "remote", "get-url", "origin") !== null;
   const local = committedAt(repo, `refs/heads/${branch}`);
   const shared = hasOrigin ? committedAt(repo, `refs/remotes/origin/${branch}`) : local;
-  return { shared, local, hasOrigin };
+  return { shared, local };
 };
 
 const readPlan = (h: Here): TasksFile => {
@@ -132,57 +134,22 @@ const advise = (io: Io, h: Here, r: Report): void => {
     for (const w of r.warnings) io.out(`  ${where(w)}`);
   }
   if (r.unlanded.length === 0) return;
-  io.out(
-    `These can't be merged until this ${TASKS_FILE} is on ${h.config.integration_branch}: ${names(r.unlanded)}.`,
-  );
-  const { aside, steps } = landing(h, r.unlanded);
-  io.out(`A person has to put it there, because agents can't push to it${aside ? "." : ":"}`);
-  if (aside) {
-    io.out("Switching branches would fail, or lose your version of the file.");
-    io.out(`First move your ${TASKS_FILE} out of the repo, and then:`);
-  }
-  // One chain, so that a step that fails can't lead to a commit on the wrong branch.
-  io.out(steps.map((s) => `  ${s}`).join(" &&\n"));
-  if (aside) {
-    io.out("Put your version back, and add to it what you still need from the one there.");
-    io.out("Then run this again: crewlatch tasks check");
-  }
+  const branch = h.config.integration_branch;
+  io.out(`These can't be merged until this ${TASKS_FILE} is on ${branch}: ${names(r.unlanded)}.`);
+  io.out("A person puts it there, which approves its commands for every merge. In a terminal");
+  io.out("of your own, not through Claude Code, run this in the repo:");
+  io.out(`  ${typed(io, "tasks publish")}`);
 };
 
-/** How the file gets onto the integration branch from here. `aside`: it's in the way of that. */
-const landing = (h: Here, ids: readonly string[]): { aside: boolean; steps: string[] } => {
-  const branch = h.config.integration_branch;
-  const { root } = h.repo;
-  const id = (what: string): string | null => git(root, "rev-parse", "--verify", "--quiet", what);
-  const [ours, theirs] = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`];
-  const { local, hasOrigin } = landed(h);
-  const onOrigin = hasOrigin && id(theirs) !== null;
-  const exists = id(ours) !== null || onOrigin;
-  const go = `git switch ${exists ? "" : "-c "}${branch}`;
-  const on = git(root, "symbolic-ref", "--short", "--quiet", "HEAD") === branch;
-  if (!on) {
-    // Git takes the file along only if both branches have the same version of it, or neither has any.
-    const here = id(`HEAD:${TASKS_FILE}`);
-    const there = [ours, ...(onOrigin ? [theirs] : [])].filter((b) => id(b) !== null);
-    if (there.some((b) => id(`${b}:${TASKS_FILE}`) !== here)) {
-      const update = `git pull --ff-only origin ${branch}`;
-      return { aside: true, steps: onOrigin ? [go, update] : [go] };
-    }
+export const publishTasks = async (io: Io, o: PublishOptions): Promise<void> => {
+  personOnly(io, "tasks publish"); // before anything is read
+  const h = here(io);
+  const file = readTasks(h.repo.root);
+  if (file !== null) {
+    stopOn(io, file, "nothing was published; fix that first");
+    stopOn(io, examine(h, file, null, false), "nothing was published; fix that first");
   }
-  const plan = new Map(readTasks(root)?.tasks.map((t) => [t.spec.id, t.spec.done_when]));
-  const committed = hasOrigin && ids.every((t) => local?.get(t) === plan.get(t));
-  return {
-    aside: false,
-    steps: [
-      ...(on ? [] : [go]),
-      // Only this file, whatever else is staged.
-      ...(committed
-        ? []
-        : [`git add ${TASKS_FILE}`, `git commit -m "Update ${TASKS_FILE}" ${TASKS_FILE}`]),
-      ...(onOrigin ? [`git pull --rebase --autostash origin ${branch}`] : []),
-      ...(hasOrigin ? [`git push origin ${branch}`] : []),
-    ],
-  };
+  await publish(io, h, o);
 };
 
 const summary = (c: Changes): string => {

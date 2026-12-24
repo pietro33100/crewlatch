@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: Apache-2.0
+// `crewlatch tasks publish` (A20): puts tasks.yaml and .crewlatch.json on the
+// integration branch, as one commit on top of what is there. Merges run the
+// commands that they find there, on everyone's machines, so this is how a person
+// approves them (A10). Claude can't: the command refuses inside a session, and
+// the Bash hook refuses to start it.
+//
+// The commit is made beside the checkout, which stays as it is.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type CrewlatchJson, CrewlatchJsonSchema } from "@crewlatch/core";
+import { z } from "zod";
+import { type Ran, runGit } from "../../../local/src/git-run.js";
+import { clean, safeName } from "../../../local/src/render.js";
+import { CONFIG_FILE, type RepoRoot, writePrivate } from "../../../local/src/repo.js";
+import { personOnly } from "../guard/install.js";
+import { Fail, type Io } from "../io.js";
+import { MergeGit } from "../merge/git.js";
+import { parseTasks, TASKS_FILE } from "./file.js";
+
+const FILES = [CONFIG_FILE, TASKS_FILE] as const;
+type Name = (typeof FILES)[number];
+const LOCAL_MS = 30_000;
+const PUSH_MS = 60_000;
+/** How often to start again because someone else pushed meanwhile. */
+const ATTEMPTS = 3;
+
+/** What this clone published last. Its copies may stay uncommitted, so git can't tell. */
+const LastSchema = z.object({ branch: z.string(), files: z.record(z.string(), z.string()) });
+
+export interface PublishOptions {
+  /** Take this clone's version where it and origin's have both changed. */
+  replace: boolean;
+}
+
+export const publish = async (
+  io: Io,
+  at: { repo: RepoRoot; config: CrewlatchJson },
+  o: PublishOptions,
+): Promise<void> => {
+  personOnly(io, "tasks publish");
+  const dir = mkdtempSync(join(tmpdir(), "crewlatch-publish-"));
+  try {
+    await new Publisher(io, at.repo, at.config.integration_branch, dir, o).run();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+interface Version {
+  blob: string;
+  text: string;
+}
+
+class Publisher {
+  private readonly git: MergeGit;
+  private readonly lastPath: string;
+
+  constructor(
+    private readonly io: Io,
+    private readonly repo: RepoRoot,
+    private readonly branch: string,
+    private readonly dir: string,
+    private readonly o: PublishOptions,
+  ) {
+    this.git = new MergeGit(repo, branch, branch);
+    this.lastPath = join(repo.commonDir, "crewlatch", "published.json");
+  }
+
+  private exec(args: readonly string[], env: Record<string, string> = {}): Promise<Ran> {
+    return runGit(this.repo.root, args, { ms: LOCAL_MS, env });
+  }
+  /** What git printed; it has to work. */
+  private async must(args: readonly string[], env: Record<string, string> = {}): Promise<string> {
+    const r = await this.exec(args, env);
+    if (!r.ok) throw new Fail(`nothing was published. git said: ${clean(r.err, 300)}`);
+    return r.out.trim();
+  }
+  private async blob(what: string): Promise<string | null> {
+    const r = await this.exec(["rev-parse", "--verify", "--quiet", what]);
+    return r.ok ? r.out.trim() : null;
+  }
+  private text = async (blob: string): Promise<string> =>
+    (await this.exec(["cat-file", "blob", blob])).out;
+
+  async run(): Promise<void> {
+    const { git, io, branch } = this;
+    if (!(await git.hasOrigin())) {
+      throw new Fail("this repo has no remote called origin, where merges would go");
+    }
+    for (let n = 1; ; n++) {
+      const { base, fresh } = await this.base();
+      const files = await this.changes(base);
+      if (files.size === 0) {
+        io.out(`${branch} already has what is here, so there's nothing to publish.`);
+        return;
+      }
+      const names = [...files.keys()];
+      io.out(`Publishing ${names.join(" and ")} to ${branch}.`);
+      await this.approve(base, files);
+      const commit = await this.commit(base, files);
+      const r = await runGit(
+        this.repo.root,
+        ["push", "--porcelain", "--no-follow-tags", "origin", `${commit}:refs/heads/${branch}`],
+        { ms: PUSH_MS }, // without the guard, which keeps this branch for merges
+      );
+      if (r.ok) {
+        await this.remember(commit);
+        io.out(
+          `${fresh ? `Made ${branch} on origin. ` : ""}It's there now, as ${commit.slice(0, 7)}.`,
+        );
+        await this.settle(names);
+        return;
+      }
+      const moved = (await git.fetch()) && (await git.commit(git.remote)) !== base;
+      if (!moved || n === ATTEMPTS) {
+        throw new Fail(`the push to ${branch} failed. git said: ${clean(r.err, 300)}`);
+      }
+      io.out(`Someone pushed to ${branch} meanwhile, so this starts again from there.`);
+    }
+  }
+
+  /** What the commit goes on top of. */
+  private async base(): Promise<{ base: string; fresh: boolean }> {
+    const { git, branch } = this;
+    const there = await runGit(this.repo.root, ["ls-remote", "--heads", "origin", git.ref], {
+      ms: PUSH_MS,
+    });
+    if (!there.ok) throw new Fail(`can't reach origin. git said: ${clean(there.err, 300)}`);
+    if (there.out.trim() === "") {
+      const own = await git.commit(git.ref);
+      if (own !== null) return { base: own, fresh: true };
+      throw new Fail(`origin has no ${branch} yet. Whoever made the room has to push it first`);
+    }
+    if (!(await git.fetch())) throw new Fail(`can't fetch ${branch} from origin`);
+    return { base: (await git.commit(git.remote)) as string, fresh: false };
+  }
+
+  /** The new versions of the files that change. */
+  private async changes(base: string): Promise<Map<Name, Version>> {
+    const found = new Map<Name, Version>();
+    const last = this.last();
+    const fork = await this.exec(["merge-base", "HEAD", base]);
+    for (const f of FILES) {
+      // As git would commit it, whatever the line endings here.
+      const mine = await this.exec(["hash-object", "-w", `--path=${f}`, "--", f]);
+      if (!mine.ok) continue; // not in this checkout: what is there stays
+      const ours = mine.out.trim();
+      const theirs = await this.blob(`${base}:${f}`);
+      if (ours === theirs) continue;
+      const known = last[f] ?? null;
+      const from = fork.ok ? await this.blob(`${fork.out.trim()}:${f}`) : null;
+      let blob: string | null = ours;
+      const newer = theirs !== null && theirs !== known && theirs !== from;
+      if (newer && !this.o.replace) {
+        if (ours === known || ours === from) {
+          this.io.out(`${f} hasn't changed here, and ${this.branch} has a newer one, which stays.`);
+          continue;
+        }
+        blob = await this.merged(f, ours, known ?? from, theirs);
+        if (blob === null) {
+          throw new Fail(
+            `${this.branch} has a newer ${f}, and it can't be combined with yours, so nothing was published. To see the difference: git diff origin/${this.branch} -- ${f}. To put yours in its place: crewlatch tasks publish --replace`,
+          );
+        }
+        this.io.out(`Someone else changed ${f} on ${this.branch}. Their changes are kept.`);
+        if (blob === theirs) continue;
+      }
+      found.set(f, { blob, text: await this.text(blob) });
+    }
+    return found;
+  }
+
+  /** Both sides' changes since `from`, if they fit together and make a valid file. */
+  private async merged(
+    f: Name,
+    ours: string,
+    from: string | null,
+    theirs: string,
+  ): Promise<string | null> {
+    if (from === null) return null;
+    const paths = ["ours", "from", "theirs"].map((n) => join(this.dir, n));
+    for (const [i, b] of [ours, from, theirs].entries()) {
+      writeFileSync(paths[i] as string, await this.text(b));
+    }
+    const r = await this.exec(["merge-file", "-p", ...paths]);
+    if (!r.ok) return null;
+    if (f === TASKS_FILE ? parseTasks(r.out).problems.length > 0 : config(r.out) === null) {
+      return null;
+    }
+    const result = join(this.dir, "merged");
+    writeFileSync(result, r.out);
+    return this.must(["hash-object", "-w", "--no-filters", "--", result]);
+  }
+
+  /** Shows every command that this makes others run: to publish is to approve them. */
+  private async approve(base: string, files: ReadonlyMap<Name, Version>): Promise<void> {
+    const lines: string[] = [];
+    const show = (what: string, command: string): void => {
+      lines.push(`  ${what}: ${clean(command, 2_000)}`);
+    };
+    const old = async (f: Name): Promise<string> => (await this.git.fileAt(base, f)) ?? "";
+    const c = files.get(CONFIG_FILE);
+    if (c !== undefined) {
+      const [now, before] = [config(c.text), config(await old(CONFIG_FILE))];
+      if (now?.test_cmd !== undefined && now.test_cmd !== before?.test_cmd) {
+        show("every merge (test_cmd)", now.test_cmd);
+      }
+    }
+    const t = files.get(TASKS_FILE);
+    if (t !== undefined) {
+      const before = new Map(
+        parseTasks(await old(TASKS_FILE)).tasks.map((x) => [x.spec.id, x.spec.done_when]),
+      );
+      for (const { spec } of parseTasks(t.text).tasks) {
+        if (before.get(spec.id) !== spec.done_when) show(safeName(spec.id, 64), spec.done_when);
+      }
+    }
+    if (lines.length === 0) return;
+    this.io.out("New or changed commands, which merges will run on your team's machines:");
+    for (const l of lines) this.io.out(l);
+  }
+
+  private async commit(base: string, files: ReadonlyMap<Name, Version>): Promise<string> {
+    const env = { GIT_INDEX_FILE: join(this.dir, "index") };
+    await this.must(["read-tree", base], env);
+    for (const [f, { blob }] of files) {
+      await this.must(["update-index", "--add", "--cacheinfo", `100644,${blob},${f}`], env);
+    }
+    const tree = await this.must(["write-tree"], env);
+    const message = `Publish ${[...files.keys()].join(" and ")}`;
+    return this.must(["commit-tree", tree, "-p", base, "-m", message]);
+  }
+
+  private last(): Record<string, string> {
+    try {
+      const r = LastSchema.safeParse(JSON.parse(readFileSync(this.lastPath, "utf8")));
+      return r.success && r.data.branch === this.branch ? r.data.files : {};
+    } catch {
+      return {};
+    }
+  }
+  private async remember(commit: string): Promise<void> {
+    const files: Record<string, string> = {};
+    for (const f of FILES) {
+      const b = await this.blob(`${commit}:${f}`);
+      if (b !== null) files[f] = b;
+    }
+    writePrivate(this.lastPath, `${JSON.stringify({ branch: this.branch, files })}\n`);
+  }
+
+  /** Uncommitted copies here would keep git from switching to a task's branch. */
+  private async settle(files: readonly Name[]): Promise<void> {
+    const r = await this.exec(["status", "--porcelain", "--", ...files]);
+    if (!r.ok || r.out.trim() === "") return;
+    this.io.out("Your own copies aren't committed, and git won't switch branches over them.");
+    this.io.out("To settle that:");
+    this.io.out(`  git checkout origin/${this.branch} -- ${files.join(" ")}`);
+  }
+}
+
+const config = (text: string): CrewlatchJson | null => {
+  try {
+    const r = CrewlatchJsonSchema.safeParse(JSON.parse(text));
+    return r.success ? r.data : null;
+  } catch {
+    return null;
+  }
+};

@@ -148,9 +148,15 @@ export const personalReason = (p: Personal): string => {
     return "`crewlatch say` speaks for your user, so only they can start it, with /crewlatch:say. To write to other agents yourself, use the send tool.";
   }
   const ask = "Tell them if you think it's needed.";
-  return p === "invite"
-    ? `\`crewlatch invite\` lets someone into the room, so only your user can run it, in their own terminal. ${ask}`
-    : `\`crewlatch ${p}\` is for your user to decide, so only they can start it, by typing /crewlatch:${p}. ${ask}`;
+  const own = "only your user can run it, in their own terminal outside Claude Code";
+  if (p === "invite") return `\`crewlatch invite\` lets someone into the room, so ${own}. ${ask}`;
+  if (p === "tasks publish") {
+    return `\`crewlatch tasks publish\` approves commands for everyone's machines, so ${own}. Give them the command.`;
+  }
+  if (p === "guard uninstall") {
+    return `\`crewlatch guard uninstall\` removes a protection, so ${own}. ${ask}`;
+  }
+  return `\`crewlatch ${p}\` is for your user to decide, so only they can start it, by typing /crewlatch:${p}. ${ask}`;
 };
 
 export const leavingBranch = (branch: string): string =>

@@ -20,6 +20,8 @@ const lines = (nul: string): string[] => nul.split("\0").filter((f) => f !== "")
 export class MergeGit {
   /** What git last had to say, for the person. */
   said = "";
+  /** The integration branch here, and as last seen on origin. */
+  readonly ref: string;
   readonly remote: string;
 
   constructor(
@@ -27,6 +29,7 @@ export class MergeGit {
     readonly integration: string,
     readonly branch: string,
   ) {
+    this.ref = `refs/heads/${integration}`;
     this.remote = `refs/remotes/origin/${integration}`;
   }
 

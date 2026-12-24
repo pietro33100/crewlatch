@@ -12,6 +12,7 @@ import {
   checkTasks,
   exportTasks,
   importTasks,
+  publishTasks,
   setPaused,
   showTasks,
 } from "./tasks/commands.js";
@@ -38,6 +39,10 @@ const HELP = `crewlatch: several people's Claude Code agents in one repository
   crewlatch tasks import [--approve]
       Bring tasks.yaml into the room. Tasks can be claimed once approved.
       Admins only.
+  crewlatch tasks publish [--replace]
+      Put tasks.yaml and .crewlatch.json on the integration branch, which
+      approves the commands in them for every merge. Only for a person, outside
+      Claude Code. --replace drops what others changed there meanwhile.
   crewlatch tasks export [--force]
       Write the room's tasks to tasks.yaml.
   crewlatch tasks cancel <id>
@@ -154,16 +159,21 @@ const dispatch = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<numb
     return 0;
   }
   if (a === "tasks") {
-    const { values: v, positionals } = parse(argv.slice(1), { approve: flag, force: flag });
+    const { values: v, positionals } = parse(argv.slice(1), {
+      approve: flag,
+      force: flag,
+      replace: flag,
+    });
     const [sub, ...rest] = positionals;
     const given = Object.entries(v).find(([, on]) => on === true)?.[0];
-    const takes = { import: "approve", export: "force" }[sub ?? ""];
+    const takes = { import: "approve", export: "force", publish: "replace" }[sub ?? ""];
     if (given !== undefined && given !== takes) throw new Usage(`unexpected: --${given}`);
     none(sub === "cancel" ? rest.slice(1) : rest);
     if (sub === undefined) await showTasks(io);
     else if (sub === "check") await checkTasks(io);
     else if (sub === "import") await importTasks(io, { approve: v.approve === true });
     else if (sub === "export") await exportTasks(io, { force: v.force === true });
+    else if (sub === "publish") await publishTasks(io, { replace: v.replace === true });
     else if (sub === "cancel") await cancelTask(io, rest[0]);
     else throw new Usage(`there's no command "tasks ${sub.slice(0, 40)}"`);
     return 0;
