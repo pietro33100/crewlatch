@@ -2,13 +2,15 @@
 // `crewlatch tasks publish` (A10, A20): how finish conditions get onto the
 // integration branch, where merges read them. Only a person can do it, and it
 // leaves the checkout, the local branches and what is staged as they were.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadRepo } from "../../local/src/repo.js";
 import { publish as publishFiles } from "../src/tasks/publish.js";
 import { Bench, git } from "./support/bench.js";
 
+const posix = process.platform !== "win32";
 let b: Bench;
 const plan = (more: Record<string, string> = {}): string =>
   Object.entries({ api: "pnpm test api", page: "pnpm test page", ...more })
@@ -46,7 +48,10 @@ beforeEach(async () => {
   git(b.repo, "push", "-q", "origin", "main", "hack/main");
   writeFileSync(file(), plan());
 });
-afterEach(() => b.remove());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  b.remove();
+});
 /** Someone else's push, unknown to this clone. */
 const theyPush = (name: string, text: string): void => {
   const other = join(b.dir, "other");
@@ -169,6 +174,75 @@ describe("tasks publish", () => {
     expect(here()).toEqual(before);
     expect(await publish("--replace")).toBe(0);
     expect(onOrigin()).toContain("my own check");
+  });
+
+  it("never takes back a teammate's tasks that this clone hasn't got", async () => {
+    const theirs = { theirs: "pnpm test theirs" };
+    const setTest = (test_cmd: string): void => {
+      const f = join(b.repo, ".crewlatch.json");
+      const c = JSON.parse(readFileSync(f, "utf8")) as object;
+      writeFileSync(f, JSON.stringify({ ...c, test_cmd }));
+    };
+    expect(await publish()).toBe(0);
+    theyPush("tasks.yaml", plan(theirs));
+    // Only the config changed here, and then nothing at all.
+    setTest("pnpm test");
+    expect(await publish()).toBe(0);
+    expect(b.out).toContain("tasks.yaml hasn't changed here, and hack/main has a newer one");
+    expect(await publish()).toBe(0);
+    expect(b.out).toContain("nothing to publish");
+    expect(onOrigin()).toBe(plan(theirs).trim());
+    // A change here goes in beside theirs, and so does the next one.
+    for (const mine of ["api2", "api3"]) {
+      writeFileSync(file(), plan({ api: mine }));
+      expect(await publish(), b.out).toBe(0);
+      expect(b.out).not.toContain("no longer has");
+      expect(onOrigin()).toBe(plan({ api: mine, ...theirs }).trim());
+    }
+    // Once their version is here, leaving a task out is meant, and is said.
+    git(b.repo, "checkout", "origin/hack/main", "--", "tasks.yaml");
+    writeFileSync(file(), plan({ api: "api3" }));
+    expect(await publish(), b.out).toBe(0);
+    expect(b.out).toContain("Also changed, for everyone:\n  tasks.yaml no longer has theirs\n");
+    expect(onOrigin()).toBe(plan({ api: "api3" }).trim());
+  });
+
+  it("says what else changes for everyone", async () => {
+    expect(await publish()).toBe(0);
+    const f = join(b.repo, ".crewlatch.json");
+    const c = JSON.parse(readFileSync(f, "utf8")) as { relay: string };
+    const guard = { agents: "warn", people: "warn" };
+    writeFileSync(f, JSON.stringify({ ...c, relay: "wss://elsewhere.example", guard }));
+    expect(await publish()).toBe(0);
+    expect(b.out).toContain(`  relay is "wss://elsewhere.example" now, and was "${c.relay}"\n`);
+    expect(b.out).toContain('  guard is {"agents":"warn","people":"warn"} now, and was {');
+    expect(b.out).not.toContain("room is");
+  });
+
+  it.runIf(posix)("lets git and ssh ask the person at the terminal, and only them", async () => {
+    const log = join(b.dir, "ssh-log");
+    const ssh = join(b.dir, "ssh");
+    const vars = ["GIT_TERMINAL_PROMPT", "SSH_ASKPASS_REQUIRE", "GCM_INTERACTIVE"];
+    const show = vars.map((v) => `\${${v}-unset}`).join(" ");
+    const group = '$(ps -o pgid= -p $$ | tr -d " ")';
+    writeFileSync(ssh, `#!/bin/sh\necho "${show} ${group}" >> "${log}"\nexit 1\n`, { mode: 0o755 });
+    vi.stubEnv("GIT_SSH_COMMAND", ssh);
+    git(b.repo, "remote", "set-url", "origin", "ssh://git@example.invalid/x.git");
+    const mine = execFileSync("ps", ["-o", "pgid=", "-p", String(process.pid)], {
+      encoding: "utf8",
+    });
+    for (const [interactive, says] of [
+      [true, `unset unset unset ${mine.trim()}`],
+      [false, "0 never never "],
+    ] as const) {
+      b.interactive = interactive;
+      rmSync(log, { force: true });
+      expect(await publish()).toBe(1);
+      expect(b.out).toContain("can't reach origin");
+      const heard = readFileSync(log, "utf8").trim();
+      if (interactive) expect(heard).toBe(says);
+      else expect(heard.startsWith(says) && !heard.endsWith(` ${mine.trim()}`)).toBe(true);
+    }
   });
 
   it("starts from a commit that has the file, whatever branch that is on", async () => {
