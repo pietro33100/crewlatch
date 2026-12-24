@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Tasks as an agent lives them: claiming one, and going on to the next (ADR 0013).
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nudgeLine, rebaseLine } from "../src/render.js";
@@ -327,7 +327,10 @@ describe("going on to the next task", () => {
 describe("someone else's merge", () => {
   it("is news if it changed what my branch changes, and I don't lease that", async () => {
     const mine = task("mine", { touches: ["leased.ts"] });
-    await seed(mine, ...["theirs", "small", "away", "second"].map((id) => task(id)));
+    await seed(
+      mine,
+      ...["theirs", "small", "away", "second", "m1", "m2", "m3", "m4"].map((id) => task(id)),
+    );
     await cmd(a, "claim_task", { id: "mine" });
     git(w.root, "fetch", "-q");
     git(w.root, "switch", "-q", "-c", "task/mine", "origin/hack/main");
@@ -373,6 +376,23 @@ describe("someone else's merge", () => {
     await vi.waitFor(() => expect(a.agent.online).toBe(true), 5_000);
     await w.hub.settle();
     expect(await news()).toContain("away was merged, and it changed a file that task/mine");
+    // However many were missed, git is asked about my branch once.
+    const trace = join(w.dir, "git-trace");
+    vi.stubEnv("GIT_TRACE", trace);
+    w.hub.sockets.at(-1)?.cut();
+    expect(a.agent.online).toBe(false);
+    for (const id of ["m1", "m2", "m3"]) await landWith(b, id, ["both.ts", `${id}.ts`]);
+    await landWith(b, "m4", ["elsewhere.ts"]);
+    await vi.waitFor(() => expect(a.agent.online).toBe(true), 5_000);
+    await w.hub.settle();
+    const all = await news();
+    vi.unstubAllEnvs();
+    const told = all.split("\n").filter((x) => x.includes("was merged"));
+    expect(told.map((x) => x.split(" ")[1])).toEqual(["m1", "m2", "m3"]);
+    const asked = readFileSync(trace, "utf8")
+      .split("\n")
+      .filter((x) => / diff .*task\/mine/.test(x));
+    expect(asked).toHaveLength(1);
   });
 
   it("is told in one short line, however long the names are", () => {

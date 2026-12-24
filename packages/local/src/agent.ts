@@ -24,7 +24,7 @@ import type {
 import { type DataDir, isSessionId, type RepoData } from "./data.js";
 import { currentBranch, isBranchName } from "./git.js";
 import { Mailbox } from "./mailbox.js";
-import { branchOverlap } from "./overlap.js";
+import { branchFiles } from "./overlap.js";
 import { BUDGET, contextText, rebaseLine, safeName, tasksOf } from "./render.js";
 import { findRepo, type LoadedRepo, loadRepo, repoKey } from "./repo.js";
 import { HookLog } from "./wait.js";
@@ -402,18 +402,25 @@ export class LocalAgent {
     const { root } = this.repo.repo;
     const into = this.integrationBranch;
     const branches = tasksOf(s, me).flatMap((t) => (t.branch === null ? [] : [t.branch]));
+    const merges = new Map<string, Set<string>>();
     for (const e of events) {
       if (e.type !== "task_merged" || branches.length === 0) continue;
       const { id, files } = e.payload;
       if (Object.hasOwn(s.tasks, id) && s.tasks[id]?.claimant === me) continue;
-      const merged = new Set(files.filter((f) => this.cache.check(me, f)?.kind !== "mine"));
-      if (merged.size === 0) continue;
-      const gen = this.gen;
-      for (const b of branches) {
-        void branchOverlap(root, into, b, merged).then((both) => {
-          if (both.length > 0 && gen === this.gen) this.notify(rebaseLine(id, b, into, both));
-        });
-      }
+      const theirs = files.filter((f) => this.cache.check(me, f)?.kind !== "mine");
+      if (theirs.length > 0) merges.set(id, new Set(theirs));
+    }
+    if (merges.size === 0) return;
+    const gen = this.gen;
+    for (const b of branches) {
+      // Asked once, however many merges there were while we were away.
+      void branchFiles(root, into, b).then((mine) => {
+        if (gen !== this.gen) return;
+        for (const [id, theirs] of merges) {
+          const both = mine.filter((f) => theirs.has(f));
+          if (both.length > 0) this.notify(rebaseLine(id, b, into, both));
+        }
+      });
     }
   }
 
