@@ -75,8 +75,10 @@ describe("conflict markers", () => {
   });
 
   it.runIf(posix)("are found in a file whose name means something to git", async () => {
-    await clash([":colon.ts", "star*.ts"]);
-    expect(await l.merge(l.ada, "api")).toMatchObject({ code: 4 });
+    const bo = await clash([":colon.ts", "star*.ts"]);
+    const first = await l.merge(l.ada, "api");
+    expect(first.code).toBe(4);
+    expect(first.out).toContain(`  :colon.ts (also changed by page, ${bo.agent.name})\n`);
     git(l.repo, "add", "-A");
     const r = await l.merge(l.ada, "api");
     expect(r.code).toBe(4);
@@ -85,8 +87,13 @@ describe("conflict markers", () => {
 
   it("that were there before are nobody's business now", async () => {
     const example = "<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n";
-    l = await Landing.start([{ id: "api" }], { files: { "example.md": example } });
-    await l.work(l.ada, "api", { "example.md": `# Conflicts\n${example}`, "a.ts": "a\n" });
+    l = await Landing.start([{ id: "api" }], {
+      files: { "example.md": `${example}\nAnd another:\n${example}`, "gone.md": example },
+    });
+    // One example goes, the other moves down.
+    await l.work(l.ada, "api", { "example.md": `# Conflicts\n\n${example}` });
+    git(l.repo, "rm", "-q", "gone.md");
+    git(l.repo, "commit", "-q", "-m", "one less");
     const r = await l.merge(l.ada, "api");
     expect(r.code, r.out).toBe(0);
   });
