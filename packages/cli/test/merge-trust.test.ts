@@ -36,7 +36,9 @@ describe("commands for everyone's merges (A10)", () => {
       expect(r.code).toBe(1);
       expect(r.out).toContain(".crewlatch.json can't land with a task");
       expect(r.out).toContain("git checkout origin/hack/main -- .crewlatch.json, then commit.");
-      expect(r.out).toMatch(/in a terminal of their own.*:\n.*crewlatch"? tasks publish\n/);
+      expect(r.out).toMatch(
+        /in a terminal of their own.*:\n.*crewlatch(?:\.cmd)?'? tasks publish\n/,
+      );
       expect(r.out).not.toContain("Running");
     }
     expect([l.tip, l.pushes, l.task("api").status]).toEqual([tip, 0, "claimed"]);
@@ -189,7 +191,8 @@ describe("what lands", () => {
     expect(await l.merge(bo, "page")).toMatchObject({ code: 0 });
     const r = await l.merge(l.ada, "api");
     expect(r.code, r.out).toBe(0);
-    expect(readFileSync(join(l.dir, "seen"), "utf8")).toBe("two\n");
+    // Git on Windows may have given it that system's line ends.
+    expect(readFileSync(join(l.dir, "seen"), "utf8").trim()).toBe("two");
     expect(git(l.repo, "status", "--porcelain")).toBe("");
     // One that can't be had here is no reason to test the old one, or to commit it.
     git(l.origin, "ls-tree", INTEGRATION, "lib");

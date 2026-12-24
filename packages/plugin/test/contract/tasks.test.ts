@@ -115,9 +115,10 @@ const worker = (
     },
     (b) => {
       // The full path, because the shell may not know `crewlatch` (F62).
-      const said = /in the checkout of its branch: (\S+\/bin\/crewlatch merge [a-z0-9-]+)/.exec(
-        news(b),
-      );
+      const said =
+        /in the checkout of its branch: (\S+\/bin\/crewlatch(?:\.cmd)? merge [a-z0-9-]+)/.exec(
+          news(b),
+        );
       if (said === null) throw new Error(`no merge command in ${news(b).slice(0, 2_000)}`);
       return bash(said[1] ?? "");
     },
@@ -168,7 +169,7 @@ describe.concurrent("tasks in the real Claude Code", () => {
     const others = () => ["left", "solo", "after"].every((id) => statusOf(id) === "merged");
     const s = await side(room, (me) =>
       worker(me, w, {
-        beforeSubmit: async (_, nth) => nth === 2 && (await until(others, 30_000, 20)),
+        beforeSubmit: async (_, nth) => nth === 2 && (await until(others, 60_000, 20)),
       }),
     );
     const clone = shareRepo(s, TASKS);
@@ -210,7 +211,7 @@ describe.concurrent("tasks in the real Claude Code", () => {
     try {
       await room.import(TASKS);
       const team = [simulated("Bo"), simulated("Cy")];
-      const r = await s.sb.print([...ALLOW, "claim tasks and do them"], 80_000);
+      const r = await s.sb.print([...ALLOW, "claim tasks and do them"], 140_000);
       working = false;
       await Promise.all(team);
       expect(r.code, r.err).toBe(0);
@@ -265,7 +266,7 @@ describe.concurrent("tasks in the real Claude Code", () => {
       working = false;
       await end(room, s);
     }
-  });
+  }, 150_000); // six real merges, one after the other
 
   /** A session does one task with nobody else around, and `then` happens just before its turn ends. */
   const oneTask = async (

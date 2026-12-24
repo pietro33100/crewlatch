@@ -104,7 +104,7 @@ describe("tasks publish", () => {
       "These can't be merged until this tasks.yaml is on hack/main: api, page.",
     );
     expect(b.out).toMatch(
-      /not through Claude Code, run this in the repo:\n.*crewlatch"? tasks publish\n/,
+      /not through Claude Code, run this in the repo:\n.*crewlatch(?:\.cmd)?'? tasks publish\n/,
     );
     expect(await publish(), b.out).toBe(0);
     expect(b.out).toContain(

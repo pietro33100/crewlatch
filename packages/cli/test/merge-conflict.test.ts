@@ -8,7 +8,6 @@ import { processAlive } from "../../local/src/shim.js";
 import { git } from "./support/bench.js";
 import { INTEGRATION, Landing } from "./support/landing.js";
 
-const posix = process.platform !== "win32";
 let l: Landing;
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -201,8 +200,12 @@ describe("a lockfile", () => {
   const hanging = (): string => {
     const [bin, pid] = [join(l.dir, "bin"), join(l.dir, "npm-pid")];
     mkdirSync(bin);
-    const text = `#!/bin/sh\ntrap '' TERM\necho $$ > "${pid}"\nwhile :; do sleep 0.1; done\n`;
-    writeFileSync(join(bin, "npm"), text);
+    const text = `process.on("SIGTERM", () => {});
+      require("node:fs").writeFileSync(${JSON.stringify(pid)}, String(process.pid));
+      setInterval(() => {}, 1_000);`;
+    writeFileSync(join(bin, "hang.cjs"), text);
+    writeFileSync(join(bin, "npm.cmd"), '@node "%~dp0hang.cjs"\r\n');
+    writeFileSync(join(bin, "npm"), '#!/bin/sh\nexec node "$(dirname -- "$0")/hang.cjs"\n');
     chmodSync(join(bin, "npm"), 0o755);
     vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
     return pid;
@@ -236,33 +239,29 @@ describe("a lockfile", () => {
     both();
   }, 60_000);
 
-  it.runIf(posix)("isn't waited for without end", async () => {
+  it("isn't waited for without end", async () => {
     l = await Landing.start([], { files: { "package.json": "{}\n" } });
     const pid = hanging();
     const { regenerate } = await import("../src/merge/lockfile.js");
-    const o = { ms: 1_000, graceMs: 200 };
+    const o = { ms: 4_000, graceMs: 200 }; // Node has to have started by then
     const r = await regenerate(l.repo, "package-lock.json", process.platform, o);
     expect(r).toBe(false);
     await gone(pid);
   });
 
-  it.runIf(posix)(
-    "doesn't keep a merge from being stopped, and can be written later",
-    async () => {
-      await prepared({});
-      const pid = hanging();
-      const m = l.merging(l.ada, "api");
-      await until(() => existsSync(pid) && readFileSync(pid, "utf8") !== "", "npm started");
-      l.interrupt();
-      expect(await m.done).toMatchObject({ code: 1 });
-      expect(m.r.out).toContain("Stopped.");
-      expect(l.state.slot.holder).toBeNull();
-      await gone(pid);
-      vi.unstubAllEnvs();
-      const done = await l.merge(l.ada, "api");
-      expect(done.code, done.out).toBe(0);
-      both();
-    },
-    60_000,
-  );
+  it("doesn't keep a merge from being stopped, and can be written later", async () => {
+    await prepared({});
+    const pid = hanging();
+    const m = l.merging(l.ada, "api");
+    await until(() => existsSync(pid) && readFileSync(pid, "utf8") !== "", "npm started");
+    l.interrupt();
+    expect(await m.done).toMatchObject({ code: 1 });
+    expect(m.r.out).toContain("Stopped.");
+    expect(l.state.slot.holder).toBeNull();
+    await gone(pid);
+    vi.unstubAllEnvs();
+    const done = await l.merge(l.ada, "api");
+    expect(done.code, done.out).toBe(0);
+    both();
+  }, 60_000);
 });
