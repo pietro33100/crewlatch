@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 6: git guard and merge slot. Built, and waiting for your ultrareview.** Branch `phase-6`, from `phase-5`, local only: nothing is pushed before the review, so CI hasn't run. `main` stays at `phase-5` until the ultrareview's findings are fixed on `phase-6`.
+**Phase 6: git guard and merge slot. Built, and your ultrareview's findings are fixed.** Branch `phase-6`, from `phase-5`, still local only, so CI hasn't run. It waits for your OK to be pushed. `main` stays at `phase-5` until CI is green.
 
 ## Phase 6 (2026-12-24)
 Finished work now lands: one task at a time, rebased and tested on top of what is there. ADR 0014 records the design; A20 the changes to the spec.
@@ -27,10 +27,10 @@ Finished work now lands: one task at a time, rebased and tested on top of what i
 
 The real Claude Code lands its tasks with the real `crewlatch merge` in the contract tests, and can't publish, whatever the person typed.
 
-**Tests:** 1,019 in 80 files, plus 1 that runs only on Windows, and 42 contract tests on the real Claude Code 2.1.358 (2 of them only on Windows).
-- Coverage (lines): 92.4% overall, core over 99%, `cli/src/merge` 96%, `cli/src/guard` 99%, `cli/src/tasks` 99%.
+**Tests:** 1,032 in 80 files, plus 1 that runs only on Windows, and 42 contract tests on the real Claude Code 2.1.358 (2 of them only on Windows).
+- Coverage (lines): 92.5% overall, core over 99%, `cli/src/merge` 96%, `cli/src/guard` 99%, `cli/src/tasks` 99%.
 - Property tests pass with 2,000 runs each. The smoke check now issues a push token and uses it.
-- **CI hasn't run on this phase yet**, and nothing of it has been pushed: the ultrareview comes first. So nothing here has run on Windows.
+- **CI hasn't run on this phase yet**, and nothing of it has been pushed. So nothing here has run on Windows.
 - **Teeth check:** 63 planted bugs, then 42 more in what the review changed. 13 and 3 survived at first, and one of those 3 was planted wrongly and done again. The first round was then repeated on the reviewed code. One more survived, which showed that no test merged a branch from before its plan was published; now one does. The tests catch all of them.
 - Side by side with the contract tests, on a machine at a load of 72, four CLI tests ran into their 20 s limit and two contract tests failed: one looked a moment too early, and one didn't know one of our own warnings. See "Tests changed".
 
@@ -51,6 +51,15 @@ The real Claude Code lands its tasks with the real `crewlatch merge` in the cont
 - **Existing hooks that look at their own name** stopped doing anything.
 - **A merge could stay open** for as long as something that a check had started, and a landed task could become impossible to report.
 - Smaller: no way out of a rebase when its task or the relay had gone; a rebase that can't be signed looked like a conflict without files; thousands of git commands to find whose change it was; a `.git/hooks` that is a link to a shared folder; personal commands inside `tmux` or `ssh`; and git couldn't ask a person for a password in `tasks publish`.
+
+**Ultrareview** (2026-12-24, `phase-6` against `main`): seven findings, three normal and four small. All were real and are fixed, each with a test that failed first. 21 more bugs planted in the fixes; one got through at first, and its test now exists.
+- **`crewlatch doctor` could start your own hooks** when the guard was broken, which is when one runs it. Our lines in the hook now end it there. The review missed one way in: the guard's script being gone altogether.
+- **A package manager that hangs could hold the merge slot for good** while a lockfile was written, and Ctrl-C did nothing. It now gets 3 minutes and 5 seconds, and stopping the merge ends it.
+- **A setting from a newer version turned Crewlatch off** for teammates who hadn't updated. It is now left out and named. `tasks publish` refuses settings it doesn't know, so that a typo doesn't pass.
+- **After a check that leaves files behind, the next merge said to commit them.** The merge now names such files when the check ends, and says to ignore them. The review proposed to let the next run pass over them. It still stops there: a file that is tested and doesn't land may be one that the author forgot.
+- **A relay from before this phase looked like a lost slot**, and the slot stayed taken. The merge now says that the relay is too old, and gives the slot back.
+- **A check that crashed or was killed** was reported as one that couldn't be run.
+- **After a lost connection git was asked once per missed merge** what is on a branch; now once per branch.
 
 **Tests changed to new behaviour** (not weakened):
 - The nine tests on how `tasks check` told a person to commit the finish conditions went with that advice. The tests of `tasks publish` take their place.
@@ -389,7 +398,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Phase 6 (2026-12-24, approved with the plan, with two changes):** A20. Only a person runs `tasks publish`, enforced in code and in the Bash hook; and `main` waits for the ultrareview. Later that day: the push of `phase-6` waits for it too.
 
 ## Next
-1. **You run an ultrareview on `phase-6`.** Its findings are fixed there. Then, with your OK, `phase-6` is pushed and CI has to pass on Ubuntu and Windows. Only after that does `main` move. It is at `phase-5` now.
+1. **With your OK, `phase-6` is pushed**, and CI has to pass on Ubuntu and Windows. Only after that does `main` move. It is at `phase-5` now.
 2. **Phase 7**, starting in plan mode: the Node relay, on the engine that the Cloudflare one uses.
 3. Phase branches stay stacked: `phase-7` starts from `phase-6`.
 
@@ -421,6 +430,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **From Phase 6** (ADR 0014, Consequences):
   - **The guard stops accidents, not intent.** `--no-verify`, or a script that reads your credentials file or clears `CLAUDE_CODE_SESSION_ID`, gets past it and past `tasks publish`. Branch protection on the git host is the real lock.
   - The guard is per clone, and optional.
+  - Builds from before Phase 6 refuse a `.crewlatch.json` with a `guard` setting. None was released, but anyone on one has to update before that setting is published.
   - A rebased task branch no longer matches what was pushed for it. Whoever gives such a task up pushes it as `task/<id>-2`.
   - The session that claimed a task has to be open when it is merged.
   - An uncommitted edit made while the checks run isn't noticed; a commit or a branch switch is.
