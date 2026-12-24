@@ -1,7 +1,65 @@
 # Progress
 
 ## Current phase
-**Phase 5: tasks end to end. Complete, waiting for your review.** Branch `phase-5`, from `phase-4`, pushed; CI is green on Linux and Windows. Phase 6 starts in plan mode in a new session.
+**Phase 6: git guard and merge slot. Built, and waiting for your ultrareview.** Branch `phase-6`, from `phase-5`, local only: nothing is pushed before the review, so CI hasn't run. `main` stays at `phase-5` until the ultrareview's findings are fixed on `phase-6`.
+
+## Phase 6 (2026-12-24)
+Finished work now lands: one task at a time, rebased and tested on top of what is there. ADR 0014 records the design; A20 the changes to the spec.
+
+**Built:**
+- **`crewlatch merge <task>`** waits for the slot, rebases, runs `test_cmd` and `done_when`, pushes and reports. Exit codes: 0 merged, 1 turned back, 3 still in line, 4 a conflict. Running it again goes on after a conflict, and `--abort` undoes it and tells the other author.
+- **`crewlatch guard install`/`uninstall`:** a pre-commit hook for files that others hold (agents are stopped, people warned) and a pre-push hook that keeps the integration and default branches for merges. Existing hooks and husky go on working.
+- **`crewlatch tasks publish`** puts `tasks.yaml` and `.crewlatch.json` on the integration branch. This approves the commands that merges run, so only a person can do it: the command and the Bash hook both refuse Claude, and a merge refuses a task that changes either file.
+- **A one-time push token** from the relay, for one commit of the slot's holder. The relay keeps only a hash.
+- **Agents hear of merges that overlap their branch**, and `submit` answers with the full merge command. `doctor` checks that git really runs the guard.
+- No new dependency.
+
+**Acceptance** (spec §11), on temporary repos with a bare remote:
+
+| Point | Holds |
+|---|---|
+| Clean merge | Two at once land in order, in a straight history. Dependents become ready |
+| Conflict bounced to its author | Resolved and landed, aborted, or run out of time: the slot is free each time |
+| Failing test bounced | Nothing is pushed. The room hears which check failed, never its output |
+| Rejected push | It rebases and tests again. After a crash between push and report, the next run only reports |
+| No way to force-push | Every git command of the merge tests is recorded and checked, and origin only moves forwards. The guard refuses `--force`, `+`, deletions and aliases |
+| Warnings on human commits | A person is warned, an agent stopped. Also with husky, older hooks, a linked worktree, and no relay |
+
+The real Claude Code lands its tasks with the real `crewlatch merge` in the contract tests, and can't publish, whatever the person typed.
+
+**Tests:** 1,018 in 80 files, plus 1 that runs only on Windows, and 42 contract tests on the real Claude Code 2.1.358 (2 of them only on Windows).
+- Coverage (lines): 92.4% overall, core over 99%, `cli/src/merge` 96%, `cli/src/guard` 99%, `cli/src/tasks` 99%.
+- Property tests pass with 2,000 runs each. The smoke check now issues a push token and uses it.
+- **CI hasn't run on this phase yet**, and nothing of it has been pushed: the ultrareview comes first. So nothing here has run on Windows.
+- **Teeth check:** 63 planted bugs, then 42 more in what the review changed. 13 and 3 survived at first. The tests now catch all of them, but for one bug of ours that was badly planted and was done again.
+- Side by side with the contract tests, on a machine at a load of 72, four CLI tests ran into their 20 s limit and two contract tests failed: one looked a moment too early, and one didn't know one of our own warnings. See "Tests changed".
+
+**Measured** (macOS, Node 24.18, git 2.50.1):
+
+| | Result | Limit |
+|---|---|---|
+| 7 tools and the instructions | about 960 tokens | 2,000 |
+| A commit through the guard | about 210 ms (the reviewer's figure, on a loaded machine) | |
+| `pnpm demo --auto` with haiku, two merges in it | passes in 1:18 | |
+
+**Review** (a fresh reviewer subagent, against the acceptance criteria): it said "not ready", with one blocker and nine major findings. All are fixed, each with a test that failed first (35 tests in all):
+- **Blocker: a task could approve commands for everyone.** A task branch that changed `test_cmd` landed under the old check, and the new command then ran for the next person. Both files are now refused in a merge.
+- **What landed could differ from what was tested, or from what it should be:** merge commits, conflict markers that the author had added by hand, submodules left at their old commit, and untracked files that git was set not to show.
+- **The room could choose which branch the commands come from.** It now has to agree with `.crewlatch.json`.
+- **`tasks publish` could take a teammate's tasks out again**, one publish after combining both versions. It now says which tasks go.
+- **The pre-push guard missed a push whose source has a space in it**, forced ones included.
+- **Existing hooks that look at their own name** stopped doing anything.
+- **A merge could stay open** for as long as something that a check had started, and a landed task could become impossible to report.
+- Smaller: no way out of a rebase when its task or the relay had gone; a rebase that can't be signed looked like a conflict without files; thousands of git commands to find whose change it was; a `.git/hooks` that is a link to a shared folder; personal commands inside `tmux` or `ssh`; and git couldn't ask a person for a password in `tasks publish`.
+
+**Tests changed to new behaviour** (not weakened):
+- The nine tests on how `tasks check` told a person to commit the finish conditions went with that advice. The tests of `tasks publish` take their place.
+- In the contract tests the stand-in that reported merges is gone; `crewlatch merge` does it.
+- `submit` answers with the merge command, and its test expects that.
+- A task branch that changes its own checks used to be merged under the committed ones. Now it is refused, and the test says so.
+- Old hooks are kept in `before-crewlatch/`, no longer as `pre-commit.before-crewlatch`.
+- The CLI's tests may take 60 s instead of 20, like core's and the relay's. Alone, the slowest takes 5 s.
+- The contract test for a server that dies during a hook call also accepts the "hooks aren't reaching the server" warning. Claude gets that one if the replacement is slow to start. The warning now says to reconnect first.
 
 ## Phase 5 (2026-12-22)
 A team can plan work in `tasks.yaml`, approve it, and have agents work through it in the right order. ADR 0013 records the design; A19 the changes to the spec.
@@ -328,14 +386,16 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 
 - **Phase 4 (2026-12-22, approved with the plan):** A17 (gate limit 5 s, unchecked edits named and counted) and A18 (sending limits, `reply_to`, `say`, no monitor fallback).
 
+- **Phase 6 (2026-12-24, approved with the plan, with two changes):** A20. Only a person runs `tasks publish`, enforced in code and in the Bash hook; and `main` waits for the ultrareview. Later that day: the push of `phase-6` waits for it too.
+
 ## Next
-1. **Phase 6**, starting in plan mode: the git guards and the merge slot. Its plan has to say how a person gets `tasks.yaml` onto the integration branch, because the pre-push guard will block that push too.
-2. Phase branches stay stacked: `phase-6` starts from `phase-5`, and `main` is fast-forwarded once a phase's CI is green. `main` is at `phase-5` now.
+1. **You run an ultrareview on `phase-6`.** Its findings are fixed there. Then, with your OK, `phase-6` is pushed and CI has to pass on Ubuntu and Windows. Only after that does `main` move. It is at `phase-5` now.
+2. **Phase 7**, starting in plan mode: the Node relay, on the engine that the Cloudflare one uses.
+3. Phase branches stay stacked: `phase-7` starts from `phase-6`.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
 - **`gh` lives in `/opt/homebrew/bin`**, which isn't on the PATH of agent shells; call it by full path. Pushes use `gh auth git-credential` as a one-off helper, so the global git config stays unchanged.
-- **`rebase_needed` covers lease overlap only.** Overlap with other agents' branches needs git, and comes in Phase 6.
 - **The clock is clamped only backwards.** A relay clock that jumps forward expires leases, the slot and abandonment early in real time; that is safe for invariant 2 but surprising. Workers have no monotonic clock that survives a move to another host, so a forward jump can't be detected; it shows up later as a counted step-back.
 - **Room state has no byte budget.** Core's per-field limits allow a state of tens of MB (500 full tasks are about 14 MB; 2,000 leases of 50 long patterns could add about 50 MB), against a Durable Object's 128 MB of memory. Storage now copes (snapshot parts), but memory doesn't have a bound. A total-size cap would change the spec's limits, so it is a Phase 8 amendment candidate.
 - **Unauthenticated traffic still costs something.** Anyone who knows a room id (it is in the committed `.crewlatch.json`) can open sockets and send frames. Each costs a billed request, and the runtime accepts messages of up to 32 MiB before the relay's 16 KiB check sees them (unconfirmed whether that can exhaust memory). Cloudflare-level rate limiting is outside Crewlatch.
@@ -345,8 +405,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **From Phase 3:**
   - **Windows is only partly tested.** U1, U3, the lease gate and the end of `claude -p` are checked there in CI. There is no pseudo-terminal we can drive, so the U2, crash and `/branch` contract tests don't run on it, and doctor says `NOT CHECKED` for U2. How an interactive session ends there is unknown (F50).
   - **An edit can still go unchecked** if the room takes over 3 s to connect, or our answer over 5 s (A17). Claude is then told which file it was, and it is counted.
-  - **Agents can't land work until Phase 6.** The push guard blocks pushes to the integration branch, and `crewlatch merge` doesn't exist yet. A person merges.
-  - The push guard doesn't expand variables or aliases, or open scripts. Shell commands can also write files without the gate. Phase 6's git guards are the backstop for both.
+  - The push guard doesn't expand variables or aliases, or open scripts. Shell commands can also write files without the gate. The git guard is the backstop for both, where it is installed.
   - Until there is a marketplace (Phase 8), sessions start with `--plugin-dir` and a `--settings` line, which `join` prints.
   - Two `relay dev` on the same state folder fail with `database is locked`.
   - The probe types into a real terminal session, so it depends on the wording of Claude Code's first-launch dialogs. If that changes, U2 becomes `NOT CHECKED`, not a false pass.
@@ -359,8 +418,15 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - The guard on `crewlatch say` reads the command, as the push guard does. It isn't a sandbox.
   - U4, like U2, can't be tested on Windows.
   - Earlier demos left traces in Claude Code's configuration on this machine; `pnpm demo --clean` lists and removes them.
+- **From Phase 6** (ADR 0014, Consequences):
+  - **The guard stops accidents, not intent.** `--no-verify`, or a script that reads your credentials file or clears `CLAUDE_CODE_SESSION_ID`, gets past it and past `tasks publish`. Branch protection on the git host is the real lock.
+  - The guard is per clone, and optional.
+  - A rebased task branch no longer matches what was pushed for it. Whoever gives such a task up pushes it as `task/<id>-2`.
+  - The session that claimed a task has to be open when it is merged.
+  - An uncommitted edit made while the checks run isn't noticed; a commit or a branch switch is.
+  - On Windows, what a check leaves in the background can go on running. Some tests don't run there: links, names with control characters, signing, and git's password prompts.
+  - Only git 2.50.1 was tried here. The lockfile commands for classic Yarn, uv and Go are only printed, and weren't checked.
 - **From Phase 5** (ADR 0013, Consequences):
-  - **Until Phase 6 nothing reports a merge outside tests.** Tasks that wait for others stay `todo`, and the nudge stays silent.
   - The guard on personal commands doesn't see scripts or aliases, like the push guard. Its Windows cases are tested as text, not in a real PowerShell.
   - Four tests of the git that runs at claim time don't run on Windows: a fetch that hangs, a session that ends during one, password helpers, and the repo's own hooks. Ending a git there (`taskkill`) is therefore untested.
   - The nudge can still come in the same conversation after the person has moved on to something else. Its line says to stop if they wanted only that task.
