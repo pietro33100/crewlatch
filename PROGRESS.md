@@ -27,11 +27,11 @@ Finished work now lands: one task at a time, rebased and tested on top of what i
 
 The real Claude Code lands its tasks with the real `crewlatch merge` in the contract tests, and can't publish, whatever the person typed.
 
-**Tests:** 1,018 in 80 files, plus 1 that runs only on Windows, and 42 contract tests on the real Claude Code 2.1.358 (2 of them only on Windows).
+**Tests:** 1,019 in 80 files, plus 1 that runs only on Windows, and 42 contract tests on the real Claude Code 2.1.358 (2 of them only on Windows).
 - Coverage (lines): 92.4% overall, core over 99%, `cli/src/merge` 96%, `cli/src/guard` 99%, `cli/src/tasks` 99%.
 - Property tests pass with 2,000 runs each. The smoke check now issues a push token and uses it.
 - **CI hasn't run on this phase yet**, and nothing of it has been pushed: the ultrareview comes first. So nothing here has run on Windows.
-- **Teeth check:** 63 planted bugs, then 42 more in what the review changed. 13 and 3 survived at first. The tests now catch all of them, but for one bug of ours that was badly planted and was done again.
+- **Teeth check:** 63 planted bugs, then 42 more in what the review changed. 13 and 3 survived at first, and one of those 3 was planted wrongly and done again. The first round was then repeated on the reviewed code. One more survived, which showed that no test merged a branch from before its plan was published; now one does. The tests catch all of them.
 - Side by side with the contract tests, on a machine at a load of 72, four CLI tests ran into their 20 s limit and two contract tests failed: one looked a moment too early, and one didn't know one of our own warnings. See "Tests changed".
 
 **Measured** (macOS, Node 24.18, git 2.50.1):
