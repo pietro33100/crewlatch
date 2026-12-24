@@ -7,19 +7,27 @@
 // either gives it back, or says until when it is kept and for what.
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { type Agent, LIMITS, MINUTE_MS, own, type RoomState, type Task } from "@crewlatch/core";
+import {
+  type Agent,
+  LIMITS,
+  MINUTE_MS,
+  own,
+  parsePattern,
+  type RoomState,
+  type Task,
+} from "@crewlatch/core";
 import { z } from "zod";
 import type { Reply } from "../../../local/src/client/client.js";
 import { isBranchName } from "../../../local/src/git.js";
 import { clean, clockTime, safeName } from "../../../local/src/render.js";
-import type { RepoRoot } from "../../../local/src/repo.js";
+import { type RepoRoot, writePrivate } from "../../../local/src/repo.js";
 import { processAlive } from "../../../local/src/shim.js";
 import { readWho, sessionOf } from "../../../local/src/who.js";
 import { typed } from "../command.js";
 import { Fail, type Io, Usage } from "../io.js";
 import type { Member } from "../relay.js";
-import { inRoom } from "../rooms.js";
-import { type Check, committedChecks, type Running, runCheck } from "./commands.js";
+import { inRoom, joinedRepo } from "../rooms.js";
+import { APPROVED, type Check, committedChecks, type Running, runCheck } from "./commands.js";
 import { MergeGit } from "./git.js";
 import { lockOf, regenerate } from "./lockfile.js";
 
@@ -39,15 +47,12 @@ export interface MergeOptions {
 const ATTEMPTS = 5;
 const SHOWN = 10;
 
-/** What this checkout is in the middle of, for the next run. */
-const NoteSchema = z.object({
-  task: z.string(),
-  /** A rebase of ours that stopped, and the files it stopped at. */
-  conflict: z.object({ onto: z.string(), files: z.array(z.string()) }).optional(),
-  /** A push that was tried: `onto` is what the branch was before it. */
-  push: z.object({ sha: z.string(), onto: z.string() }).optional(),
-});
-type Note = z.output<typeof NoteSchema>;
+/** For the next run: a rebase of ours that stopped in this checkout, and the files it stopped at. */
+const StoppedSchema = z.object({ task: z.string(), onto: z.string(), files: z.array(z.string()) });
+type Stopped = Omit<z.output<typeof StoppedSchema>, "task">;
+/** For the next run, in any checkout: a push that was tried. `onto` is what the branch was before. */
+const PushedSchema = z.object({ sha: z.string(), onto: z.string() });
+type Pushed = z.output<typeof PushedSchema>;
 
 /** Someone asked this process to end. */
 class Interrupted extends Error {}
@@ -60,29 +65,61 @@ const list = (files: readonly string[]): string[] => [
 ];
 const plural = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
 
-export const merge = (io: Io, o: MergeOptions): Promise<number> => {
+export const merge = async (io: Io, o: MergeOptions): Promise<number> => {
   if (o.task === undefined) throw new Usage("say which task: crewlatch merge <task>");
   const id = o.task;
-  return inRoom(io, async (m, s, { repo, creds }) => {
-    const t = own(s.tasks, id);
-    if (t === undefined) throw new Fail("there's no task with that id in the room");
-    if (t.status === "merged") {
-      io.out(
-        `${t.id} is already merged${t.merged_sha === null ? "" : `, as ${t.merged_sha.slice(0, 7)}`}.`,
-      );
-      return EXIT.merged;
+  const { repo, config } = joinedRepo(io);
+  const integration = config.integration_branch;
+  if (!isBranchName(integration) || !isBranchName(`task/${id}`)) {
+    throw new Usage("that isn't a task's id");
+  }
+  const git = new MergeGit(repo, integration, `task/${id}`);
+  const notes = new Notes(repo, id);
+  /** A rebase of this task's that is waiting here for its author. */
+  const waiting = (): boolean => git.rebasing && notes.stopped !== null;
+  const unlock = lock(repo);
+  try {
+    return await inRoom(io, async (m, s, { creds }) => {
+      const t = own(s.tasks, id);
+      if (t === undefined) throw new Fail("there's no task with that id in the room");
+      if (t.status === "merged" && !waiting()) {
+        notes.pushed = null;
+        io.out(
+          `${t.id} is already merged${t.merged_sha === null ? "" : `, as ${t.merged_sha.slice(0, 7)}`}.`,
+        );
+        return EXIT.merged;
+      }
+      const me = claimant(io, s, t, repo, creds.member_id);
+      // The commands come from that branch, so the room's word for it isn't enough (A10).
+      if (s.settings.integration_branch !== integration) {
+        throw new Fail(
+          `the room merges into ${clean(s.settings.integration_branch, 100)}, but .crewlatch.json here says ${integration}. Nothing is run or pushed until they agree`,
+        );
+      }
+      const job = new Merge(io, m, git, notes, me, t.id, o);
+      const release = io.onInterrupt?.(() => job.interrupt());
+      try {
+        return await (o.abort ? job.abort() : job.run());
+      } finally {
+        release?.();
+      }
+    });
+  } catch (e) {
+    if (!(e instanceof Fail) || !waiting()) throw e;
+    // The task has gone elsewhere, or the room can't be reached. The checkout is still ours to free.
+    if (!o.abort) {
+      io.out(`The rebase of ${git.branch} is still open here. To undo it:`);
+      io.out(`  ${typed(io, `merge ${id} --abort`)}`);
+      throw e;
     }
-    const me = claimant(io, s, t, repo, creds.member_id);
-    const unlock = lock(repo);
-    const job = new Merge(io, m, repo, me, t.id, o);
-    const release = io.onInterrupt?.(() => job.interrupt());
-    try {
-      return await (o.abort ? job.abort() : job.run());
-    } finally {
-      release?.();
-      unlock();
-    }
-  });
+    if (!(await git.abort())) throw new Fail("git couldn't abort the rebase. See: git status");
+    notes.stopped = null;
+    io.out(`The rebase is undone: ${git.branch} is as it was.`);
+    io.out(`The room wasn't told, because ${e.message}.`);
+    return EXIT.merged;
+  } finally {
+    unlock();
+  }
 };
 
 /** The agent this merge acts for: the one that claimed the task, if it's one of ours. */
@@ -120,7 +157,9 @@ const lock = (repo: RepoRoot): (() => void) => {
       rmSync(path, { force: true }); // left by one that was killed
     }
   }
-  throw new Fail("a merge is already running in this checkout");
+  throw new Fail(
+    `a merge is already running in this checkout, as process ${Number(read(path))}. If that is something else, delete ${path}`,
+  );
 };
 const read = (path: string): string | null => {
   try {
@@ -130,10 +169,51 @@ const read = (path: string): string | null => {
   }
 };
 
+/** What one run leaves for the next. */
+class Notes {
+  private readonly stoppedPath: string;
+  private readonly pushedPath: string;
+  constructor(
+    repo: RepoRoot,
+    private readonly id: string,
+  ) {
+    this.stoppedPath = join(repo.gitDir, "crewlatch-merge.json");
+    this.pushedPath = join(repo.commonDir, "crewlatch", "pushed", `${id}.json`);
+  }
+  private get<T>(path: string, schema: z.ZodType<T>): T | null {
+    try {
+      const r = schema.safeParse(JSON.parse(read(path) ?? "null"));
+      return r.success ? r.data : null;
+    } catch {
+      return null;
+    }
+  }
+  get stopped(): Stopped | null {
+    const n = this.get(this.stoppedPath, StoppedSchema);
+    return n?.task === this.id ? n : null;
+  }
+  set stopped(n: Stopped | null) {
+    if (n === null) rmSync(this.stoppedPath, { force: true });
+    else writeFileSync(this.stoppedPath, `${JSON.stringify({ task: this.id, ...n })}\n`);
+  }
+  get pushed(): Pushed | null {
+    return this.get(this.pushedPath, PushedSchema);
+  }
+  set pushed(n: Pushed | null) {
+    if (n === null) rmSync(this.pushedPath, { force: true });
+    else writePrivate(this.pushedPath, `${JSON.stringify(n)}\n`);
+  }
+}
+
+interface Changer {
+  task: string;
+  agent: Agent | null;
+}
+
 class Merge {
-  private readonly git: MergeGit;
-  private readonly notePath: string;
   private readonly logPath: string;
+  /** What the checks left behind: unknown to git, and no reason to stop if they run again. */
+  private leftovers: ReadonlySet<string> = new Set();
   private quit = false;
   /** Whether the relay said yes to our place in the queue, which the room may not show yet. */
   private entered = false;
@@ -143,19 +223,13 @@ class Merge {
   constructor(
     private readonly io: Io,
     private readonly m: Member,
-    repo: RepoRoot,
+    private readonly git: MergeGit,
+    private readonly notes: Notes,
     private readonly me: Agent,
     private readonly id: string,
     private readonly o: MergeOptions,
   ) {
-    const integration = this.state.settings.integration_branch;
-    const branch = `task/${id}`;
-    if (!isBranchName(integration) || !isBranchName(branch)) {
-      throw new Fail("the integration branch's name isn't one Crewlatch can use");
-    }
-    this.git = new MergeGit(repo, integration, branch);
-    this.notePath = join(repo.gitDir, "crewlatch-merge.json");
-    this.logPath = join(repo.gitDir, "crewlatch-merge.log");
+    this.logPath = join(git.repo.gitDir, "crewlatch-merge.log");
   }
 
   interrupt(): void {
@@ -264,21 +338,6 @@ class Merge {
     return EXIT.failed;
   }
 
-  // --------------------------------------------------------------- the note
-
-  private get note(): Note | null {
-    try {
-      const r = NoteSchema.safeParse(JSON.parse(read(this.notePath) ?? "null"));
-      return r.success && r.data.task === this.id ? r.data : null;
-    } catch {
-      return null;
-    }
-  }
-  private set note(n: Omit<Note, "task"> | null) {
-    if (n === null) rmSync(this.notePath, { force: true });
-    else writeFileSync(this.notePath, `${JSON.stringify({ task: this.id, ...n })}\n`);
-  }
-
   // --------------------------------------------------------------- the flow
 
   async run(): Promise<number> {
@@ -303,14 +362,19 @@ class Merge {
   private async flow(): Promise<number> {
     const { git, id } = this;
     if (!(await git.hasOrigin())) throw new Fail("this repo has no remote called origin");
-    const resuming = git.rebasing;
-    if (resuming) {
-      if (this.note?.conflict === undefined) {
+    if (this.notes.pushed !== null) {
+      // Before anything else: what has landed only has to be told.
+      await this.fetch();
+      if (await this.landed()) return this.report();
+    }
+    const stopped = git.rebasing ? this.notes.stopped : null;
+    if (git.rebasing) {
+      if (stopped === null) {
         throw new Fail(
           "this checkout is in the middle of a rebase of its own. Finish or abort that first",
         );
       }
-      const left = await this.unresolved(this.note.conflict.files);
+      const left = await this.unresolved();
       if (left !== null) return left;
     } else {
       const here = await git.current();
@@ -320,15 +384,19 @@ class Merge {
       await this.clean();
     }
     await this.fetch();
-    if (!resuming) {
+    if (stopped === null) {
       const refused = await this.refused(git.remote);
       if (refused !== null) return refused;
-      if (await this.landed()) return this.report();
       if ((await git.ahead(git.remote, "HEAD")) === 0) {
         throw new Fail(
           `${git.branch} has no commits of its own. Commit your work first, or if there was nothing to change: git commit --allow-empty`,
         );
       }
+      // Told now rather than after a wait in the queue.
+      const fork = await git.base(git.remote, "HEAD");
+      const mine = fork === null ? [] : await git.differing(fork, "HEAD", APPROVED);
+      const approves = mine.length === 0 ? null : await this.approves(git.remote, "HEAD", mine);
+      if (approves !== null) return approves;
     }
 
     if (!(await this.slot())) {
@@ -340,9 +408,10 @@ class Merge {
     }
     this.keep();
     this.say(`${id} has the merge slot.`);
-    if (resuming && !(await git.goOn())) {
-      const stopped = await this.settle(this.note?.conflict?.onto ?? git.remote);
-      if (stopped !== null) return stopped;
+    if (stopped !== null) {
+      const again = await this.settle(stopped.onto);
+      if (again !== null) return again;
+      await this.clean(true);
     }
     for (let n = 1; n <= ATTEMPTS; n++) {
       const done = await this.attempt();
@@ -366,16 +435,18 @@ class Merge {
     const refused = await this.refused(onto);
     if (refused !== null) return refused;
     await this.clean();
-    if (!(await git.contains("HEAD", onto))) {
+    // A branch that took over the integration branch with a merge gets a straight history too.
+    if (!(await git.contains("HEAD", onto)) || (await git.merges(onto, "HEAD")) > 0) {
       this.say(`Rebasing onto ${git.integration} (${onto.slice(0, 7)}).`);
       // Written first: if this process is killed, the next one knows whose rebase it is.
-      this.note = { conflict: { onto, files: [] } };
+      this.notes.stopped = { onto, files: [] };
       if (!(await git.rebase(onto))) {
-        const stopped = await this.settle(onto);
+        const stopped = await this.settle(onto, true);
         if (stopped !== null) return stopped;
       }
+      await this.clean(true);
     }
-    this.note = null;
+    this.notes.stopped = null;
     this.checkpoint();
     const sha = await git.head();
     if (sha === null || (await git.ahead(onto, sha)) === 0) {
@@ -386,9 +457,24 @@ class Merge {
         "If the task is done, say so with an empty commit (git commit --allow-empty) and merge that.",
       );
     }
+    const approves = await this.approves(onto, sha, APPROVED);
+    if (approves !== null) return approves;
+    const marked = await git.marked(onto, sha);
+    if (marked.length > 0) {
+      return this.bounce(
+        "other",
+        "conflict markers were left in",
+        "These have conflict markers in them (<<<<<<< or >>>>>>>), so nothing was pushed:",
+        ...list(marked),
+        `Resolve them, commit, and run this again: ${this.again}`,
+        "If such a line belongs there, as in a test about conflicts, don't let it start with the marker.",
+      );
+    }
 
     const failed = await this.check(onto);
     if (failed !== null) return failed;
+    const left = (await git.uncommitted()).filter((f) => !f.tracked);
+    this.leftovers = new Set(left.map((f) => f.path));
     if ((await git.head()) !== sha || (await git.current()) !== git.branch) {
       return this.bounce(
         "other",
@@ -401,7 +487,7 @@ class Merge {
 
     // From here on it isn't interrupted: it either lands or it doesn't.
     const token = await this.token(sha);
-    this.note = { push: { sha, onto } };
+    this.notes.pushed = { sha, onto };
     if (await git.push(onto, sha, token)) return this.report();
     const said = git.said;
     if (!(await git.fetch())) {
@@ -413,7 +499,7 @@ class Merge {
       return EXIT.failed;
     }
     if (await this.landed()) return this.report();
-    this.note = null;
+    this.notes.pushed = null;
     if ((await git.commit(git.remote)) !== onto) return "moved";
     return this.bounce(
       "other",
@@ -447,12 +533,43 @@ class Merge {
     );
   }
 
-  private async clean(): Promise<void> {
-    const files = await this.git.uncommitted();
+  private async clean(rebased = false): Promise<void> {
+    const found = await this.git.uncommitted();
+    const files = found.filter((f) => f.tracked || !this.leftovers.has(f.path)).map((f) => f.path);
     if (files.length === 0) return;
     this.say(...list(files));
+    if (rebased) {
+      throw new Fail(
+        `after the rebase, the files above aren't as ${this.git.branch} has them, so the checks would test something else than what lands. Don't commit them. For a submodule: git submodule update --init --recursive`,
+      );
+    }
+    const theirs = files.filter((f) => APPROVED.includes(f)).join(" ");
     throw new Fail(
-      "the files above aren't committed, so the checks would test something else than what lands. Commit them, or put them away",
+      `the files above aren't committed, so the checks would test something else than what lands. Commit them, or put them away${theirs === "" ? "" : `. This never lands with a task, so put it away: git stash push --include-untracked -- ${theirs}`}`,
+    );
+  }
+
+  /** Ends the merge if it would change what everyone's merges run: that takes a person (A10). */
+  private async approves(
+    from: string,
+    to: string,
+    among: readonly string[],
+  ): Promise<number | null> {
+    const { git } = this;
+    const files = await git.differing(from, to, among);
+    if (files.length === 0) return null;
+    const undo: string[] = [];
+    for (const f of files) {
+      const there = (await git.fileAt(from, f)) !== null;
+      undo.push(there ? `git checkout origin/${git.integration} -- ${f}` : `git rm --cached ${f}`);
+    }
+    return this.bounce(
+      "other",
+      "it changes what only a person can approve",
+      `${files.join(" and ")} can't land with a task: everyone's merges run the commands in there, so only a person changes that.`,
+      `To take it out of ${git.branch}: ${undo.join(" && ")}, then commit.`,
+      "If the task needs the change, ask your user to run this in a terminal of their own, and merge after that:",
+      `  ${typed(this.io, "tasks publish")}`,
     );
   }
 
@@ -473,23 +590,54 @@ class Merge {
 
   // --------------------------------------------------------------- conflicts
 
-  /** After a rebase stopped: settles lockfiles, or hands over to the author. Null if it went through. */
-  private async settle(onto: string): Promise<number | null> {
+  /**
+   * After a rebase stopped: settles lockfiles, or hands over to the author. Null if
+   * it went through. `fresh`: nobody has resolved anything in it yet.
+   */
+  private async settle(onto: string, fresh = false): Promise<number | null> {
     const { git } = this;
+    let { said } = git;
+    let resolved = !fresh;
     while (git.rebasing) {
       const files = await git.unmerged();
-      const auto = files.length > 0 && files.every((f) => lockOf(f)?.auto === true);
-      if (!auto || !(await this.regenerated(files))) return this.handOver(onto, files);
-      this.say(`Wrote ${files.join(", ")} again from the merged package.json.`);
-      if (await git.goOn()) return null;
+      if (files.length > 0) {
+        const auto = files.every((f) => lockOf(f)?.auto === true);
+        if (!auto || !(await this.regenerated(files))) return this.handOver(onto, files);
+        this.say(`Wrote ${files.join(", ")} again from the merged package.json.`);
+        resolved = true;
+      }
+      // Nothing is left to resolve: by the author, by us, or by git's own memory (rerere).
+      const at = await git.step();
+      if (await git.goOn()) break;
+      const error = git.said;
+      if (!git.rebasing || (await git.unmerged()).length > 0 || (await git.step()) !== at) {
+        said = error;
+        continue;
+      }
+      if (resolved) return this.stuck(error);
+      // The first error says why; going on only made git ask whose the staged files are.
+      await git.abort();
+      break;
     }
     // Not stopped, but not done either: git itself failed.
     if ((await git.current()) === git.branch && (await git.contains("HEAD", onto))) return null;
+    this.notes.stopped = null;
     return this.bounce(
       "other",
       "the rebase failed",
       "The rebase failed. git said:",
-      ...list(git.said.split("\n").filter((l) => l.trim() !== "")),
+      ...list(said.split("\n").filter((l) => l.trim() !== "")),
+    );
+  }
+  /** Everything is resolved, but git can't take the next step: it can't sign, for one. */
+  private stuck(said: string): Promise<number> {
+    return this.bounce(
+      "other",
+      "the rebase can't go on",
+      "Nothing conflicts any more, but git can't go on with the rebase. It said:",
+      ...list(said.split("\n").filter((l) => l.trim() !== "")),
+      `It is waiting there. Once that works, run this again: ${this.again}`,
+      `To undo the rebase instead: ${this.again} --abort`,
     );
   }
   private async regenerated(files: readonly string[]): Promise<boolean> {
@@ -503,16 +651,17 @@ class Merge {
   }
 
   private async handOver(onto: string, files: readonly string[]): Promise<number> {
-    this.note = { conflict: { onto, files: [...files] } };
+    this.notes.stopped = { onto, files: [...files] };
     this.checkpoint();
+    const changers = await this.changers(files.slice(0, SHOWN), onto);
     this.letGo();
     await this.cmd("slot_renew", { task_id: this.id });
     this.say(`${this.id} conflicts with what is on ${this.git.integration} now:`);
     for (const f of files.slice(0, SHOWN)) {
-      const by = await this.changers(f, onto);
-      this.say(
-        `  ${clean(f, 200)}${by.length === 0 ? "" : ` (also changed by ${by.map((b) => b.text).join(", ")})`}`,
+      const by = (changers.get(f) ?? []).map(({ task, agent }) =>
+        agent === null ? task : `${task}, ${safeName(agent.name)}`,
       );
+      this.say(`  ${clean(f, 200)}${by.length === 0 ? "" : ` (also changed by ${by.join(", ")})`}`);
       const l = lockOf(f);
       // Once only lockfiles are left, those we can write ourselves have already failed.
       if (l?.auto === true && !files.every((x) => lockOf(x)?.auto === true)) {
@@ -539,37 +688,36 @@ class Merge {
     return clockTime(expires_at - this.m.now() + Date.now());
   }
 
-  /** Whose merged tasks changed this file since our branch left the integration branch. */
-  private async changers(
-    file: string,
-    onto: string,
-  ): Promise<Array<{ task: string; agent: Agent | null; text: string }>> {
+  /** Whose merged tasks changed each file since our branch left the integration branch. */
+  private async changers(files: readonly string[], onto: string): Promise<Map<string, Changer[]>> {
     const { git } = this;
-    const from = git.before ?? "HEAD";
-    const commits = await git.changedBy(file, from, onto);
-    const merged = Object.values(this.state.tasks).filter((t) => t.merged_sha !== null);
-    const found = new Map<string, { task: string; agent: Agent | null; text: string }>();
-    for (const c of commits.slice(0, 20)) {
-      // A task lands as a row of commits, and the room knows only the last one.
-      let owner: Task | null = null;
-      let distance = Number.POSITIVE_INFINITY;
-      for (const t of merged) {
-        const sha = t.merged_sha as string;
-        if (!(await git.contains(sha, c))) continue;
-        const d = await git.ahead(c, sha);
-        if (d < distance) [owner, distance] = [t, d];
+    const found = new Map<string, Changer[]>();
+    const base = await git.base(git.before ?? "HEAD", onto);
+    if (base === null) return found;
+    // A task lands as a row of commits, and the room knows only the last one.
+    const at = new Map((await git.history(base, onto)).map((c, i) => [c, i] as const));
+    const merged = Object.values(this.state.tasks)
+      .flatMap((t) => {
+        const n = t.merged_sha === null ? undefined : at.get(t.merged_sha);
+        return n === undefined ? [] : [{ t, n }];
+      })
+      .sort((a, b) => a.n - b.n);
+    for (const f of files) {
+      const owners = new Map<string, Changer>();
+      for (const c of await git.history(base, onto, f)) {
+        const n = at.get(c) ?? Number.POSITIVE_INFINITY;
+        const t = merged.find((m) => m.n >= n)?.t;
+        if (t === undefined || owners.has(t.id)) continue;
+        const agent = t.claimant === null ? null : (own(this.state.agents, t.claimant) ?? null);
+        owners.set(t.id, { task: t.id, agent });
       }
-      if (owner === null || found.has(owner.id)) continue;
-      const agent =
-        owner.claimant === null ? null : (own(this.state.agents, owner.claimant) ?? null);
-      const by = agent === null ? "" : `, ${safeName(agent.name)}`;
-      found.set(owner.id, { task: owner.id, agent, text: `${owner.id}${by}` });
+      found.set(f, [...owners.values()]);
     }
-    return [...found.values()];
+    return found;
   }
 
   /** What the author still has to do before the rebase can go on. Null if nothing. */
-  private async unresolved(files: readonly string[]): Promise<number | null> {
+  private async unresolved(): Promise<number | null> {
     const { git } = this;
     const say = (what: string, which: readonly string[]): number => {
       this.say(what, ...list(which), `Then run this again: ${this.again}`);
@@ -579,22 +727,22 @@ class Merge {
     if (unmerged.length > 0) return say("These still have to be resolved and added:", unmerged);
     const unstaged = (await git.unstaged()).filter((f) => lockOf(f)?.auto !== true);
     if (unstaged.length > 0) return say("These changed but weren't added (git add):", unstaged);
-    const marked = await git.marked(files);
+    const marked = await git.marked("HEAD", null);
     if (marked.length > 0) return say("These still have conflict markers in them:", marked);
     return null;
   }
 
   async abort(): Promise<number> {
     const { git, id } = this;
-    const note = this.note?.conflict;
+    const { stopped } = this.notes;
     if (git.rebasing) {
-      if (note === undefined) {
+      if (stopped === null) {
         throw new Fail("the rebase in this checkout isn't one of Crewlatch's, so it stays");
       }
-      const files = [...note.files];
+      const { files } = stopped;
       const owners = new Map<string, { task: string; agent: Agent; files: string[] }>();
-      for (const f of files.slice(0, SHOWN)) {
-        for (const { task, agent } of await this.changers(f, note.onto)) {
+      for (const [f, changers] of await this.changers(files.slice(0, SHOWN), stopped.onto)) {
+        for (const { task, agent } of changers) {
           if (agent === null || agent.id === this.me.id) continue;
           const o = owners.get(task) ?? { task, agent, files: [] };
           o.files.push(f);
@@ -602,14 +750,15 @@ class Merge {
         }
       }
       if (!(await git.abort())) throw new Fail("git couldn't abort the rebase. See: git status");
-      this.note = null;
+      this.notes.stopped = null;
+      this.say(`The rebase is undone: ${git.branch} is as it was.`);
       const where = files.length === 0 ? "" : ` in ${files.join(", ")}`;
       await this.giveBack("conflict", clean(`rebase conflict${where}`, LIMITS.notes));
-      this.say(`The rebase is undone: ${git.branch} is as it was. ${id} is still claimed.`);
+      this.say(`${id} is still claimed.`);
       for (const o of [...owners.values()].slice(0, 3)) await this.tell(o);
       return EXIT.merged;
     }
-    this.note = null;
+    this.notes.stopped = null;
     if (this.task.status === "claimed") {
       this.say(`${id} isn't being merged, so there's nothing to abort.`);
       return EXIT.merged;
@@ -620,6 +769,7 @@ class Merge {
   }
   /** Tells the author of the other change, who knows what it was for. */
   private async tell(o: { task: string; agent: Agent; files: string[] }): Promise<void> {
+    const paths = o.files.filter((f) => parsePattern(f).ok).slice(0, LIMITS.refs);
     const r = await this.cmd("send", {
       to: `agent:${o.agent.name}`,
       type: "heads_up",
@@ -627,7 +777,7 @@ class Merge {
         `${this.id} can't be merged: it conflicts with your ${o.task} in ${o.files.join(", ")}, and I couldn't resolve that. What did your change need there?`,
         LIMITS.text,
       ),
-      refs: { tasks: [this.id, o.task], paths: o.files.slice(0, LIMITS.refs), contracts: [] },
+      refs: { tasks: [this.id, o.task], paths, contracts: [] },
       priority: "normal",
     });
     const name = safeName(o.agent.name);
@@ -689,15 +839,15 @@ class Merge {
 
   /** Whether the last push landed after all: tried by us, or by a run that didn't live to tell. */
   private async landed(): Promise<boolean> {
-    const push = this.note?.push;
-    return push !== undefined && (await this.git.contains(this.git.remote, push.sha));
+    const push = this.notes.pushed;
+    return push !== null && (await this.git.contains(this.git.remote, push.sha));
   }
 
   /** It's on the branch. The room has to hear of it, even if the slot has run out meanwhile. */
   private async report(): Promise<number> {
     const { git, id } = this;
-    const push = this.note?.push;
-    if (push === undefined) throw new Fail("lost track of what was pushed");
+    const push = this.notes.pushed;
+    if (push === null) throw new Fail("lost track of what was pushed");
     if (!this.holds && !(await this.slot())) {
       this.say(
         `${id} is on ${git.integration}, but the room couldn't be told yet. Run this again: ${this.again}`,
@@ -717,7 +867,7 @@ class Merge {
       );
       return EXIT.failed;
     }
-    this.note = null;
+    this.notes.pushed = null;
     this.say(
       `Merged ${id} into ${git.integration} as ${push.sha.slice(0, 7)} (${plural(files.length, "file")}).`,
     );

@@ -148,13 +148,15 @@ describe("a conflict", () => {
 });
 
 describe("a lockfile", () => {
+  const ran = `node -e "require('node:fs').writeFileSync('../script-ran', '')"`;
   const pkg = (deps: Record<string, string>, dev: Record<string, string>): string =>
     `${JSON.stringify(
       {
         name: "app",
         version: "1.0.0",
         dependencies: deps,
-        scripts: { a: "1", b: "2", c: "3", d: "4", e: "5" },
+        // npm would run these even when it only writes the lockfile.
+        scripts: { preinstall: ran, postinstall: ran, prepare: ran, d: "4", e: "5" },
         devDependencies: dev,
       },
       null,
@@ -199,6 +201,7 @@ describe("a lockfile", () => {
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain("Wrote package-lock.json again");
     both();
+    expect(existsSync(join(l.dir, "script-ran"))).toBe(false);
   }, 60_000);
 
   it("is left for the merge when something else conflicts too", async () => {

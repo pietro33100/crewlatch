@@ -51,23 +51,15 @@ describe("a check that fails", () => {
     expect(l.pushes).toBe(0);
   });
 
-  it("is the one on the integration branch, whatever the task's branch says", async () => {
+  it("is the one on the integration branch, and quotes nothing if it printed nothing", async () => {
     l = await Landing.start([{ id: "api", done_when: "false" }], { test_cmd: "true" });
-    await l.ada.ok("claim_task", { id: "api" });
-    git(l.repo, "switch", "-q", "-c", "task/api");
-    const plan = readFileSync(join(l.repo, "tasks.yaml"), "utf8").replace('"false"', '"true"');
-    const config = JSON.parse(readFileSync(join(l.repo, ".crewlatch.json"), "utf8")) as object;
-    l.write(l.repo, {
-      "tasks.yaml": plan,
-      ".crewlatch.json": JSON.stringify({ ...config, test_cmd: "touch ran-mine" }),
-    });
-    l.commit(l.repo, "easier checks");
+    await l.work(l.ada, "api", { "a.ts": "a\n" });
+    // A branch that changes its own checks isn't merged at all: merge-trust.test.ts.
     const r = await l.merge(l.ada, "api");
     expect(r.code).toBe(1);
     expect(r.out).toContain("Running test_cmd: true\n");
     expect(r.out).toContain("done_when failed");
-    expect(r.out).not.toContain("  |"); // it printed nothing, so there is nothing to quote
-    expect(existsSync(join(l.repo, "ran-mine"))).toBe(false);
+    expect(r.out).not.toContain("  |");
     expect(l.pushes).toBe(0);
   });
 

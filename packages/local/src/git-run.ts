@@ -9,18 +9,22 @@ import { join } from "node:path";
 const QUIET = [...["-c", "gc.auto=0"], ...["-c", "maintenance.auto=false"]];
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
 
-/** Ours, without what would point git at another repo, and with nobody to ask. */
-const gitEnv = (more: Readonly<Record<string, string>>): NodeJS.ProcessEnv => {
+const NOBODY = {
+  GIT_TERMINAL_PROMPT: "0",
+  GIT_ASKPASS: "", // set but empty: git then doesn't go on to other helpers
+  GCM_INTERACTIVE: "never",
+  SSH_ASKPASS_REQUIRE: "never",
+};
+
+/** Ours, without what would point git at another repo. */
+const gitEnv = (o: RunOptions): NodeJS.ProcessEnv => {
   const env = { ...process.env };
   for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) delete env[k];
   return {
     ...env,
     LC_ALL: "C", // for the one message we look for
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_ASKPASS: "", // set but empty: git then doesn't go on to other helpers
-    GCM_INTERACTIVE: "never",
-    SSH_ASKPASS_REQUIRE: "never",
-    ...more,
+    ...(o.ask === true ? {} : NOBODY),
+    ...o.env,
   };
 };
 
@@ -57,21 +61,25 @@ export interface RunOptions {
   ms: number;
   /** Runs the repo's own hooks too. Only a push wants that. */
   hooks?: boolean;
+  /** A person is at the terminal, and git or ssh may ask them for a password. */
+  ask?: boolean;
   env?: Readonly<Record<string, string>>;
 }
 export const runGit = (cwd: string, args: readonly string[], o: RunOptions): Promise<Ran> =>
   new Promise((resolve) => {
     const out: Buffer[] = [];
     let err = "";
+    const ask = o.ask === true;
     const child = spawn("git", [...(o.hooks === true ? [] : NO_HOOKS), ...QUIET, ...args], {
       cwd,
-      env: gitEnv(o.env ?? {}),
-      stdio: ["ignore", "pipe", "pipe"],
+      env: gitEnv(o),
+      stdio: [ask ? "inherit" : "ignore", "pipe", "pipe"],
       windowsHide: true,
-      detached: !windows, // a session of its own, which has no terminal
+      detached: !windows && !ask, // a session of its own, which has no terminal
     });
     const { pid } = child;
-    if (pid !== undefined) running.add(pid);
+    // With a person there it is in our group, and Ctrl-C reaches it as it does us.
+    if (pid !== undefined && !ask) running.add(pid);
     const done = (ok: boolean): void => {
       clearTimeout(timer);
       if (pid !== undefined) running.delete(pid);
@@ -79,7 +87,8 @@ export const runGit = (cwd: string, args: readonly string[], o: RunOptions): Pro
       resolve({ ok, out: Buffer.concat(out).toString("utf8"), err: err.trim(), locked });
     };
     const timer = setTimeout(() => {
-      if (pid !== undefined) endTree(pid);
+      if (ask) child.kill();
+      else if (pid !== undefined) endTree(pid);
       done(false);
     }, o.ms);
     child.stdout.on("data", (d: Buffer) => out.push(d));

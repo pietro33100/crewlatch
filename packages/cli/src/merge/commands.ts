@@ -11,6 +11,12 @@ import { CONFIG_FILE } from "../../../local/src/repo.js";
 import { parseTasks, TASKS_FILE } from "../tasks/file.js";
 import type { MergeGit } from "./git.js";
 
+/**
+ * The files that those commands are in. They never land with a task: everyone's
+ * merges run what they say, so only a person changes them (`tasks publish`).
+ */
+export const APPROVED: readonly string[] = [CONFIG_FILE, TASKS_FILE];
+
 export interface Check {
   /** What it is called, in messages and in the note that the room gets. */
   name: "test_cmd" | "done_when";
@@ -58,7 +64,11 @@ export const committedChecks = async (
     }
     const r = CrewlatchJsonSchema.safeParse(raw);
     if (!r.success) return invalid(CONFIG_FILE);
-    const { test_cmd } = r.data;
+    const { test_cmd, integration_branch } = r.data;
+    if (integration_branch !== branch) {
+      const text = `the ${CONFIG_FILE} on ${branch} says that work goes to ${integration_branch}`;
+      return { kind: "refused", why: "invalid", text };
+    }
     // The same command twice would tell nothing new.
     if (test_cmd !== undefined && test_cmd !== entry.spec.done_when) {
       checks.unshift({ name: "test_cmd", command: test_cmd });
@@ -85,6 +95,15 @@ export type Outcome =
   | { kind: "failed"; code: number | null; tail: string }
   | { kind: "timeout"; tail: string }
   | { kind: "stopped" };
+
+/** False if nothing of it is left. */
+const signalGroup = (pid: number | undefined, signal: "SIGTERM" | "SIGKILL"): boolean => {
+  try {
+    return pid !== undefined && process.kill(-pid, signal);
+  } catch {
+    return false;
+  }
+};
 
 const TAIL = 16_000;
 const KILL_MS = 5_000;
@@ -142,6 +161,12 @@ export const runCheck = (
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      // Whatever it left in the background would keep this process from ending.
+      c.stdout?.destroy();
+      c.stderr?.destroy();
+      if (o.platform !== "win32" && signalGroup(c.pid, "SIGTERM")) {
+        setTimeout(() => signalGroup(c.pid, "SIGKILL"), 1_000).unref();
+      }
       log.end();
       if (ended === "stopped") resolve({ kind: "stopped" });
       else if (ended === "timeout") resolve({ kind: "timeout", tail });

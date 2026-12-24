@@ -133,6 +133,14 @@ describe("tasks import", () => {
     expect(await b.run(["tasks", "import"])).toBe(1);
     expect(b.out).toContain("there's no tasks.yaml in this repo");
     expect(b.out).toContain("/crewlatch:plan");
+    // It may be on the integration branch, and only this branch doesn't have it.
+    git(b.repo, "switch", "-q", "hack/main");
+    writeFileSync(file(), PLAN);
+    git(b.repo, "add", "tasks.yaml");
+    git(b.repo, "commit", "-q", "-m", "the plan");
+    git(b.repo, "switch", "-q", "main");
+    expect(await b.run(["tasks", "import"])).toBe(1);
+    expect(b.out).toContain("there's no tasks.yaml in this checkout, but hack/main has one");
     expect(await b.run(["tasks"], b.home)).toBe(1);
     expect(b.out).toContain("no .crewlatch.json here");
   });
