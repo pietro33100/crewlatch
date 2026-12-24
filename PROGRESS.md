@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 6: git guard and merge slot. Built, and your ultrareview's findings are fixed.** Branch `phase-6`, from `phase-5`, still local only, so CI hasn't run. It waits for your OK to be pushed. `main` stays at `phase-5` until CI is green.
+**Phase 6: git guard and merge slot. Complete: your ultrareview's findings are fixed, and CI is green.** Branch `phase-6`, from `phase-5`. `main` is still at `phase-5` and waits for your OK.
 
 ## Phase 6 (2026-12-24)
 Finished work now lands: one task at a time, rebased and tested on top of what is there. ADR 0014 records the design; A20 the changes to the spec.
@@ -30,7 +30,7 @@ The real Claude Code lands its tasks with the real `crewlatch merge` in the cont
 **Tests:** 1,032 in 80 files, plus 1 that runs only on Windows, and 42 contract tests on the real Claude Code 2.1.358 (2 of them only on Windows).
 - Coverage (lines): 92.5% overall, core over 99%, `cli/src/merge` 96%, `cli/src/guard` 99%, `cli/src/tasks` 99%.
 - Property tests pass with 2,000 runs each. The smoke check now issues a push token and uses it.
-- **CI hasn't run on this phase yet**, and nothing of it has been pushed. So nothing here has run on Windows.
+- **CI** (Ubuntu and Windows, Node 24 and 26, and the contract tests on Claude Code 2.1.355) passed on its second run. In the first, seven tests failed on Windows, all because of what they expected: `crewlatch` where Windows has `crewlatch.cmd` (six), and a file's exact line ends (one). There, 1,007 tests pass and 26 are skipped, and the real Claude Code lands its tasks through `crewlatch merge` as well.
 - **Teeth check:** 63 planted bugs, then 42 more in what the review changed. 13 and 3 survived at first, and one of those 3 was planted wrongly and done again. The first round was then repeated on the reviewed code. One more survived, which showed that no test merged a branch from before its plan was published; now one does. The tests catch all of them.
 - Side by side with the contract tests, on a machine at a load of 72, four CLI tests ran into their 20 s limit and two contract tests failed: one looked a moment too early, and one didn't know one of our own warnings. See "Tests changed".
 
@@ -69,6 +69,7 @@ The real Claude Code lands its tasks with the real `crewlatch merge` in the cont
 - Old hooks are kept in `before-crewlatch/`, no longer as `pre-commit.before-crewlatch`.
 - The CLI's tests may take 60 s instead of 20, like core's and the relay's. Alone, the slowest takes 5 s.
 - The contract test for a server that dies during a hook call also accepts the "hooks aren't reaching the server" warning. Claude gets that one if the replacement is slow to start. The warning now says to reconnect first.
+- For Windows, three CLI tests and the contract tests' script take `crewlatch.cmd` and that system's line ends too. The contract test with six tasks may take 150 s instead of 90, for six real merges; it took 18 s there.
 
 ## Phase 5 (2026-12-22)
 A team can plan work in `tasks.yaml`, approve it, and have agents work through it in the right order. ADR 0013 records the design; A19 the changes to the spec.
@@ -398,7 +399,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Phase 6 (2026-12-24, approved with the plan, with two changes):** A20. Only a person runs `tasks publish`, enforced in code and in the Bash hook; and `main` waits for the ultrareview. Later that day: the push of `phase-6` waits for it too.
 
 ## Next
-1. **With your OK, `phase-6` is pushed**, and CI has to pass on Ubuntu and Windows. Only after that does `main` move. It is at `phase-5` now.
+1. **With your OK, `main` moves to `phase-6`.** It is at `phase-5` now.
 2. **Phase 7**, starting in plan mode: the Node relay, on the engine that the Cloudflare one uses.
 3. Phase branches stay stacked: `phase-7` starts from `phase-6`.
 
@@ -430,6 +431,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **From Phase 6** (ADR 0014, Consequences):
   - **The guard stops accidents, not intent.** `--no-verify`, or a script that reads your credentials file or clears `CLAUDE_CODE_SESSION_ID`, gets past it and past `tasks publish`. Branch protection on the git host is the real lock.
   - The guard is per clone, and optional.
+  - **Not tested on Windows:** what a check leaves running there, git and ssh asking for a password in `tasks publish`, hooks that are links or switched off, a run killed between its push and its report, and files with names that Windows doesn't allow. Stopping a package manager that hangs is tested there.
   - Builds from before Phase 6 refuse a `.crewlatch.json` with a `guard` setting. None was released, but anyone on one has to update before that setting is published.
   - A rebased task branch no longer matches what was pushed for it. Whoever gives such a task up pushes it as `task/<id>-2`.
   - The session that claimed a task has to be open when it is merged.
