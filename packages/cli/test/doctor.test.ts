@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Behaviour, DataDir } from "../../local/src/data.js";
+import { PONG } from "../../local/src/guard-files.js";
 import type { DoctorDeps } from "../src/doctor/doctor.js";
 import { redact } from "../src/doctor/doctor.js";
 import type { Outcome, ProbeOptions } from "../src/probe/probe.js";
@@ -230,6 +231,25 @@ describe("the other checks", () => {
       expect(b.out).toContain("Other users of this machine can read");
     },
   );
+
+  it("tells whether git runs the guard", async () => {
+    compat();
+    expect(await doctor()).toBe(0);
+    expect(lineOf("git guard")).toMatch(/^ {2}- .*isn't installed/);
+    mkdirSync(join(b.plugin, "dist"));
+    const bundle = join(b.plugin, "dist", "guard.js");
+    writeFileSync(bundle, `console.log("${PONG}"); process.exit(3);`);
+    await b.run(["guard", "install"]);
+    expect(await doctor()).toBe(0);
+    expect(lineOf("runs the guard")).toMatch(/^ {2}ok /);
+    writeFileSync(bundle, `console.log("${PONG}"); process.exit(3); // newer`);
+    expect(await doctor()).toBe(0);
+    expect(lineOf("another version")).toMatch(/^ {2}- /);
+    // Another tool has put its own hook there since.
+    writeFileSync(join(b.repo, ".git", "hooks", "pre-push"), "#!/bin/sh\n", { mode: 0o755 });
+    expect(await doctor()).toBe(1);
+    expect(lineOf("git doesn't run it")).toMatch(/^ {2}FAIL/);
+  });
 
   it("fails when the relay is gone or has turned this machine away", async () => {
     compat();

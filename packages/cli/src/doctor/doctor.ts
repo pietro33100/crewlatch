@@ -9,7 +9,9 @@ import { BEHAVIOURS } from "../../../local/src/data.js";
 import { safeName } from "../../../local/src/render.js";
 import { loadRepo } from "../../../local/src/repo.js";
 import { MIN_NODE, nodeIsOldEnough, processAlive, setupLine } from "../../../local/src/shim.js";
+import { typed } from "../command.js";
 import { credentialsArePrivate, readSettings } from "../files.js";
+import { type GuardState, guardState } from "../guard/install.js";
 import { Fail, type Io } from "../io.js";
 import {
   type Outcome,
@@ -290,6 +292,22 @@ const hookSettings = (io: Io, managed: string): Line[] => {
   return lines.length > 0 ? lines : [{ status: "ok", text: "No settings file turns hooks off" }];
 };
 
+const GUARD: Readonly<Record<GuardState, Line>> = {
+  none: {
+    status: "note",
+    text: "The git guard isn't installed, so nothing looks at commits and pushes in this clone",
+  },
+  "not run": {
+    status: "fail",
+    text: "The git guard is installed, but git doesn't run it",
+  },
+  old: {
+    status: "note",
+    text: "The git guard is a copy from another version of the plugin",
+  },
+  ok: { status: "ok", text: "Git runs the guard before commits and pushes" },
+};
+
 const repoLines = async (io: Io, secrets: string[]): Promise<Line[]> => {
   const r = loadRepo(io.cwd);
   if (r.kind === "unconfigured") {
@@ -317,6 +335,10 @@ const repoLines = async (io: Io, secrets: string[]): Promise<Line[]> => {
   } else if (own === null) {
     lines.push({ status: "not_checked", text: "Couldn't tell who can read your credentials" });
   } else lines.push({ status: "ok", text: "Only you can read your credentials" });
+
+  const guard = guardState(io, repo);
+  const fix = typed(io, "guard install");
+  lines.push(guard === "ok" ? GUARD.ok : { ...GUARD[guard], fix });
 
   const c = await asMember(io, creds, repo.root, async (m) => m.state);
   if (c.ok) {

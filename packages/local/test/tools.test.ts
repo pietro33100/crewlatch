@@ -114,11 +114,14 @@ describe("claim_task and task_update", () => {
       `t1 is ${w.state.tasks.t1?.status}.`,
     );
     // The slot was free, so it goes straight to merging; the next one queues.
-    expect(await call(a, "task_update", { id: "t1", action: "submit" })).toBe("t1 is merging.");
+    // With the command that goes on from there (F62: its name alone may not be enough).
+    expect(await call(a, "task_update", { id: "t1", action: "submit" })).toBe(
+      "t1 is merging. To land it, run this now in the checkout of its branch: crewlatch merge t1",
+    );
     const b = await w.online("s-b");
     await call(b, "claim_task", { id: "t2" });
-    expect(await call(b, "task_update", { id: "t2", action: "submit" })).toBe(
-      "t2 is queued, number 1 in the merge queue.",
+    expect(await call(b, "task_update", { id: "t2", action: "submit" })).toContain(
+      "t2 is queued, number 1 in the merge queue. To land it, run this now",
     );
     expect(await call(b, "room_status")).toMatch(/- t2 \[queued #1, normal priority, size \w\]/);
     expect(await call(a, "task_update", { id: "zz", action: "release" })).toMatch(/^ERROR/);

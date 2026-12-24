@@ -72,7 +72,8 @@ const DESCRIPTIONS: Readonly<Record<ToolName, string>> = {
   room_status: "Who is online, your tasks and leases, and what's ready. Filter for the full list.",
   claim_task:
     "Claim a ready task, or let the scheduler pick one. Leases its files, makes its branch and returns its spec.",
-  task_update: "Report on a task you claimed. submit queues it for merging once done_when passes.",
+  task_update:
+    "Report on a task you claimed. submit it once done_when passes: the answer has the command that merges it.",
   lease:
     "Hold files outside a claimed task. A pattern is an exact path or dir/**. Default: exclusive.",
   send: "A message of one or two sentences to an agent or person by name, task:<id>, path:<path> (whoever holds it) or all. No code or logs. urgent interrupts them: only if they must act now. Don't wait for an answer.",
@@ -138,7 +139,7 @@ export const callTool = async (
     case "claim_task":
       return claim(agent, ask, input.data as Input<"claim_task">);
     case "task_update":
-      return update(ask, input.data as Input<"task_update">);
+      return update(agent, ask, input.data as Input<"task_update">);
     case "lease":
       return lease(agent, ask, input.data as Input<"lease">);
     case "send":
@@ -247,7 +248,11 @@ const paths = (ps: readonly string[], max = 600): string => peerText(ps.join(", 
 
 // -------------------------------------------------------------- task_update
 
-const update = async (ask: Ask, i: Input<"task_update">): Promise<ToolResult> => {
+const update = async (
+  agent: LocalAgent,
+  ask: Ask,
+  i: Input<"task_update">,
+): Promise<ToolResult> => {
   const r = await ask("task_update", {
     id: i.id,
     action: i.action,
@@ -256,7 +261,12 @@ const update = async (ask: Ask, i: Input<"task_update">): Promise<ToolResult> =>
   if (!r.ok) return refused(r);
   const d = r.result as { id: string; status: string; position: number };
   const queue = d.position > 0 ? `, number ${d.position} in the merge queue` : "";
-  return say(`${safeName(d.id, 64)} is ${safeName(d.status)}${queue}.`);
+  const id = safeName(d.id, 64);
+  const merge =
+    i.action === "submit"
+      ? ` To land it, run this now in the checkout of its branch: ${agent.cli} merge ${id}`
+      : "";
+  return say(`${id} is ${safeName(d.status)}${queue}.${merge}`);
 };
 
 // -------------------------------------------------------------------- lease

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Entry point of dist/local.js. One file, two roles: the front on the main
 // thread, and the relay client in a worker thread made from the same file.
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import type { LinkConfig } from "./agent.js";
 import { startFront } from "./front.js";
@@ -28,6 +30,7 @@ if (!isMainThread && parentPort !== null) {
     cwd: process.cwd(),
     claudePid: process.ppid,
     version: __CREWLATCH_VERSION__,
+    pluginRoot: join(dirname(fileURLToPath(import.meta.url)), ".."),
     openLink: workerLink(
       (config) => new Worker(new URL(import.meta.url), { workerData: config, stdout: true }),
       log,

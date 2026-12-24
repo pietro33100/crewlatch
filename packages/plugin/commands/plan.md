@@ -12,7 +12,7 @@ You draft and I decide: write `tasks.yaml`, show it to me and stop. Don't import
 2. Read enough of the repo to plan well: its structure, how it is tested, and the files each part of the goals would touch.
 3. Write the tasks to `tasks.yaml` at the root of the repo. If that file exists, keep the tasks in it and add yours.
 4. Run `crewlatch tasks check` and fix what it finds, until only things that I have to do are left.
-5. Show me the plan: for each task its id, title, size, what it waits for and how it's checked; then which tasks can run at the same time; then anything you had to guess. End with the steps that `check` gave, and with how I go on: `/crewlatch:tasks import --approve`.
+5. Show me the plan: for each task its id, title, size, what it waits for and how it's checked; then which tasks can run at the same time; then anything you had to guess. End with how I go on: `/crewlatch:tasks import --approve`, and the `tasks publish` command that `check` gave, for me to run in a terminal of my own.
 
 How to cut up the work:
 - **Shared shapes first.** When several tasks share types or an API, the first task defines them and lists the contract in `contracts_out`. Tasks that use it list it in `contracts_in` and depend on that first task.

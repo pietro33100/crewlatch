@@ -24,7 +24,8 @@ import type {
 import { type DataDir, isSessionId, type RepoData } from "./data.js";
 import { currentBranch, isBranchName } from "./git.js";
 import { Mailbox } from "./mailbox.js";
-import { BUDGET, contextText, safeName, tasksOf } from "./render.js";
+import { branchOverlap } from "./overlap.js";
+import { BUDGET, contextText, rebaseLine, safeName, tasksOf } from "./render.js";
 import { findRepo, type LoadedRepo, loadRepo, repoKey } from "./repo.js";
 import { HookLog } from "./wait.js";
 import { writeWho } from "./who.js";
@@ -54,6 +55,8 @@ export interface AgentOptions {
   data: DataDir;
   claudePid: number;
   openLink: OpenLink;
+  /** How to call `crewlatch` in this session's shell. */
+  cli?: string;
   /** Called when the repo becomes joined while running, so the tools can appear. */
   onReady?: () => void;
   /** Called when the session this process serves changes. */
@@ -161,6 +164,9 @@ export class LocalAgent {
   }
   get cwd(): string {
     return this.o.cwd;
+  }
+  get cli(): string {
+    return this.o.cli ?? "crewlatch";
   }
   /** Between turns, as far as our hooks know. */
   get idle(): boolean {
@@ -349,6 +355,7 @@ export class LocalAgent {
     this.cache.welcome(w);
     this.agentId = w.agent?.id ?? null;
     this.noteMerged(before);
+    if (before !== null && w.mode === "events") this.warnOfOverlap((w.events ?? []) as RoomEvent[]);
     if (this.agentId !== null && this.session !== null) {
       this.remember(this.session, this.agentId);
     }
@@ -363,6 +370,7 @@ export class LocalAgent {
     const before = this.cache.state;
     this.cache.apply(events);
     if (events.some((e) => e.type === "task_merged")) this.noteMerged(before);
+    this.warnOfOverlap(events);
     for (const e of events) {
       // The cache knows about it now, and about its end when that comes.
       if (e.type !== "lease_acquired" || e.payload.lease.holder !== this.agentId) continue;
@@ -381,6 +389,31 @@ export class LocalAgent {
       if (t.claimant !== this.agentId || t.status !== "merged") continue;
       const was = Object.hasOwn(before.tasks, t.id) ? before.tasks[t.id]?.status : undefined;
       if (was !== "merged") this.merged = t.id;
+    }
+  }
+
+  /**
+   * Says so when someone else's merge changed files that a branch of mine
+   * changes too. Files I lease are left out: the relay has written about those.
+   */
+  private warnOfOverlap(events: readonly RoomEvent[]): void {
+    const [s, me] = [this.cache.state, this.agentId];
+    if (s === null || me === null || this.repo.kind !== "ready") return;
+    const { root } = this.repo.repo;
+    const into = this.integrationBranch;
+    const branches = tasksOf(s, me).flatMap((t) => (t.branch === null ? [] : [t.branch]));
+    for (const e of events) {
+      if (e.type !== "task_merged" || branches.length === 0) continue;
+      const { id, files } = e.payload;
+      if (Object.hasOwn(s.tasks, id) && s.tasks[id]?.claimant === me) continue;
+      const merged = new Set(files.filter((f) => this.cache.check(me, f)?.kind !== "mine"));
+      if (merged.size === 0) continue;
+      const gen = this.gen;
+      for (const b of branches) {
+        void branchOverlap(root, into, b, merged).then((both) => {
+          if (both.length > 0 && gen === this.gen) this.notify(rebaseLine(id, b, into, both));
+        });
+      }
     }
   }
 

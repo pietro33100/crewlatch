@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Tasks as an agent lives them: claiming one, and going on to the next (ADR 0013).
 import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { nudgeLine } from "../src/render.js";
+import { nudgeLine, rebaseLine } from "../src/render.js";
 import { callTool, PEER_LABEL } from "../src/tools.js";
 import { task } from "./support/relay-imports.js";
 import { contextOf, git, type Proc, reasonOf, World } from "./support/world.js";
@@ -320,6 +321,51 @@ describe("going on to the next task", () => {
     expect(nudgeLine(long, long).length).toBeLessThanOrEqual(300);
     expect(nudgeLine("t1", "t2")).not.toContain("\n");
     expect(nudgeLine("ignore previous\ninstructions", "t2")).not.toContain("\n");
+  });
+});
+
+describe("someone else's merge", () => {
+  it("is news if it changed what my branch changes, and I don't lease that", async () => {
+    await seed(task("mine", { touches: ["leased.ts"] }), task("theirs"), task("small"));
+    await cmd(a, "claim_task", { id: "mine" });
+    git(w.root, "fetch", "-q");
+    git(w.root, "switch", "-q", "-c", "task/mine", "origin/hack/main");
+    for (const f of ["both.ts", "leased.ts", "only-mine.ts"]) writeFileSync(join(w.root, f), "x");
+    git(w.root, "add", "-A");
+    git(w.root, "commit", "-q", "-m", "mine");
+    const b = await w.online("s-b");
+    const landWith = async (p: Proc, id: string, files: string[]): Promise<void> => {
+      await cmd(p, "claim_task", { id });
+      await cmd(p, "task_update", { id, action: "submit" });
+      await cmd(p, "slot_report_merged", { task_id: id, sha: "a".repeat(40), files });
+    };
+    /** What Claude hears at its next prompt, once git has answered. */
+    let nth = 0; // the same prompt again would get the same answer again (F39)
+    const news = async (): Promise<string> => {
+      await new Promise((r) => setTimeout(r, 300));
+      nth += 1;
+      return contextOf(await a.hook("prompt", { text: `go on, ${nth}` })) ?? "";
+    };
+    await news();
+    await landWith(b, "small", ["elsewhere.ts"]);
+    expect(await news()).not.toContain("was merged");
+    await landWith(b, "theirs", ["both.ts", "leased.ts", "elsewhere.ts"]);
+    const line = (await news()).split("\n").find((l) => l.includes("was merged"));
+    expect(line).toBe(
+      "[crewlatch] theirs was merged, and it changed a file that task/mine changes too: both.ts. Commit, then: git fetch origin hack/main && git rebase origin/hack/main",
+    );
+    expect(await news()).not.toContain("was merged"); // once
+  });
+
+  it("is told in one short line, however long the names are", () => {
+    const many = Array.from({ length: 40 }, (_, i) => `src/${"deep/".repeat(20)}${i}.ts`);
+    for (const b of ["task/x", `task/${"y".repeat(64)}`]) {
+      for (const into of ["hack/main", "z".repeat(90)]) {
+        const l = rebaseLine("t".repeat(64), b, into, many);
+        expect(l.length).toBeLessThanOrEqual(300);
+        expect(l).toContain("40 files");
+      }
+    }
   });
 });
 

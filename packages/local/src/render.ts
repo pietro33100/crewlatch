@@ -166,6 +166,23 @@ export const leavingBranch = (branch: string): string =>
 export const nudgeLine = (merged: string, next: string): string =>
   `[crewlatch] ${safeName(merged, 64)} is merged, and ${safeName(next, 64)} is ready. Go on: call claim_task with no id. If your user wanted only the task you've finished, stop here instead.`;
 
+/** Someone else's merge changed files that a task's branch changes too. */
+export const rebaseLine = (
+  merged: string,
+  branch: string,
+  into: string,
+  files: readonly string[],
+): string => {
+  const what = `[crewlatch] ${safeName(merged, 40)} was merged, and it changed ${files.length === 1 ? "a file" : `${files.length} files`} that ${midTruncate(branch, 50)} changes too: `;
+  const then = `. Commit, then: git fetch origin ${into} && git rebase origin/${into}`;
+  const left = BUDGET.event - what.length - then.length;
+  if (left < 12) return `${what.slice(0, -2)}.`; // names as long as these leave no room
+  return `${what}${listed(
+    files.map((f) => midTruncate(clean(f, 512), left)),
+    left,
+  )}${then}`;
+};
+
 /** For a session that was split off another one, at launch or with /branch (ADR 0006). */
 export const FORKED =
   "[crewlatch] This session is a fork, so you're a new agent: you don't hold the original's tasks or leases.";

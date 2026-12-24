@@ -16,6 +16,7 @@ import {
   type RepoRoot,
 } from "../../local/src/repo.js";
 import { address } from "../../local/src/talk.js";
+import { typed } from "./command.js";
 import { allowTools, git, saveCredentials, TOOLS_RULE, toolsAllowed } from "./files.js";
 import { Fail, type Io, Usage } from "./io.js";
 import {
@@ -68,6 +69,11 @@ const createSecret = async (io: Io, relay: string): Promise<string> => {
 const launchHint = (io: Io): string[] => [
   "Start Claude Code in this repo with:",
   `  claude --plugin-dir "${io.pluginRoot}" --settings '{"enabledPlugins":{"crewlatch@inline":true}}'`,
+];
+
+const guardHint = (io: Io): string[] => [
+  "To have git check commits and pushes in this clone as well:",
+  `  ${typed(io, "guard install")}`,
 ];
 
 const offerTools = async (io: Io, repo: RepoRoot): Promise<void> => {
@@ -172,6 +178,7 @@ export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
   io.out("Next, so teammates can join:");
   for (const s of next.steps) io.out(`  ${s}`);
   io.out(`They ${next.arrive}, then run: crewlatch join <invite code>`);
+  for (const l of guardHint(io)) io.out(l);
   io.out("");
   for (const l of launchHint(io)) io.out(l);
   await offerTools(io, repo);
@@ -339,6 +346,7 @@ export const join_ = async (
     machine_label: label,
   });
   io.out(`Joined as ${safeName(name)}${joined.role === "admin" ? ", an admin" : ""}.`);
+  for (const l of guardHint(io)) io.out(l);
   for (const l of launchHint(io)) io.out(l);
   await offerTools(io, r.repo);
 };

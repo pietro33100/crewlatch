@@ -8,7 +8,9 @@ import type { Readable, Writable } from "node:stream";
 import { type CallToolResult, Server } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { LocalAgent, type OpenLink } from "./agent.js";
+import { commandPath } from "./command-path.js";
 import { DataDir, dataRoot } from "./data.js";
+import { refreshGuard } from "./guard-files.js";
 import { Hooks } from "./hooks.js";
 import { Metrics } from "./metrics.js";
 import { repoKey } from "./repo.js";
@@ -22,6 +24,8 @@ export interface FrontOptions {
   claudePid: number;
   version: string;
   openLink: OpenLink;
+  /** The plugin that this server belongs to. */
+  pluginRoot?: string;
   stdin?: Readable;
   stdout?: Writable;
   log?: (line: string) => void;
@@ -49,6 +53,7 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
     data,
     claudePid: o.claudePid,
     openLink: o.openLink,
+    ...(o.pluginRoot === undefined ? {} : { cli: commandPath(o.pluginRoot, process.platform) }),
     log,
     onReady: () => {
       void server.sendToolListChanged().catch(() => {});
@@ -94,6 +99,16 @@ export const startFront = async (o: FrontOptions): Promise<Front> => {
       data.removeRun(o.claudePid, process.pid, false);
     });
     writeRun();
+    setImmediate(refresh);
+  };
+  /** The git guard in this repo is a copy, so an update of the plugin doesn't reach it (ADR 0014). */
+  const refresh = (): void => {
+    if (o.pluginRoot === undefined || agent.repo.kind !== "ready") return;
+    const bundle = join(o.pluginRoot, "dist", "guard.js");
+    const from = { bundle, version: o.version, node: process.execPath };
+    if (refreshGuard(agent.repo.repo, from, agent.repo.config.integration_branch)) {
+      log("brought this repo's git guard up to date");
+    }
   };
 
   const server = new Server(
