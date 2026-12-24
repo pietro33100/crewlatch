@@ -4,7 +4,7 @@
 import { homedir } from "node:os";
 import { CrewlatchJsonSchema, IdSchema, type RoomState } from "@crewlatch/core";
 import { z } from "zod";
-import { asRoomState } from "../../local/src/cache.js";
+import { asRoomState, RoomCache } from "../../local/src/cache.js";
 import { RelayClient, type Reply, type StopReason } from "../../local/src/client/client.js";
 import { clean } from "../../local/src/render.js";
 import type { Credentials } from "../../local/src/repo.js";
@@ -106,8 +106,16 @@ export const joinRoom = (
   post(io, relay, `/v1/rooms/${room}/join`, { invite, name }, Joined);
 
 export interface Member {
-  cmd(type: string, payload: unknown): Promise<Reply>;
-  state: RoomState | null;
+  /** `as`: one of this person's own agents, to act for. */
+  cmd(type: string, payload: unknown, opts?: { as?: string; timeoutMs?: number }): Promise<Reply>;
+  /** The room as last heard. It keeps up for as long as the connection is used. */
+  readonly state: RoomState | null;
+  /** The relay's time. */
+  now(): number;
+  /** Waits until the room changes or the connection does, for at most `ms`. */
+  news(ms: number): Promise<void>;
+  /** Why the relay won't have us any more, or null. */
+  readonly stopped: StopReason | null;
 }
 export type Connected<T> = { ok: true; value: T } | { ok: false; why: "unreachable" | StopReason };
 
@@ -119,7 +127,22 @@ export const asMember = async <T>(
   use: (m: Member) => Promise<T>,
   waitMs = io.connectMs ?? 8_000,
 ): Promise<Connected<T>> => {
-  let state: RoomState | null = null;
+  const cache = new RoomCache();
+  let stopped: StopReason | null = null;
+  let waiting: Array<() => void> = [];
+  const tell = (): void => {
+    for (const f of waiting.splice(0)) f();
+  };
+  /** What doesn't fit is asked for again, whole. */
+  const fold = (f: () => void): void => {
+    try {
+      f();
+    } catch {
+      cache.live = false;
+      client.resync();
+    }
+    tell();
+  };
   let settle: (why: "online" | StopReason) => void = () => {};
   const first = new Promise<"online" | StopReason>((resolve) => {
     settle = resolve;
@@ -130,12 +153,17 @@ export const asMember = async <T>(
     token: creds.token,
     handlers: {
       onWelcome: (w) => {
-        if (w.mode === "snapshot") state = asRoomState(w.snapshot);
+        // A first welcome that makes no sense isn't Crewlatch's; asking again won't help.
+        if (cache.live || asRoomState(w.snapshot) !== null) fold(() => cache.welcome(w));
       },
-      onEvents: () => {},
+      onEvents: (es) => fold(() => cache.apply(es)),
       onStatus: (s) => {
         if (s.kind === "online") settle("online");
-        else if (s.kind === "stopped") settle(s.reason);
+        else if (s.kind === "stopped") {
+          stopped = s.reason;
+          settle(s.reason);
+        }
+        tell();
       },
     },
     scrub: makeScrubber({ home: homedir(), root, token: creds.token }),
@@ -149,7 +177,27 @@ export const asMember = async <T>(
   try {
     const got = await Promise.race([first, late]);
     if (got !== "online") return { ok: false, why: got };
-    return { ok: true, value: await use({ cmd: (t, p) => client.cmd(t, p), state }) };
+    const member: Member = {
+      cmd: (t, p, o) => client.cmd(t, p, o),
+      get state() {
+        return cache.state;
+      },
+      now: () => cache.now(),
+      news: (ms) =>
+        new Promise((resolve) => {
+          const done = (): void => {
+            clearTimeout(t);
+            waiting = waiting.filter((f) => f !== done);
+            resolve();
+          };
+          const t = setTimeout(done, ms);
+          waiting.push(done);
+        }),
+      get stopped() {
+        return stopped;
+      },
+    };
+    return { ok: true, value: await use(member) };
   } finally {
     clearTimeout(timer);
     client.stop();

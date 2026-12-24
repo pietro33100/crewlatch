@@ -29,6 +29,7 @@ const PATH_LISTS: ReadonlySet<string> = new Set([
   "patterns",
   "touches",
   "recent_paths",
+  "files",
   "shared_paths",
 ]);
 

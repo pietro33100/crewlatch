@@ -17,8 +17,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { endGit } from "../src/git-run.js";
 import { findRepo, type RepoRoot } from "../src/repo.js";
-import { endGit, prepareBranch } from "../src/task-branch.js";
+import { prepareBranch } from "../src/task-branch.js";
 
 const posix = process.platform !== "win32";
 let dir: string;

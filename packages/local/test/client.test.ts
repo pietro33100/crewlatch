@@ -73,6 +73,20 @@ afterEach(() => {
 });
 
 describe("RelayClient", () => {
+  it("speaks for one of the member's agents when asked to", async () => {
+    const mine = start();
+    const cli = start({ agent: undefined });
+    await hub.settle();
+    const as = mine.c.agent?.id ?? "";
+    const reply = cli.c.cmd("lease_acquire", { patterns: ["a.ts"], mode: "exclusive" }, { as });
+    await hub.settle();
+    expect(await reply).toMatchObject({ ok: true });
+    expect(Object.values(mine.seen.state?.leases ?? {}).map((l) => l.holder)).toEqual([as]);
+    const bare = cli.c.cmd("lease_acquire", { patterns: ["b.ts"], mode: "exclusive" });
+    await hub.settle();
+    expect(await bare).toMatchObject({ ok: false, code: "bad_request" });
+  });
+
   it("connects, gets a snapshot, and follows events", async () => {
     const { c, seen } = start();
     await hub.settle();

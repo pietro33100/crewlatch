@@ -59,6 +59,8 @@ export interface CmdOptions {
   timeoutMs?: number;
   /** False: answer `offline` at once instead of waiting for a connection. */
   queue?: boolean;
+  /** One of this member's agents, to act for. Only on a connection that has none itself. */
+  as?: string;
 }
 
 /** What the client needs from a WebSocket. */
@@ -167,7 +169,8 @@ export class RelayClient {
       return Promise.resolve(offline());
     }
     const id = (this.o.newId ?? (() => crypto.randomUUID()))();
-    const text = encodeFrame({ v: PROTOCOL_VERSION, kind: "cmd", id, type, payload });
+    const { as } = opts;
+    const text = encodeFrame({ v: PROTOCOL_VERSION, kind: "cmd", id, type, payload, as });
     // The relay refuses these without naming the command, so nothing would answer it.
     if (!fitsFrame(text, FRAME_LIMITS.authed)) {
       return Promise.resolve({ ok: false, code: "too_large", message: "that command is too big" });

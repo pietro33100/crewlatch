@@ -22,6 +22,11 @@ export interface Io {
   open?: (url: string) => ClientSocket;
   /** How long to wait for the relay before giving up on it. */
   connectMs?: number;
+  /**
+   * Calls `f` when someone wants this process to end, instead of just ending.
+   * Returns a way to go back to that.
+   */
+  onInterrupt?(f: () => void): () => void;
 }
 
 /** A problem the person can act on. Its message is shown as it is. */
@@ -61,4 +66,11 @@ export const nodeIo = (): Io => ({
   ask: (q) => prompt(q, false),
   askSecret: (q) => prompt(q, true),
   fetch: globalThis.fetch,
+  onInterrupt: (f) => {
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+    for (const s of signals) process.on(s, f);
+    return () => {
+      for (const s of signals) process.off(s, f);
+    };
+  },
 });

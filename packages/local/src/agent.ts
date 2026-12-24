@@ -27,6 +27,7 @@ import { Mailbox } from "./mailbox.js";
 import { BUDGET, contextText, safeName, tasksOf } from "./render.js";
 import { findRepo, type LoadedRepo, loadRepo, repoKey } from "./repo.js";
 import { HookLog } from "./wait.js";
+import { writeWho } from "./who.js";
 
 /** What a link needs to know. Plain data, so it can be handed to a worker thread. */
 export interface LinkConfig {
@@ -243,9 +244,16 @@ export class LocalAgent {
       this.connect(known);
     } else if (this.agentId !== null) {
       // /clear, or resuming a session this machine never saw: same agent, new id.
-      this.repoData.remember(session, this.agentId, this.now());
+      this.remember(session, this.agentId);
     } // else the welcome on its way will be remembered under the new id
     return !first && how === "hook";
+  }
+
+  private remember(session: string, agent: string): void {
+    this.repoData?.remember(session, agent, this.now());
+    if (this.repo.kind === "ready") {
+      writeWho(this.repo.repo.commonDir, session, agent, this.now());
+    }
   }
 
   /** Tools must work even if no hook ever told us the session. */
@@ -342,7 +350,7 @@ export class LocalAgent {
     this.agentId = w.agent?.id ?? null;
     this.noteMerged(before);
     if (this.agentId !== null && this.session !== null) {
-      this.repoData?.remember(this.session, this.agentId, this.now());
+      this.remember(this.session, this.agentId);
     }
     this.mail.sort();
     this.scheduleRenewal();
