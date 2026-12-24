@@ -2,7 +2,7 @@
 // Doctor's judgement and its loudness. The probe itself is tested against the
 // real Claude Code by the contract tests; here it is scripted.
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Behaviour, DataDir } from "../../local/src/data.js";
@@ -232,6 +232,17 @@ describe("the other checks", () => {
       expect(b.out).toContain("Other users of this machine can read");
     },
   );
+
+  it("names settings that this version doesn't know", async () => {
+    compat();
+    expect(await doctor()).toBe(0);
+    expect(b.out).not.toContain("doesn't know");
+    const f = join(b.repo, ".crewlatch.json");
+    const c = JSON.parse(readFileSync(f, "utf8")) as object;
+    writeFileSync(f, JSON.stringify({ ...c, tset_cmd: "x" }));
+    expect(await doctor()).toBe(0);
+    expect(lineOf("tset_cmd")).toMatch(/^ {2}- .*doesn't know these settings.*: tset_cmd/);
+  });
 
   it("tells whether git runs the guard", async () => {
     compat();

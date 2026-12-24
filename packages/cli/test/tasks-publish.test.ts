@@ -219,6 +219,29 @@ describe("tasks publish", () => {
     expect(b.out).not.toContain("room is");
   });
 
+  it("doesn't publish a setting it doesn't know: a typo would switch a check off unseen", async () => {
+    const f = join(b.repo, ".crewlatch.json");
+    const c = JSON.parse(readFileSync(f, "utf8")) as object;
+    const before = git(origin(), "rev-parse", "hack/main");
+    writeFileSync(f, JSON.stringify({ ...c, tset_cmd: "pnpm test", guard: { person: "block" } }));
+    expect(await publish()).toBe(1);
+    expect(b.out).toContain("doesn't know these settings: tset_cmd, guard.person");
+    expect(git(origin(), "rev-parse", "hack/main")).toBe(before);
+    // One that a teammate's newer version put there is no reason to stop publishing tasks.
+    const newer = JSON.stringify({ ...c, from_the_future: 1 });
+    theyPush(".crewlatch.json", newer);
+    writeFileSync(f, newer);
+    expect(await publish(), b.out).toBe(0);
+    expect(onOrigin()).toBe(plan().trim());
+    // Nor is it in the way of a setting that this version does know.
+    writeFileSync(f, JSON.stringify({ ...c, from_the_future: 1, test_cmd: "pnpm test" }));
+    expect(await publish(), b.out).toBe(0);
+    expect(onOrigin(".crewlatch.json")).toContain('"from_the_future":1,"test_cmd":"pnpm test"');
+    writeFileSync(f, JSON.stringify({ ...c, from_the_future: 2 }));
+    expect(await publish()).toBe(1);
+    expect(b.out).toContain("doesn't know these settings: from_the_future");
+  });
+
   it.runIf(posix)("lets git and ssh ask the person at the terminal, and only them", async () => {
     const log = join(b.dir, "ssh-log");
     const ssh = join(b.dir, "ssh");

@@ -108,8 +108,19 @@ export const SettingsPatchSchema = z.strictObject({
   slot_ttl_min: minutes(120).optional(),
 });
 
-/** `.crewlatch.json` at the repo root: committed, no secrets (spec §5). */
-export const CrewlatchJsonSchema = RoomSettingsSchema.extend({
+/** What the pre-commit guard does about files someone else has leased (A20). */
+const GuardSchema = z.object({
+  agents: z.enum(["block", "warn"]).default("block"),
+  people: z.enum(["block", "warn"]).default("warn"),
+});
+
+/**
+ * `.crewlatch.json` at the repo root: committed, no secrets (spec §5). A team
+ * doesn't update all at once, so a setting that only a newer version knows is
+ * left out here, and doesn't turn Crewlatch off. `unknownSettings` finds those.
+ */
+export const CrewlatchJsonSchema = z.object({
+  ...RoomSettingsSchema.shape,
   relay: z
     .string()
     .max(300)
@@ -118,15 +129,21 @@ export const CrewlatchJsonSchema = RoomSettingsSchema.extend({
     ),
   room: IdSchema,
   test_cmd: z.string().min(1).max(LIMITS.summary).optional(),
-  /** What the pre-commit guard does about files someone else has leased (A20). */
-  guard: z
-    .strictObject({
-      agents: z.enum(["block", "warn"]).default("block"),
-      people: z.enum(["block", "warn"]).default("warn"),
-    })
-    .prefault({}),
+  guard: GuardSchema.prefault({}),
 });
 export type CrewlatchJson = z.output<typeof CrewlatchJsonSchema>;
+
+/** Settings that this version doesn't know, by name: a typo, or from a newer version. */
+export const unknownSettings = (raw: unknown): Map<string, unknown> => {
+  const found = new Map<string, unknown>();
+  const look = (o: unknown, known: object, at: string): void => {
+    if (typeof o !== "object" || o === null || Array.isArray(o)) return;
+    for (const [k, v] of Object.entries(o)) if (!Object.hasOwn(known, k)) found.set(at + k, v);
+  };
+  look(raw, CrewlatchJsonSchema.shape, "");
+  look((raw as { guard?: unknown } | null)?.guard, GuardSchema.shape, "guard.");
+  return found;
+};
 
 // ------------------------------------------------------------------- tasks
 

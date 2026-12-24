@@ -90,6 +90,7 @@ export {
   type TaskSpec,
   type TaskSpecInput,
   TaskSpecSchema,
+  unknownSettings,
 } from "./schemas.js";
 export {
   addressed,

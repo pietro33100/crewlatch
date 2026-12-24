@@ -4,10 +4,11 @@
 // important couldn't be checked, which is never shown as a pass.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { unknownSettings } from "@crewlatch/core";
 import type { Behaviour } from "../../../local/src/data.js";
 import { BEHAVIOURS } from "../../../local/src/data.js";
-import { safeName } from "../../../local/src/render.js";
-import { loadRepo } from "../../../local/src/repo.js";
+import { clean, safeName } from "../../../local/src/render.js";
+import { CONFIG_FILE, loadRepo } from "../../../local/src/repo.js";
 import { MIN_NODE, nodeIsOldEnough, processAlive, setupLine } from "../../../local/src/shim.js";
 import { typed } from "../command.js";
 import { credentialsArePrivate, readSettings } from "../files.js";
@@ -339,6 +340,15 @@ const repoLines = async (io: Io, secrets: string[]): Promise<Line[]> => {
   } else if (own === null) {
     lines.push({ status: "not_checked", text: "Couldn't tell who can read your credentials" });
   } else lines.push({ status: "ok", text: "Only you can read your credentials" });
+
+  const unknown = [...unknownSettings(readSettings(join(repo.root, CONFIG_FILE))).keys()];
+  if (unknown.length > 0) {
+    lines.push({
+      status: "note",
+      text: `This version doesn't know these settings in ${CONFIG_FILE}, so they do nothing here: ${clean(unknown.join(", "), 300)}`,
+      fix: "correct the name if it's a typo, or else update the plugin",
+    });
+  }
 
   const guard = guardState(io, repo);
   const fix = typed(io, "guard install");

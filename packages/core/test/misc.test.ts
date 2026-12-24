@@ -9,6 +9,7 @@ import {
   follows,
   LIMITS,
   RoomSettingsSchema,
+  unknownSettings,
 } from "../src/index.js";
 import { agentActor, applyOnce, MIN, memberActor, Room, SYSTEM, T0, task } from "./helpers.js";
 
@@ -138,6 +139,27 @@ describe("room and members", () => {
         .success,
     ).toBe(false);
     expect(CrewlatchJsonSchema.safeParse({ relay: "ftp://x", room: "r" }).success).toBe(false);
+  });
+
+  it("reads a .crewlatch.json from a newer version, and can say what it doesn't know", () => {
+    const known = { relay: "wss://relay.example.com", room: "r", guard: { people: "block" } };
+    const newer = {
+      ...known,
+      review_cmd: "x",
+      guard: { people: "block", bots: "warn" },
+      constructor: 1,
+    };
+    const r = CrewlatchJsonSchema.parse(newer);
+    expect(r).toEqual(CrewlatchJsonSchema.parse(known));
+    expect(r.guard).toEqual({ agents: "block", people: "block" });
+    expect([...unknownSettings(newer)]).toEqual([
+      ["review_cmd", "x"],
+      ["constructor", 1],
+      ["guard.bots", "warn"],
+    ]);
+    for (const v of [known, null, 3, [], { guard: "no" }]) expect(unknownSettings(v).size).toBe(0);
+    // What the relay is sent is still held to the letter.
+    expect(RoomSettingsSchema.safeParse({ review_cmd: "x" }).success).toBe(false);
   });
 });
 

@@ -9,7 +9,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CrewlatchJson, CrewlatchJsonSchema } from "@crewlatch/core";
+import { type CrewlatchJson, CrewlatchJsonSchema, unknownSettings } from "@crewlatch/core";
 import { z } from "zod";
 import { type Ran, runGit } from "../../../local/src/git-run.js";
 import { clean, safeName } from "../../../local/src/render.js";
@@ -238,6 +238,18 @@ class Publisher {
     const old = async (f: Name): Promise<string> => (await this.git.fileAt(base, f)) ?? "";
     const c = files.get(CONFIG_FILE);
     if (c !== undefined) {
+      const [is, was] = [
+        unknownSettings(json(c.text)),
+        unknownSettings(json(await old(CONFIG_FILE))),
+      ];
+      const news = [...new Set([...is.keys(), ...was.keys()])].filter(
+        (k) => JSON.stringify(is.get(k)) !== JSON.stringify(was.get(k)),
+      );
+      if (news.length > 0) {
+        throw new Fail(
+          `this version of Crewlatch doesn't know these settings: ${clean(news.join(", "), 300)}. If that isn't a typo in ${CONFIG_FILE}, publish it with the version that has them. Nothing was published`,
+        );
+      }
       const [now, before] = [config(c.text), config(await old(CONFIG_FILE))];
       if (now?.test_cmd !== undefined && now.test_cmd !== before?.test_cmd) {
         show("every merge (test_cmd)", now.test_cmd);
@@ -314,11 +326,14 @@ class Publisher {
   }
 }
 
-const config = (text: string): CrewlatchJson | null => {
+const json = (text: string): unknown => {
   try {
-    const r = CrewlatchJsonSchema.safeParse(JSON.parse(text));
-    return r.success ? r.data : null;
+    return JSON.parse(text);
   } catch {
     return null;
   }
+};
+const config = (text: string): CrewlatchJson | null => {
+  const r = CrewlatchJsonSchema.safeParse(json(text));
+  return r.success ? r.data : null;
 };

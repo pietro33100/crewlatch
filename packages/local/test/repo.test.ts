@@ -126,6 +126,15 @@ describe("loadRepo", () => {
     expect(loadRepo(root).kind).toBe("ready");
   });
 
+  it("isn't switched off by a setting that only a teammate's newer version knows", () => {
+    const root = init("a");
+    writeCredentials(findRepo(root)?.commonDir ?? "", creds);
+    config(root, { from_the_future: true, guard: { people: "block", bots: "warn" } });
+    const r = loadRepo(root);
+    expect(r).toMatchObject({ kind: "ready", config: { guard: { people: "block" } } });
+    expect(JSON.stringify(r)).not.toContain("future");
+  });
+
   it("reports invalid files without echoing their content", () => {
     const root = init("a");
     writeFileSync(join(root, ".crewlatch.json"), '{"relay":"http://leak-me.example"}');
