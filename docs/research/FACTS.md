@@ -103,3 +103,11 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 - F65: **A Stop hook can keep Claude going.** `additionalContext` from an `mcp_tool` Stop hook continues the turn, with `-p` and in a session. Claude reads `Stop hook additional context: …` in a system reminder, and the person sees `Stop hook says: …`. No UserPromptSubmit hook runs for that continuation, so whatever a prompt resets has to be reset at the Stop.
 - F66: `${stop_hook_active}` is `"false"` at the first Stop of a turn and `"true"` at every later one. Continuations with a tool call in between went on 10 times out of 10. Without one, 8 went on and the ninth Stop ended the turn.
 - F67: **`!command` runs no hooks.** Neither PreToolUse nor UserPromptSubmit sees a shell command that a person types with `!`.
+
+**Phase 6 additions** (git 2.50.1, Claude Code 2.1.358 against the token-free stub, 2026-12-24; `spikes/i-git-hooks`):
+
+- F68: **`CLAUDE_CODE_SESSION_ID` is in the environment of every Bash tool command, and of commands typed with `!`.** Nothing there tells the two apart. `CLAUDECODE` may also be set in an IDE's terminals (docs), so it doesn't mean that Claude ran the command.
+- F69: **A Bash command that reaches its timeout isn't killed.** It moves to the background, and when it ends Claude is told its exit code and where its output is, in a session and in `-p`. In `-p` it is stopped after 10 more minutes.
+- F70: `git rebase` and `git rebase --continue` don't run pre-commit. The `git commit` that ends a conflicted merge does. `git commit <path>` gives the hook a temporary index in `GIT_INDEX_FILE`.
+- F71: For a push that isn't a fast-forward, pre-push runs with nothing on stdin, and git refuses the push. Exit codes don't tell why a push failed: it is 1 for the hook, for git and for the server.
+- F72: `pnpm install --lockfile-only` and `npm install --package-lock-only` settle a lockfile in the middle of a rebase from the merged `package.json`, without installing anything (pnpm 12.30.1, npm 11.16.0).

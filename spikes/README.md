@@ -12,6 +12,7 @@ These spikes check the Crewlatch design's bets against the real Claude Code (2.1
 | [f](f-token-free-harness/README.md) | Can we check these behaviours without an account? (Phase 3) | Yes: the real `claude` against a loopback API stub, `-p` and interactive. **The server never gets `CLAUDE_PID`; its parent pid is right.** |
 | [g](g-delivery/README.md) | How do messages reach Claude, and what becomes of late answers? (Phase 4) | A wake can be told from a typed prompt. A dropped hook answer is announced to the server. |
 | [h](h-tasks/README.md) | Can our Stop hook keep a turn going, and do hooks see `!` commands? (Phase 5) | Yes, any number of times if tools are used between. No hook runs for `!`. |
+| [i](i-git-hooks/README.md) | Which git hooks run when, and how do they tell Claude from a person? (Phase 6) | By `CLAUDE_CODE_SESSION_ID`; `!` commands have it too. A command that outlives its timeout goes on in the background. |
 
 Shared harness (`_shared/`):
 - `server.mjs`: a zero-dependency stdio MCP server whose behavior is driven by `logs/control.json`.
