@@ -349,6 +349,47 @@ describe("the guard", () => {
     }
   });
 
+  // `crewlatch doctor` asks, and is what someone runs when the guard is broken.
+  it.each(["#!/bin/sh\n", "#!/usr/bin/env python3\n"])(
+    "never starts the person's own hooks to see whether it runs (%j)",
+    async (first) => {
+      const at = join(b.repo, ".git", "crewlatch");
+      for (const h of HOOKS) put(join(b.repo, ".git", "hooks", h), own(h, first));
+      expect(await b.run(["guard", "install"])).toBe(0);
+      const state = () => guardState({ ...b.io(), env: clean({}) }, root());
+      expect(state()).toBe("ok");
+      const started = join(b.dir, "started");
+      for (const h of HOOKS) {
+        // Whatever language it says it is in, it leaves a trace if it is started.
+        const aside = join(b.repo, ".git", "hooks", "before-crewlatch", h);
+        if (existsSync(aside)) put(aside, `#!/bin/sh\necho ${h} >> "${started}"\n`);
+      }
+      for (const spoil of [
+        () => writeFileSync(join(at, "guard.mjs"), "nonsense("),
+        () => rmSync(join(at, "guard.mjs")),
+        () => rmSync(join(at, "hooks"), { recursive: true }),
+      ]) {
+        spoil();
+        expect(state()).toBe("not run");
+        expect(calls()).toEqual([]);
+        expect(existsSync(started)).toBe(false);
+      }
+    },
+  );
+
+  it("isn't asked through lines from another version, which may not know the question", async () => {
+    const path = join(b.repo, ".git", "hooks", "pre-commit");
+    put(path, own("pre-commit"));
+    expect(await b.run(["guard", "install"])).toBe(0);
+    const text = readFileSync(path, "utf8");
+    writeFileSync(path, text.replace("# Does nothing in clones without it.", "# Another text."));
+    rmSync(join(b.repo, ".git", "crewlatch", "hooks"), { recursive: true });
+    expect(guardState({ ...b.io(), env: clean({}) }, root())).toBe("old");
+    expect(calls()).toEqual([]);
+    expect(await b.run(["guard", "install"])).toBe(0);
+    expect(guardState({ ...b.io(), env: clean({}) }, root())).toBe("ok");
+  });
+
   it("is brought up to date by a newer plugin, never by an older one, and never by itself", async () => {
     const bundle = join(b.dir, "new.js");
     writeFileSync(bundle, `${STAND_IN}// newer\n`);

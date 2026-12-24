@@ -63,6 +63,7 @@ crewlatch_guard="$(git rev-parse --git-common-dir)/crewlatch/hooks/${h}"
 if [ -x "$crewlatch_guard" ]; then
 ${body}
 fi
+[ -z "\${${PING}-}" ] || exit 1
 ${END}
 `;
 };
@@ -303,9 +304,11 @@ export const guardState = (io: Io, repo: RepoRoot): GuardState => {
   if (guardInfo(repo.commonDir) === null) return "none";
   const { dir } = placeOf(repo);
   for (const h of HOOKS) {
-    // Asking a hook without our lines would run everything that is in it.
+    // Asking a hook without our lines would run everything that is in it. Those of
+    // this version end the hook there, even if the guard can't answer.
     const text = read(join(dir, h));
     if (text === null || without(text) === null) return "not run";
+    if (!text.includes(block(h))) return "old";
     const r = spawnSync("git", ["hook", "run", h, "--", "origin", "origin"], {
       cwd: repo.root,
       encoding: "utf8",
