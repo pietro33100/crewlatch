@@ -4,6 +4,7 @@ import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { type DoctorDeps, doctor } from "./doctor/doctor.js";
 import { stats } from "./doctor/stats.js";
 import { Fail, type Io, Usage } from "./io.js";
+import { merge } from "./merge/merge.js";
 import { invite, join_, relayDev, roomCreate, sayAs } from "./rooms.js";
 import {
   cancelTask,
@@ -40,6 +41,13 @@ const HELP = `crewlatch: several people's Claude Code agents in one repository
       Write the room's tasks to tasks.yaml.
   crewlatch tasks cancel <id>
       Cancel a task. Admins only.
+  crewlatch merge <task> [--wait <minutes>] [--test-limit <minutes>]
+      Land a task on the integration branch: waits for the merge slot, rebases,
+      runs the checks, pushes. Run it again to go on after a conflict.
+      Exits with 3 if it is still in line after --wait (5), and with 4 if there
+      are conflicts to resolve.
+  crewlatch merge <task> --abort
+      Give up on it: undo the rebase, and let the next one merge.
   crewlatch pause, crewlatch resume
       Stop new claims, or allow them again. Admins only.
   crewlatch doctor [--probe] [--list-hook | --no-list-hook]
@@ -153,6 +161,20 @@ const dispatch = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<numb
     else if (sub === "cancel") await cancelTask(io, rest[0]);
     else throw new Usage(`there's no command "tasks ${sub.slice(0, 40)}"`);
     return 0;
+  }
+  if (a === "merge") {
+    const { values: v, positionals } = parse(argv.slice(1), {
+      abort: flag,
+      wait: text,
+      "test-limit": text,
+    });
+    none(positionals.slice(1));
+    return merge(io, {
+      task: positionals[0],
+      abort: v.abort === true,
+      wait: number(v.wait, "wait", 240) ?? 5,
+      testLimit: number(v["test-limit"], "test-limit", 240) ?? 15,
+    });
   }
   if (a === "pause" || a === "resume") {
     none(parse(argv.slice(1), {}).positionals);
