@@ -219,6 +219,7 @@ This is as spec §9, with these clarifications:
 - **`crewlatch merge <task>`** is the only way for a task to reach the integration branch (ADR 0014). It runs in the author's checkout: wait for the slot, rebase, check, push, report. Exit codes: 0 merged, 1 turned back, 3 still in line, 4 a conflict to resolve. It never forces a push.
 - **The push token:** after the checks the relay gives the slot's holder a token for that one commit (`slot_token`). `git push` gets it in `CREWLATCH_SLOT_TOKEN`, and the pre-push hook has the relay use it up (`push_check`).
 - **The git hooks** (`crewlatch guard install`): pre-commit stops agents, and warns people, about files that others hold. Pre-push keeps the integration and default branches: no deletion, no overwriting, nothing without a token. If the relay can't be asked, commits go through and those pushes don't. A person's way past is `git push --no-verify`.
+- **Settings that a version doesn't know** in `.crewlatch.json` are left out, and named by `doctor` and the merge. `tasks publish` refuses new ones (ADR 0014).
 - **An agent's shell command** is one with `CLAUDE_CODE_SESSION_ID` in its environment (F68).
 - **Overlap:** the relay sends `rebase_needed` to whoever leases a merged file. Each local process also compares the merged files with its own tasks' branches, and tells Claude once.
 - **What the merge runs (A10):** `crewlatch merge` reads `.crewlatch.json` and `tasks.yaml` **as committed on `origin/<integration>` before this merge** (`git show`). A task branch therefore can't change its own check.
