@@ -5,7 +5,7 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
 import { join } from "node:path";
-import { CrewlatchJsonSchema, type Task } from "@crewlatch/core";
+import { CrewlatchJsonSchema, type Task, unknownSettings } from "@crewlatch/core";
 import { endTree } from "../../../local/src/git-run.js";
 import { CONFIG_FILE } from "../../../local/src/repo.js";
 import { parseTasks, TASKS_FILE } from "../tasks/file.js";
@@ -23,7 +23,8 @@ export interface Check {
   command: string;
 }
 export type Checks =
-  | { kind: "ok"; checks: Check[] }
+  /** `unknown`: settings on that branch that this version doesn't know. */
+  | { kind: "ok"; checks: Check[]; unknown: string[] }
   /** `text` follows "can't merge t1: ". */
   | { kind: "refused"; why: "not committed" | "invalid"; text: string };
 
@@ -54,6 +55,7 @@ export const committedChecks = async (
     };
   }
   const checks: Check[] = [{ name: "done_when", command: entry.spec.done_when }];
+  let unknown: string[] = [];
   const config = await git.fileAt(commit, CONFIG_FILE);
   if (config !== null) {
     let raw: unknown = null;
@@ -64,6 +66,7 @@ export const committedChecks = async (
     }
     const r = CrewlatchJsonSchema.safeParse(raw);
     if (!r.success) return invalid(CONFIG_FILE);
+    unknown = [...unknownSettings(raw).keys()];
     const { test_cmd, integration_branch } = r.data;
     if (integration_branch !== branch) {
       const text = `the ${CONFIG_FILE} on ${branch} says that work goes to ${integration_branch}`;
@@ -74,7 +77,7 @@ export const committedChecks = async (
       checks.unshift({ name: "test_cmd", command: test_cmd });
     }
   }
-  return { kind: "ok", checks };
+  return { kind: "ok", checks, unknown };
 };
 
 /**
@@ -92,7 +95,8 @@ export const shell = (platform: NodeJS.Platform): string => {
 
 export type Outcome =
   | { kind: "passed" }
-  | { kind: "failed"; code: number | null; tail: string }
+  /** Neither a code nor a signal: it couldn't be started. */
+  | { kind: "failed"; code: number | null; signal: NodeJS.Signals | null; tail: string }
   | { kind: "timeout"; tail: string }
   | { kind: "stopped" };
 
@@ -157,7 +161,7 @@ export const runCheck = (
     c.stdout?.on("data", hear);
     c.stderr?.on("data", hear);
     let settled = false;
-    const finish = (code: number | null): void => {
+    const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -170,12 +174,12 @@ export const runCheck = (
       log.end();
       if (ended === "stopped") resolve({ kind: "stopped" });
       else if (ended === "timeout") resolve({ kind: "timeout", tail });
-      else resolve(code === 0 ? { kind: "passed" } : { kind: "failed", code, tail });
+      else resolve(code === 0 ? { kind: "passed" } : { kind: "failed", code, signal, tail });
     };
-    c.once("error", () => finish(null));
+    c.once("error", () => finish(null, null));
     c.once("close", finish);
     // Something it left running in the background may hold its output open for good.
-    c.once("exit", (code) => setTimeout(() => finish(code), 1_000).unref());
+    c.once("exit", (...how) => setTimeout(() => finish(...how), 1_000).unref());
   });
   return { done, stop: () => end("stopped") };
 };

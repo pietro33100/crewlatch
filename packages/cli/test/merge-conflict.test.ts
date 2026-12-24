@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // `crewlatch merge` when the rebase stops: the real relay engine, real git, a bare
 // origin. After every test: no push was forced, and origin only moved forwards.
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { processAlive } from "../../local/src/shim.js";
 import { git } from "./support/bench.js";
 import { INTEGRATION, Landing } from "./support/landing.js";
 
+const posix = process.platform !== "win32";
 let l: Landing;
 afterEach(() => {
+  vi.unstubAllEnvs();
   const bad = l.problems();
   l.remove();
   expect(bad).toEqual([]);
@@ -168,6 +171,10 @@ describe("a lockfile", () => {
     if (!(await regenerate(repo, "package-lock.json", process.platform))) throw new Error("npm");
   };
   const locks = async (extra: Record<string, string>) => {
+    await prepared(extra);
+    return l.merge(l.ada, "api");
+  };
+  const prepared = async (extra: Record<string, string>) => {
     const base = { "libs/a/package.json": lib("a"), "libs/b/package.json": lib("b") };
     l = await Landing.start([{ id: "api" }, { id: "page" }], {
       files: { ...base, "package.json": pkg({}, {}), ".gitignore": "node_modules\n", ...extra },
@@ -189,7 +196,21 @@ describe("a lockfile", () => {
       l.commit(p.repo, `work on ${id}`);
     }
     expect(await l.merge(bo, "page")).toMatchObject({ code: 0 });
-    return l.merge(l.ada, "api");
+  };
+  /** An npm that hangs, and that no polite request ends. Its process id is in the file. */
+  const hanging = (): string => {
+    const [bin, pid] = [join(l.dir, "bin"), join(l.dir, "npm-pid")];
+    mkdirSync(bin);
+    const text = `#!/bin/sh\ntrap '' TERM\necho $$ > "${pid}"\nwhile :; do sleep 0.1; done\n`;
+    writeFileSync(join(bin, "npm"), text);
+    chmodSync(join(bin, "npm"), 0o755);
+    vi.stubEnv("PATH", `${bin}${delimiter}${process.env.PATH}`);
+    return pid;
+  };
+  const gone = async (pid: string): Promise<void> => {
+    const n = Number(readFileSync(pid, "utf8"));
+    expect(n).toBeGreaterThan(1);
+    await vi.waitFor(() => expect(processAlive(n)).toBe(false), 5_000);
   };
   const both = (): void => {
     const lock = JSON.parse(l.show("package-lock.json")) as { packages: Record<string, unknown> };
@@ -214,4 +235,34 @@ describe("a lockfile", () => {
     expect(done.code, done.out).toBe(0);
     both();
   }, 60_000);
+
+  it.runIf(posix)("isn't waited for without end", async () => {
+    l = await Landing.start([], { files: { "package.json": "{}\n" } });
+    const pid = hanging();
+    const { regenerate } = await import("../src/merge/lockfile.js");
+    const o = { ms: 1_000, graceMs: 200 };
+    const r = await regenerate(l.repo, "package-lock.json", process.platform, o);
+    expect(r).toBe(false);
+    await gone(pid);
+  });
+
+  it.runIf(posix)(
+    "doesn't keep a merge from being stopped, and can be written later",
+    async () => {
+      await prepared({});
+      const pid = hanging();
+      const m = l.merging(l.ada, "api");
+      await until(() => existsSync(pid) && readFileSync(pid, "utf8") !== "", "npm started");
+      l.interrupt();
+      expect(await m.done).toMatchObject({ code: 1 });
+      expect(m.r.out).toContain("Stopped.");
+      expect(l.state.slot.holder).toBeNull();
+      await gone(pid);
+      vi.unstubAllEnvs();
+      const done = await l.merge(l.ada, "api");
+      expect(done.code, done.out).toBe(0);
+      both();
+    },
+    60_000,
+  );
 });

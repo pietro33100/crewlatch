@@ -5,10 +5,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { findRepo, type RepoRoot } from "../../local/src/repo.js";
+import type { Io } from "../src/io.js";
 import { MergeGit } from "../src/merge/git.js";
 import { git } from "./support/bench.js";
 import { INTEGRATION, Landing } from "./support/landing.js";
 
+const posix = process.platform !== "win32";
 let l: Landing;
 afterEach(() => {
   const bad = l.problems();
@@ -49,6 +51,54 @@ describe("a check that fails", () => {
     expect(r.out).toContain("done_when took more than");
     expect(l.state.slot.holder).toBeNull();
     expect(l.pushes).toBe(0);
+  });
+
+  it.runIf(posix)("is told apart from one that crashed or was killed", async () => {
+    l = await Landing.start([{ id: "api", done_when: "kill -KILL $$" }]);
+    await l.work(l.ada, "api", { "a.ts": "a\n" });
+    const r = await l.merge(l.ada, "api");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("done_when was ended by SIGKILL, on top of hack/main");
+    expect(r.out).not.toContain("couldn't be run");
+    expect(l.task("api").note).toBe("done_when was ended by SIGKILL");
+  });
+
+  it("says what it left behind, which is then nobody's work to commit", async () => {
+    const done_when = "mkdir -p out && echo x > out/report.txt && test -f good.ts";
+    l = await Landing.start([{ id: "api", done_when }, { id: "page" }]);
+    await l.work(l.ada, "api", { "a.ts": "a\n" });
+    const r = await l.merge(l.ada, "api");
+    expect(r.code).toBe(1);
+    const left = "The checks left files that git doesn't ignore: out/. They don't land.";
+    expect(r.out).toContain(left);
+    l.write(l.repo, { "good.ts": "good\n" });
+    git(l.repo, "add", "good.ts");
+    git(l.repo, "commit", "-q", "-m", "fix");
+    // It still stops: a file that is tested and doesn't land may be one that was forgotten.
+    const again = await l.merge(l.ada, "api");
+    expect(again.code).toBe(1);
+    expect(again.out).toContain("  out/\ncrewlatch: the files above aren't committed");
+    expect(again.out).toContain("Commit what belongs to the task");
+    expect(again.out).toContain("a check left behind doesn't: delete it, and add it to .gitignore");
+    l.write(l.repo, { ".gitignore": "out/\n" });
+    l.commit(l.repo, "ignore the report");
+    const done = await l.merge(l.ada, "api");
+    expect(done.code, done.out).toBe(0);
+    expect(done.out).not.toContain("The checks left");
+    expect(git(l.origin, "ls-tree", "-r", "--name-only", INTEGRATION)).not.toContain("report");
+  }, 30_000);
+
+  it("is run without the settings that only a newer version knows, and that is said", async () => {
+    l = await Landing.start([{ id: "api" }], { test_cmd: "echo tested" });
+    const config = JSON.parse(readFileSync(join(l.repo, ".crewlatch.json"), "utf8")) as object;
+    l.write(l.repo, { ".crewlatch.json": JSON.stringify({ ...config, review_cmd: "x" }) });
+    l.commit(l.repo, "from a newer version");
+    l.git("push", "-q", "origin", INTEGRATION);
+    await l.work(l.ada, "api", { "a.ts": "a\n" });
+    const r = await l.merge(l.ada, "api");
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("doesn't know these settings in .crewlatch.json: review_cmd");
+    expect(r.out).toContain("Running test_cmd: echo tested\n");
   });
 
   it("is the one on the integration branch, and quotes nothing if it printed nothing", async () => {
@@ -144,6 +194,22 @@ describe("a push that is rejected", () => {
     expect(l.tip).toBe(tip);
     expect(l.state.slot.holder).toBeNull();
     expect(l.task("api")).toMatchObject({ status: "claimed", note: "the push was refused" });
+  });
+
+  it("isn't tried when the relay is from before merges, and the slot is free again", async () => {
+    l = await Landing.start([{ id: "api" }]);
+    await l.work(l.ada, "api", { "a.ts": "a\n" });
+    const older: NonNullable<Io["open"]> = (url) => {
+      const s = l.hub.open(url);
+      const send = s.send.bind(s);
+      s.send = (text) => send(text.replace('"slot_token"', '"no_such_command"'));
+      return s;
+    };
+    const r = await l.merge(l.ada, "api", {}, { open: older });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("the relay is older than this version of Crewlatch");
+    expect(r.out).not.toContain("lost the merge slot");
+    expect([l.state.slot.holder, l.task("api").status, l.pushes]).toEqual([null, "claimed", 0]);
   });
 
   it("isn't done twice when the room couldn't be told", async () => {

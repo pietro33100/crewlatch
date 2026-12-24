@@ -37,12 +37,18 @@ export const lockOf = (file: string): Lock | null => {
 };
 
 const REGENERATE_MS = 3 * 60_000;
+const GRACE_MS = 5_000;
 
-/** Writes the lockfile again, in its own folder. False if that didn't work. */
+/**
+ * Writes the lockfile again, in its own folder. False if that didn't work, or not
+ * in time, or if it was stopped: it never takes longer than `ms` and `graceMs`,
+ * because the merge slot is held meanwhile.
+ */
 export const regenerate = (
   root: string,
   file: string,
   platform: NodeJS.Platform,
+  o: { signal?: AbortSignal; ms?: number; graceMs?: number } = {},
 ): Promise<boolean> => {
   const lock = lockOf(file);
   if (lock === null || !lock.auto) return Promise.resolve(false);
@@ -56,14 +62,28 @@ export const regenerate = (
       detached: !windows,
       shell: windows, // npm and pnpm are .cmd files there; every word is ours
     });
-    const timer = setTimeout(() => {
-      if (child.pid !== undefined) endTree(child.pid);
-    }, REGENERATE_MS);
+    let grace: ReturnType<typeof setTimeout> | undefined;
     const done = (ok: boolean): void => {
       clearTimeout(timer);
+      clearTimeout(grace);
+      o.signal?.removeEventListener("abort", end);
       resolve(ok);
     };
+    const kill = (): void => {
+      if (child.pid !== undefined) endTree(child.pid, "SIGKILL");
+      child.unref(); // if even that doesn't end it, it's no longer our business
+      done(false);
+    };
+    const end = (): void => {
+      if (grace !== undefined) return;
+      grace = setTimeout(kill, o.graceMs ?? GRACE_MS);
+      if (child.pid !== undefined) endTree(child.pid);
+    };
+    const timer = setTimeout(end, o.ms ?? REGENERATE_MS);
     child.once("error", () => done(false));
-    child.once("exit", (code) => done(code === 0));
+    // Told to stop, it may have left others of its own behind.
+    child.once("exit", (code) => (grace === undefined ? done(code === 0) : kill()));
+    if (o.signal?.aborted === true) end();
+    else o.signal?.addEventListener("abort", end);
   });
 };

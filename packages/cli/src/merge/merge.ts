@@ -20,7 +20,7 @@ import { z } from "zod";
 import type { Reply } from "../../../local/src/client/client.js";
 import { isBranchName } from "../../../local/src/git.js";
 import { clean, clockTime, safeName } from "../../../local/src/render.js";
-import { type RepoRoot, writePrivate } from "../../../local/src/repo.js";
+import { CONFIG_FILE, type RepoRoot, writePrivate } from "../../../local/src/repo.js";
 import { processAlive } from "../../../local/src/shim.js";
 import { readWho, sessionOf } from "../../../local/src/who.js";
 import { typed } from "../command.js";
@@ -46,6 +46,8 @@ export interface MergeOptions {
 /** How often to start again because someone else pushed meanwhile. */
 const ATTEMPTS = 5;
 const SHOWN = 10;
+/** What the relay answers when the slot, or the task, is someone else's now. */
+const GONE: ReadonlySet<string> = new Set(["conflict", "forbidden", "not_found"]);
 
 /** For the next run: a rebase of ours that stopped in this checkout, and the files it stopped at. */
 const StoppedSchema = z.object({ task: z.string(), onto: z.string(), files: z.array(z.string()) });
@@ -217,7 +219,8 @@ class Merge {
   private quit = false;
   /** Whether the relay said yes to our place in the queue, which the room may not show yet. */
   private entered = false;
-  private running: Running | null = null;
+  /** What to stop when the person stops the merge. */
+  private running: Pick<Running, "stop"> | null = null;
   private keeper: ReturnType<typeof setInterval> | undefined;
 
   constructor(
@@ -473,8 +476,6 @@ class Merge {
 
     const failed = await this.check(onto);
     if (failed !== null) return failed;
-    const left = (await git.uncommitted()).filter((f) => !f.tracked);
-    this.leftovers = new Set(left.map((f) => f.path));
     if ((await git.head()) !== sha || (await git.current()) !== git.branch) {
       return this.bounce(
         "other",
@@ -517,6 +518,15 @@ class Merge {
       // Heard twice, after a lost connection: the relay says a secret only once.
       if (r.ok && !last) continue;
       if (!r.ok && (r.code === "offline" || r.code === "timeout")) break;
+      if (!r.ok && r.code === "bad_request") {
+        // Merges came with this command, so one from before them doesn't know it.
+        throw new Fail(
+          "the relay is older than this version of Crewlatch and can't let anyone push, so nothing was. Whoever runs it has to deploy it again",
+        );
+      }
+      if (!r.ok && !GONE.has(r.code)) {
+        throw new Fail(`the relay didn't let ${this.id} be pushed: ${clean(r.message, 200)}`);
+      }
       throw new Lost(
         `${this.id} lost the merge slot before it could be pushed. Run it again: ${this.again}`,
       );
@@ -535,8 +545,10 @@ class Merge {
 
   private async clean(rebased = false): Promise<void> {
     const found = await this.git.uncommitted();
-    const files = found.filter((f) => f.tracked || !this.leftovers.has(f.path)).map((f) => f.path);
+    const mine = found.filter((f) => f.tracked || !this.leftovers.has(f.path));
+    const files = mine.map((f) => f.path);
     if (files.length === 0) return;
+    const left = mine.some((f) => !f.tracked);
     this.say(...list(files));
     if (rebased) {
       throw new Fail(
@@ -545,7 +557,7 @@ class Merge {
     }
     const theirs = files.filter((f) => APPROVED.includes(f)).join(" ");
     throw new Fail(
-      `the files above aren't committed, so the checks would test something else than what lands. Commit them, or put them away${theirs === "" ? "" : `. This never lands with a task, so put it away: git stash push --include-untracked -- ${theirs}`}`,
+      `the files above aren't committed, so the checks would test something else than what lands. Commit what belongs to the task, or put it away${left ? ". What a check left behind doesn't: delete it, and add it to .gitignore" : ""}${theirs === "" ? "" : `. This never lands with a task, so put it away: git stash push --include-untracked -- ${theirs}`}`,
     );
   }
 
@@ -641,13 +653,20 @@ class Merge {
     );
   }
   private async regenerated(files: readonly string[]): Promise<boolean> {
-    for (const f of files) {
-      const { root } = this.git.repo;
-      if (!(await this.git.takeUpstream(f))) return false;
-      if (!(await regenerate(root, f, this.io.platform))) return false;
-      if (!(await this.git.add(f))) return false;
+    const { git, io } = this;
+    const stop = new AbortController();
+    this.running = { stop: () => stop.abort() };
+    try {
+      for (const f of files) {
+        if (this.quit || !(await git.takeUpstream(f))) return false;
+        const { signal } = stop;
+        if (!(await regenerate(git.repo.root, f, io.platform, { signal }))) return false;
+        if (!(await git.add(f))) return false;
+      }
+      return true;
+    } finally {
+      this.running = null;
     }
-    return true;
   }
 
   private async handOver(onto: string, files: readonly string[]): Promise<number> {
@@ -793,26 +812,45 @@ class Merge {
   private async check(commit: string): Promise<number | null> {
     const c = await committedChecks(this.git, commit, this.task);
     if (c.kind !== "ok") return this.refused(commit);
+    if (c.unknown.length > 0) {
+      this.say(
+        `This version of Crewlatch doesn't know these settings in ${CONFIG_FILE}: ${clean(c.unknown.join(", "), 300)}. The merge goes on without them.`,
+      );
+    }
     rmSync(this.logPath, { force: true });
+    let failed: number | null = null;
     for (const k of c.checks) {
-      const failed = await this.checkOne(k);
-      if (failed !== null) return failed;
+      failed = await this.checkOne(k);
+      if (failed !== null) break;
       this.checkpoint();
     }
-    return null;
+    await this.lookForLeftovers();
+    return failed;
+  }
+  /** Now it is known whose they are. Later they look like work that someone forgot to commit. */
+  private async lookForLeftovers(): Promise<void> {
+    const left = (await this.git.uncommitted()).filter((f) => !f.tracked).map((f) => f.path);
+    const news = left.filter((f) => !this.leftovers.has(f));
+    this.leftovers = new Set(left);
+    if (news.length === 0) return;
+    const more = news.length > SHOWN ? ` and ${news.length - SHOWN} more` : "";
+    this.say(
+      `The checks left files that git doesn't ignore: ${clean(news.slice(0, SHOWN).join(", "), 1_000)}${more}. They don't land. Add them to .gitignore, or the next merge in this checkout stops at them.`,
+    );
   }
   private async checkOne(k: Check): Promise<number | null> {
     this.say(`Running ${k.name}: ${clean(k.command, 200)}`);
     const started = performance.now();
-    this.running = runCheck(k.command, {
+    const check = runCheck(k.command, {
       cwd: this.git.repo.root,
       platform: this.io.platform,
       env: this.io.env,
       ms: this.o.testLimit * MINUTE_MS,
       log: this.logPath,
     });
-    if (this.quit) this.running.stop();
-    const r = await this.running.done;
+    this.running = check;
+    if (this.quit) check.stop();
+    const r = await check.done;
     this.running = null;
     if (r.kind === "passed") {
       this.say(`  passed in ${Math.max(1, Math.round((performance.now() - started) / 1_000))} s`);
@@ -822,9 +860,11 @@ class Merge {
     const how =
       r.kind === "timeout"
         ? `took more than ${plural(this.o.testLimit, "minute")}`
-        : r.code === null
-          ? "couldn't be run"
-          : `failed with exit code ${r.code}`;
+        : r.signal !== null
+          ? `was ended by ${r.signal}`
+          : r.code === null
+            ? "couldn't be run"
+            : `failed with exit code ${r.code}`;
     const said = r.tail.trimEnd();
     const tail = said === "" ? [] : said.split("\n").slice(-40);
     return this.bounce(
