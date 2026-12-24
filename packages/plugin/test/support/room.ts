@@ -15,7 +15,7 @@ export interface TestRoom extends Room {
   teammate(
     patterns?: string[],
     member?: string,
-  ): Promise<{ name: string; id: string; client: Client }>;
+  ): Promise<{ name: string; id: string; client: Client; as: Room }>;
   import(tasks: unknown[]): Promise<void>;
   /** The admin's own connection, and the room as it hears of it. */
   watch(): Promise<Watch>;
@@ -62,7 +62,7 @@ export const makeRoom = async (settings: Record<string, unknown> = {}): Promise<
     member_id: r.member_id,
     token: r.token,
     async teammate(patterns = [], member = "Bo") {
-      const bo = await post<{ token: string }>(`/v1/rooms/${r.room_id}/join`, {
+      const bo = await post<{ token: string; member_id: string }>(`/v1/rooms/${r.room_id}/join`, {
         invite: r.invite.code,
         name: member,
       });
@@ -73,7 +73,8 @@ export const makeRoom = async (settings: Record<string, unknown> = {}): Promise<
         const got = await client.cmd("lease_acquire", { patterns, mode: "exclusive" });
         if (got.kind !== "ack") throw new Error("the teammate didn't get their lease");
       }
-      return { ...(w.agent as { name: string; id: string }), client };
+      const as = { relay, room: r.room_id, member_id: bo.member_id, token: bo.token };
+      return { ...(w.agent as { name: string; id: string }), client, as };
     },
     async import(tasks) {
       const admin = new Client(ws, { token: r.token });

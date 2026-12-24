@@ -95,6 +95,24 @@ try {
     JSON.stringify(again) === JSON.stringify([ra, rb][winner]),
     "the winner's retried claim returns the stored outcome",
   );
+
+  // The winner's turn in the merge slot: one token, for one push of one commit (A20).
+  const [mine, other] = winner === 0 ? [a2, b2] : [b2, a2];
+  const sha = "a".repeat(40);
+  const queued = await mine.cmd("task_update", { id: "t1", action: "submit" });
+  check(queued.kind === "ack", "the finished task gets the merge slot");
+  const refused = await other.cmd("slot_token", { task_id: "t1", sha });
+  check(refused.kind !== "ack", "nobody else gets a push token");
+  const issued = await mine.cmd("slot_token", { task_id: "t1", sha });
+  const { token = "" } = (issued.result ?? {}) as { token?: string };
+  check(issued.kind === "ack" && token !== "", "the slot's holder does");
+  const use = { token, branch: "hack/main", sha };
+  const spent = [await mine.cmd("push_check", use), await mine.cmd("push_check", use)];
+  check(spent[0]?.kind === "ack" && spent[1]?.kind !== "ack", "the token works once");
+  const said = JSON.stringify([mine.events, other.events]);
+  check(token !== "" && !said.includes(token), "and the room never sees it");
+  const landed = await mine.cmd("slot_report_merged", { task_id: "t1", sha, files: ["a.ts"] });
+  check(landed.kind === "ack", "the merge is reported");
   for (const c of [a2, b2]) c.close();
 } finally {
   await relay.stop();

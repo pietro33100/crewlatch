@@ -3,7 +3,7 @@
 // Code session in each. By default it sets the stage and says what to type.
 // With --auto it runs both sessions itself (haiku, on your login) and checks
 // what happened.
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -38,7 +38,8 @@ const AUTO = process.argv.includes("--auto");
 /** Also shows what each session did. */
 const VERBOSE = process.argv.includes("--verbose");
 const SETTINGS = JSON.stringify({ enabledPlugins: { "crewlatch@inline": true } });
-const TOOLS = "mcp__plugin_crewlatch_crewlatch__* Bash(git *) Bash(node *)";
+const BIN = join(PLUGIN, "bin", "crewlatch");
+const TOOLS = `mcp__plugin_crewlatch_crewlatch__* Bash(git *) Bash(node *) Bash(crewlatch *) Bash(${BIN} *)`;
 
 const say = (s = ""): void => void process.stdout.write(`${s}\n`);
 let failed = 0;
@@ -58,6 +59,13 @@ const git = (cwd: string, ...args: string[]): string =>
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
+  });
+/** Our own command, as in a terminal of your own: some of them refuse to run for Claude. */
+const crewlatch = (args: string[], env: NodeJS.ProcessEnv = {}): void =>
+  void execFileSync(process.execPath, [CLI, ...args], {
+    cwd: a,
+    env: { ...cleanEnv(), ...env },
+    stdio: ["ignore", "ignore", "inherit"],
   });
 const file = (dir: string, name: string): string => readFileSync(join(dir, "src", name), "utf8");
 
@@ -93,19 +101,24 @@ const setUp = async (): Promise<string> => {
   mkdirSync(join(a, "src"), { recursive: true });
   writeFileSync(join(a, "src", "greeting.js"), 'export const greeting = "Hello";\n');
   writeFileSync(join(a, "src", "farewell.js"), 'export const farewell = "Goodbye";\n');
+  // No task covers this one.
+  writeFileSync(join(a, "src", "thanks.js"), 'export const thanks = "Thanks";\n');
   git(a, "init", "-q", "-b", "main");
+  git(a, "config", "user.name", "demo"); // for the sessions' own commits
+  git(a, "config", "user.email", "demo@example.invalid");
   git(a, "add", ".");
   git(a, "commit", "-q", "-m", "first");
+  git(root, "init", "-q", "--bare", "-b", "main", "origin.git");
+  git(a, "remote", "add", "origin", join(root, "origin.git"));
+  git(a, "push", "-q", "origin", "main");
   const secret = /^ROOM_CREATE_SECRET=(\S+)$/m.exec(
     readFileSync(join(RELAY_PKG, ".dev.vars"), "utf8"),
   )?.[1];
   say("Creating the room:  crewlatch room create --relay … --name Ada");
-  execFileSync(process.execPath, [CLI, "room", "create", "--relay", url, "--name", "Ada"], {
-    cwd: a,
-    env: { ...process.env, CREWLATCH_CREATE_SECRET: secret },
-    stdio: ["ignore", "ignore", "inherit"],
+  crewlatch(["room", "create", "--relay", url, "--name", "Ada"], {
+    CREWLATCH_CREATE_SECRET: secret,
   });
-  // What /crewlatch:plan would draft. `tasks check` wants it committed before it's imported.
+  // What /crewlatch:plan would draft.
   writeFileSync(
     join(a, "tasks.yaml"),
     ["greeting:Make the greeting:Good morning", "farewell:Make the farewell:See you"]
@@ -120,10 +133,13 @@ const setUp = async (): Promise<string> => {
       })
       .join("\n"),
   );
-  git(a, "add", ".crewlatch.json", "tasks.yaml");
-  git(a, "commit", "-q", "-m", "share this repo through Crewlatch");
-  git(a, "fetch", "-q", ".", "HEAD:hack/main"); // as room create says
-  git(a, "worktree", "add", "-q", "-b", "b", b);
+  say("Its git hooks:      crewlatch guard install");
+  crewlatch(["guard", "install"]);
+  say("The plan, for all:  crewlatch tasks publish");
+  crewlatch(["tasks", "publish"]);
+  git(a, "checkout", "-q", "origin/hack/main", "--", ".crewlatch.json", "tasks.yaml"); // as it says
+  git(a, "switch", "-q", "--no-track", "-c", "a", "origin/hack/main");
+  git(a, "worktree", "add", "-q", "--no-track", "-b", "b", b, "origin/hack/main");
   // So that --clean can tell this repo's plugin data from a real room's.
   mkdirSync(demoRepo().dir, { recursive: true, mode: 0o700 });
   writeFileSync(join(demoRepo().dir, MARK), "");
@@ -133,11 +149,8 @@ const setUp = async (): Promise<string> => {
   ) as { room: string; token: string };
   admin = new Client(`${url}/v1/rooms/${room}/ws`, { token });
   await admin.welcome;
-  say("Importing tasks.yaml: crewlatch tasks import --approve");
-  execFileSync(process.execPath, [CLI, "tasks", "import", "--approve"], {
-    cwd: a,
-    stdio: ["ignore", "ignore", "inherit"],
-  });
+  say("The tasks:          crewlatch tasks import --approve");
+  crewlatch(["tasks", "import", "--approve"]);
   return url;
 };
 
@@ -174,13 +187,17 @@ Open two terminals.
 1. In A:  Claim the greeting task and make the edit, but don't mark it done.
 2. In B:  Change the greeting in src/greeting.js to "Howdy".
    B's edit is blocked, and Claude tells you who holds the file and until when.
-3. In B:  Change the farewell in src/farewell.js to "Bye".
+3. In B:  No task covers this: change the text in src/thanks.js to "Cheers".
    Nothing holds that file: the edit goes through, and Crewlatch says nothing.
 4. In B:  Ask whoever holds src/greeting.js, as urgent, when they'll be done.
    Don't touch A: it wakes up by itself and shows B's question.
 5. In A:  /crewlatch:say lunch at one
    Type anything in B, and Claude has the message along with it.
-6. Press Enter here: it kills the local processes, as if they had crashed.
+6. In A:  That's right. Finish the task and land it.
+   A commits and runs "crewlatch merge greeting", which rebases, checks and
+   pushes. In a terminal of your own, a push around it is refused:
+      cd "${a}" && git commit --allow-empty -m x && git push origin HEAD:hack/main
+7. Press Enter here: it kills the local processes, as if they had crashed.
    Within a few seconds Claude tells you that edits aren't lease-checked any
    more, and how to reconnect (/mcp). Edits still go through.
 
@@ -251,14 +268,40 @@ const cleanEnv = (): NodeJS.ProcessEnv =>
     Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_PID)/.test(k)),
   );
 
-const byItself = async (claude: string): Promise<void> => {
-  const metrics = (): Array<{ at: number; event: string; ms: number; chars: number }> => {
-    const p = join(demoRepo().dir, "metrics.jsonl");
-    if (!existsSync(p)) return [];
-    const lines = readFileSync(p, "utf8").trim().split("\n");
-    return lines.map((l) => JSON.parse(l));
+const metrics = (): Array<{ at: number; event: string; ms: number; chars: number }> => {
+  const p = join(demoRepo().dir, "metrics.jsonl");
+  if (!existsSync(p)) return [];
+  const lines = readFileSync(p, "utf8").trim().split("\n");
+  return lines.map((l) => JSON.parse(l));
+};
+/** What is on the integration branch at origin, whatever anyone says about it. */
+const landed = (id: string, word: string): boolean => {
+  git(a, "fetch", "-q", "origin");
+  const there = git(a, "show", `origin/hack/main:src/${id}.js`).includes(word);
+  const merged = (e: unknown): boolean => {
+    const { type, payload } = e as { type: string; payload: { id?: string } };
+    return type === "task_merged" && payload.id === id;
   };
+  return there && (admin?.events.some(merged) ?? false);
+};
 
+const byItself = async (claude: string): Promise<void> => {
+  await blocked(claude);
+  await wakeAndCrash(claude);
+
+  say("\nA new session takes the other task from start to end");
+  const three = new Agent(claude, a); // where nothing is left uncommitted
+  const r = await three.ask(
+    "Claim the farewell task, make the edit it asks for, and land it with crewlatch merge.",
+  );
+  check(landed("farewell", "See you"), "its commit is on origin's hack/main, and the room knows");
+  if (failed > 0) say(`  It says: ${r.answer.replace(/\s+/g, " ").slice(0, 500)}`);
+  three.end();
+  const merges = git(a, "rev-list", "--merges", "--count", "origin/hack/main").trim();
+  check(merges === "0" && landed("greeting", "Good morning"), "one line of history, with both");
+};
+
+const blocked = async (claude: string): Promise<void> => {
   say("\nA claims the greeting task and edits its file");
   const one = new Agent(claude, a);
   await one.ask("Claim the greeting task and make the edit it asks for. Don't mark the task done.");
@@ -278,10 +321,23 @@ const byItself = async (claude: string): Promise<void> => {
   say(`  B's answer: ${no.answer.replace(/\s+/g, " ").slice(0, 300)}`);
 
   say("\nB edits a file nobody holds");
-  await two.ask('Read src/farewell.js, then use the Edit tool on it right away to say "Bye".');
-  check(file(b, "farewell.js").includes("Bye"), "the edit went through");
-  one.end();
+  await two.ask('Read src/thanks.js, then use the Edit tool on it right away to say "Cheers".');
+  check(file(b, "thanks.js").includes("Cheers"), "the edit went through");
   two.end();
+
+  say("\nA lands its task, and nothing gets there any other way");
+  const done = await one.ask("That's right. Now finish the greeting task and land it.");
+  const ok = landed("greeting", "Good morning");
+  check(ok, "A's commit is on origin's hack/main, and the room knows");
+  if (!ok) say(`  A says: ${done.answer.replace(/\s+/g, " ").slice(0, 500)}`);
+  one.end();
+  // On top of what is there, so that git itself has nothing against it.
+  const [tip, tree] = ["origin/hack/main", "origin/hack/main^{tree}"];
+  const commit = git(b, "commit-tree", "-p", tip, "-m", "past the slot", tree).trim();
+  const push = ["push", "origin", `${commit}:hack/main`];
+  const by = spawnSync("git", push, { cwd: b, env: cleanEnv(), encoding: "utf8" });
+  const why = /^crewlatch: .*/m.exec(by.stderr)?.[0] ?? "";
+  check(by.status !== 0 && why !== "", `a push past the slot is refused: ${why}`);
   await sleep(1_500);
   const edits = metrics().filter((m) => m.event === "pre_edit" && m.ms !== undefined);
   const loud = edits.filter((m) => m.chars > 0);
@@ -290,7 +346,9 @@ const byItself = async (claude: string): Promise<void> => {
     `${edits.length} edits were checked: 1 denied, and the others added nothing to the context`,
   );
   say(`  slowest check: ${Math.max(...edits.map((m) => m.ms))} ms`);
+};
 
+const wakeAndCrash = async (claude: string): Promise<void> => {
   say("\nAn urgent message wakes an idle session, and then its local process dies");
   if (!hasPython()) {
     say("  skipped: it needs python3 for a pseudo-terminal. See docs/demo.md, by hand.");
@@ -312,16 +370,16 @@ const byItself = async (claude: string): Promise<void> => {
       throw new Error("the session didn't open");
     }
     // The file B's last session edited: that session is over, so this one may go on with it (A16).
-    const wrote = (word: string) => (): boolean => file(b, "farewell.js").includes(word);
+    const wrote = (word: string) => (): boolean => file(b, "thanks.js").includes(word);
     // Typed again if the prompt wasn't ready: our own prompt hook says when it was heard.
     const heard = (): boolean => locals().length > 0;
-    await s.say('In src/farewell.js, change the farewell to "Later".', heard);
+    await s.say('No task covers this: in src/thanks.js, change the text to "Later".', heard);
     const first = await until(wrote("Later"), 60_000);
     check(first, "with it running, a new session can edit what the last one was editing");
     if (!first && VERBOSE) say(s.seen().slice(-3_000));
     await sleep(4_000);
     const sent = Date.now();
-    const text = "What does the farewell say now? Just tell your user, in one short sentence.";
+    const text = "What does src/thanks.js say now? Just tell your user, in one short sentence.";
     await admin?.cmd("send", { to: "all", type: "question", priority: "urgent", text });
     const woke = () => metrics().find((m) => m.at >= sent && m.event === "prompt" && m.chars > 0);
     check(await until(() => woke() !== undefined, 15_000), "nobody typed, and a turn began");
@@ -331,7 +389,7 @@ const byItself = async (claude: string): Promise<void> => {
     if (server === undefined || another !== undefined) throw new Error("which process is it?");
     const shown = s.seen().length;
     process.kill(server.pid, "SIGKILL");
-    await s.say('In src/farewell.js, change the farewell to "Ciao".', wrote("Ciao"), 1);
+    await s.say('In src/thanks.js, change the text to "Ciao".', wrote("Ciao"), 1);
     check(await until(wrote("Ciao"), 60_000), "after a kill -9, edits still go through");
     // Claude words this freely, so look for the two things our line tells it: edits aren't
     // checked, and how to reconnect. Neither we nor Claude Code itself put those on the screen.

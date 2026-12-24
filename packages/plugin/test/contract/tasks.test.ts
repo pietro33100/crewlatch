@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// Phase 5 in the real Claude Code: two simulated agents and one real session
-// work through six tasks that depend on each other (spec §11). The relay, git
-// and Claude Code are real; the model is scripted, and the harness does what
-// `crewlatch merge` will do in Phase 6.
-import { execFileSync } from "node:child_process";
+// Tasks in the real Claude Code: two simulated agents and one real session work
+// through six tasks that depend on each other (spec §11), and each of them lands
+// its own with `crewlatch merge`. The relay, git, the merges and Claude Code are
+// real; only the model is scripted.
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { sleep, until } from "../../../cli/src/probe/sandbox.js";
+import { type Room, sleep, until } from "../../../cli/src/probe/sandbox.js";
 import type { Block, Body, Script } from "../../../cli/src/probe/stub.js";
 import type { RoomState } from "../../../core/src/index.js";
-import type { Client } from "../../../relay-cloudflare/scripts/client.ts";
+import { writeCredentials } from "../../../local/src/repo.js";
 import { PLUGIN } from "../support/plugins.js";
 import { makeRoom, type TestRoom, type Watch } from "../support/room.js";
 import { end, fullPath, news, type Side, side, texts } from "../support/side.js";
@@ -42,12 +42,13 @@ const task = (id: string, depends_on: string[] = [], more: Record<string, unknow
 });
 const made = (dir: string, id: string): string => join(dir, "out", id, "made.txt");
 
-/** Gives the session's repo an origin with an integration branch, and returns a way to clone it. */
-const shareRepo = (s: Side): ((name: string) => string) => {
+/** Gives the session's repo an origin whose integration branch has the plan, and a way to clone it. */
+const shareRepo = (s: Side, tasks: unknown[]): ((name: string) => string) => {
   const { proj, root } = s.sb;
   const origin = join(root, "origin.git");
   git(proj, "config", "user.name", "t");
   git(proj, "config", "user.email", "t@example.invalid");
+  writeFileSync(join(proj, "tasks.yaml"), JSON.stringify(tasks)); // JSON is YAML too
   git(proj, "add", ".");
   git(proj, "commit", "-q", "-m", "first");
   git(root, "init", "-q", "--bare", "-b", "main", origin);
@@ -55,58 +56,32 @@ const shareRepo = (s: Side): ((name: string) => string) => {
   git(proj, "push", "-q", "origin", "main", "main:hack/main");
   return (name) => {
     git(root, "clone", "-q", origin, name);
+    git(join(root, name), "config", "user.name", "t");
+    git(join(root, name), "config", "user.email", "t@example.invalid");
     return join(root, name);
   };
 };
 
-/** Stands in for Phase 6: whatever holds the merge slot is merged, pushed and reported. */
-const merger = (
-  dir: string,
-  w: Watch,
-): { merged: Map<string, string>; stop: () => Promise<void> } => {
-  const merged = new Map<string, string>();
-  let going = true;
-  const loop = (async () => {
-    while (going) {
-      const id = w.state().slot.holder;
-      const by = id === null ? undefined : w.state().tasks[id]?.claimant;
-      if (id === null || merged.has(id) || typeof by !== "string") {
-        await sleep(20);
-        continue;
-      }
-      git(dir, "fetch", "-q", "origin");
-      git(dir, "switch", "-q", "--detach", "origin/hack/main");
-      git(dir, "merge", "-q", "--no-ff", "-m", `merge ${id}`, `origin/task/${id}`);
-      git(dir, "push", "-q", "origin", "HEAD:refs/heads/hack/main");
-      const sha = git(dir, "rev-parse", "HEAD");
-      merged.set(id, sha);
-      await report(w, id, sha, by);
-    }
-  })();
-  return {
-    merged,
-    stop: () => {
-      going = false;
-      return loop;
-    },
-  };
-};
-/** As the person whose agent it is: Ada's connection may act for Ada's agent, and Bo's agent is Bo's. */
-const owners = new Map<string, Client>();
-const report = async (w: Watch, task_id: string, sha: string, by: string): Promise<void> => {
-  const own = owners.get(by);
-  const payload = { task_id, sha, files: [`out/${task_id}/made.txt`] };
-  const r = await (own ?? w.client).cmd(
-    "slot_report_merged",
-    payload,
-    undefined,
-    own === undefined ? by : undefined,
-  );
-  if (r.kind !== "ack")
-    throw new Error(`the merge of ${task_id} wasn't taken: ${JSON.stringify(r)}`);
-};
+/** `crewlatch merge` as a teammate runs it, in a terminal of their own. */
+const land = (dir: string, id: string): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    delete env.CLAUDE_CODE_SESSION_ID;
+    const args = [join(PLUGIN, "dist", "cli.js"), "merge", id];
+    execFile(process.execPath, args, { cwd: dir, env, encoding: "utf8" }, (e, out, err) =>
+      e === null ? resolve() : reject(new Error(`${id} didn't land: ${out}${err}`)),
+    );
+  });
+const join_ = (dir: string, as: Room): void =>
+  writeCredentials(join(dir, ".git"), {
+    relay_url: as.relay,
+    room: as.room,
+    member_id: as.member_id,
+    token: as.token,
+    machine_label: "machine-b",
+  });
 
-/** The model's side of doing tasks: claim, switch, write, commit, push, submit, and wait for the merge. */
+/** The model's side of doing tasks: claim, switch, write, commit, submit, and run the merge it is given. */
 const worker = (
   s: Side,
   w: Watch,
@@ -134,14 +109,21 @@ const worker = (
     () => ({ tool: "Write", input: { file_path: made(s.sb.proj, id), content: `${id}\n` } }),
     () => bash(`git add out/${id}`),
     () => bash(`git commit -q -m ${id}`),
-    () => bash(`git push -q origin task/${id}`),
     async () => {
       await o.beforeSubmit?.(id, claimed);
       return { tool: `${TOOLS}task_update`, input: { id, action: "submit" } };
     },
-    async () => {
-      if (!(await until(() => w.state().tasks[id]?.status === "merged", 20_000, 20))) {
-        throw new Error(`${id} was never merged`);
+    (b) => {
+      // The full path, because the shell may not know `crewlatch` (F62).
+      const said = /in the checkout of its branch: (\S+\/bin\/crewlatch merge [a-z0-9-]+)/.exec(
+        news(b),
+      );
+      if (said === null) throw new Error(`no merge command in ${news(b).slice(0, 2_000)}`);
+      return bash(said[1] ?? "");
+    },
+    async (b) => {
+      if (w.state().tasks[id]?.status !== "merged") {
+        throw new Error(`${id} wasn't merged: ${news(b).slice(0, 2_000)}`);
       }
       await o.beforeEnd?.();
       return { text: `${id} is done.` };
@@ -162,7 +144,7 @@ const worker = (
     return [next === undefined ? { text: "ok" } : await next(b)];
   };
 };
-const ALLOW = [`--allowedTools=${TOOLS}*,Bash(git:*),Write`];
+const ALLOW = [`--allowedTools=${TOOLS}*,Bash,Write`];
 const agentOfAda = (w: Watch): string | undefined =>
   Object.values(w.state().agents).find((a) => w.state().members[a.member_id]?.name === "Ada")?.id;
 
@@ -188,16 +170,15 @@ describe.concurrent("tasks in the real Claude Code", () => {
         beforeSubmit: async (_, nth) => nth === 2 && (await until(others, 30_000, 20)),
       }),
     );
-    const clone = shareRepo(s);
-    const m = merger(clone("merger"), w);
+    const clone = shareRepo(s, TASKS);
     let working = true;
     const claims = new Map<string, number>();
     const refused: string[] = [];
     const simulated = async (member: string): Promise<void> => {
-      const { client, id: me } = await room.teammate([], member);
-      owners.set(me, client);
+      const { client, id: me, as } = await room.teammate([], member);
       claims.set(me, 0);
       const dir = clone(member);
+      join_(dir, as);
       const early = await client.cmd("claim_task", { id: "join" });
       refused.push(`${early.code}: ${early.message}`);
       while (working) {
@@ -222,9 +203,7 @@ describe.concurrent("tasks in the real Claude Code", () => {
         writeFileSync(made(dir, id), `${id}\n`);
         git(dir, "add", ".");
         git(dir, "commit", "-q", "-m", id);
-        git(dir, "push", "-q", "origin", branch);
-        await client.cmd("task_update", { id, action: "submit" });
-        await until(() => statusOf(id) === "merged", 20_000, 20);
+        await land(dir, id);
       }
     };
     try {
@@ -233,7 +212,6 @@ describe.concurrent("tasks in the real Claude Code", () => {
       const r = await s.sb.print([...ALLOW, "claim tasks and do them"], 80_000);
       working = false;
       await Promise.all(team);
-      await m.stop();
       expect(r.code, r.err).toBe(0);
 
       const st: RoomState = w.state();
@@ -263,10 +241,12 @@ describe.concurrent("tasks in the real Claude Code", () => {
       expect(nudges[0]).toContain("base is merged, and right is ready.");
       expect(nudges[1]).toContain("right is merged, and join is ready.");
 
-      // Each branch that was made for it holds the work it builds on.
+      // Each branch that was made for it began with the work it builds on.
+      const began = (id: string): string =>
+        git(s.sb.proj, "log", "-g", "--format=%H", `task/${id}`).split("\n").at(-1) ?? "-";
       const holds = (id: string, d: string) =>
         succeeds(() =>
-          git(s.sb.proj, "merge-base", "--is-ancestor", m.merged.get(d) ?? "-", `task/${id}`),
+          git(s.sb.proj, "merge-base", "--is-ancestor", st.tasks[d]?.merged_sha ?? "-", began(id)),
         );
       for (const id of mine) {
         for (const d of st.tasks[id]?.depends_on ?? [])
@@ -276,9 +256,12 @@ describe.concurrent("tasks in the real Claude Code", () => {
       const end = clone("end");
       git(end, "switch", "-q", "--detach", "origin/hack/main");
       expect(TASKS.every((t) => existsSync(made(end, t.id)))).toBe(true);
+      // One line of commits, in the order the room says.
+      expect(git(end, "log", "--format=%H", "--reverse").split("\n").slice(1)).toEqual(
+        w.events().flatMap((e) => (e.type === "task_merged" ? [e.payload.sha] : [])),
+      );
     } finally {
       working = false;
-      await m.stop().catch(() => {});
       await end(room, s);
     }
   });
@@ -291,7 +274,7 @@ describe.concurrent("tasks in the real Claude Code", () => {
     const room = await makeRoom();
     const w = await room.watch();
     const s = await side(room, (me) => worker(me, w, { beforeEnd: () => then(w, room) }));
-    const m = merger(shareRepo(s)("merger"), w);
+    shareRepo(s, tasks);
     try {
       await room.import(tasks);
       const r = await s.sb.print([...ALLOW, "claim a task and do it"]);
@@ -299,7 +282,6 @@ describe.concurrent("tasks in the real Claude Code", () => {
       expect(w.state().tasks.one?.status).toBe("merged");
       return s.stub.requests.map(news).filter((n) => n.includes(NUDGE)).length;
     } finally {
-      await m.stop();
       await end(room, s);
     }
   };
@@ -337,10 +319,8 @@ describe.concurrent("tasks in the real Claude Code", () => {
       return s.stub.requests.slice(n).map(texts).join("\n");
     };
     try {
-      const yaml =
-        "- id: one\n  title: One\n  goal: Do it\n  done_when: 'true'\n  touches: [one.txt]\n";
-      writeFileSync(join(s.sb.proj, "tasks.yaml"), yaml);
-      shareRepo(s);
+      const one = { id: "one", title: "One", goal: "Do it", done_when: "true" };
+      shareRepo(s, [{ ...one, touches: ["one.txt"] }]);
       const approve = "tasks import --approve";
       expect(await ask("please import the tasks", approve)).toContain("for your user to decide");
       expect(await ask("/crewlatch:tasks import", approve)).toContain("for your user to decide");
@@ -349,6 +329,45 @@ describe.concurrent("tasks in the real Claude Code", () => {
       expect(w.state().tasks.one).toMatchObject({ status: "ready", title: "One" });
       expect(await ask("/crewlatch:pause", "pause")).not.toContain("for your user to decide");
       expect(w.state().paused).toBe(true);
+    } finally {
+      await end(room, s);
+    }
+  });
+
+  it("are never published by Claude, whatever the person typed and however it tries", async () => {
+    const room = await makeRoom();
+    let how: (cli: string) => string = () => "";
+    const s = await side(room, () => (b) => {
+      if (news(b).includes("tool_result")) return [{ text: "done" }];
+      const given = fullPath(b);
+      const cli = given.startsWith("no-") ? join(PLUGIN, "bin", "crewlatch") : given;
+      return [{ tool: "Bash", input: { command: how(cli), description: "x" } }];
+    });
+    const ask = async (prompt: string, f: (cli: string) => string): Promise<string> => {
+      how = f;
+      const n = s.stub.requests.length;
+      await s.sb.print(["--allowedTools=Bash", prompt]);
+      return s.stub.requests.slice(n).map(texts).join("\n");
+    };
+    const { proj, root } = s.sb;
+    try {
+      shareRepo(s, [task("one")]);
+      writeFileSync(join(proj, "tasks.yaml"), JSON.stringify([task("one"), task("two")]));
+      writeFileSync(join(root, "sneaky.sh"), '"$1" tasks publish\n');
+      const refs = (): string => git(join(root, "origin.git"), "for-each-ref");
+      const local = (): string => git(proj, "for-each-ref", "refs/heads");
+      const [before, here] = [refs(), local()];
+      const publish = (cli: string): string => `"${cli}" tasks publish`;
+      const byHook = "approves commands for everyone's machines";
+      expect(await ask("please publish the tasks", publish)).toContain(byHook);
+      const typed = await ask("/crewlatch:tasks publish", publish);
+      expect(typed).toContain(byHook);
+      expect(typed).toContain("in a terminal of my own"); // what our command tells Claude to say
+      // The hook doesn't open scripts, but the command itself knows where it runs.
+      const script = await ask("go on", (cli) => `sh "${join(root, "sneaky.sh")}" "${cli}"`);
+      expect(script).not.toContain(byHook);
+      expect(script).toContain("only a person can run `crewlatch tasks publish`");
+      expect([refs(), local()]).toEqual([before, here]);
     } finally {
       await end(room, s);
     }
