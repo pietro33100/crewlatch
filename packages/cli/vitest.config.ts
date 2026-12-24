@@ -9,6 +9,6 @@ export default defineProject({
   test: {
     name: "cli",
     include: ["test/**/*.test.ts"],
-    testTimeout: 20_000,
+    testTimeout: 60_000, // hundreds of git processes, beside other suites
   },
 });

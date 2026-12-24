@@ -150,7 +150,8 @@ describe("two people's agents", () => {
     const ada = await agentOf(app);
     const bo = await agentOf(theirs);
     // Ada's repo also has a hook of its own, which has to run for a merge too.
-    const own = join(app, ".git", "hooks", "pre-push.before-crewlatch");
+    const own = join(app, ".git", "hooks", "before-crewlatch", "pre-push");
+    mkdirSync(dirname(own), { recursive: true });
     writeFileSync(own, `#!/bin/sh\necho ran >> "$(git rev-parse --git-common-dir)/own-hook"\n`);
     chmodSync(own, 0o755);
 
