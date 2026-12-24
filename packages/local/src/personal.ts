@@ -42,10 +42,14 @@ const CLI = /(?:^|[/\\])crewlatch(?:\.(?:cmd|js|mjs|ps1))?(?:@[\w.-]+)?$|crewlat
 /** Commands that only mention it. Anything else with the CLI among its words may run it. */
 const TALK_ABOUT = /^(?:echo|printf|git|gh|grep|egrep|rg|man|which|type)$/;
 
+/** Commands that run what they are given in another terminal, or on another machine. */
+const LAUNCHER =
+  /^(?:tmux|screen|script|osascript|expect|watch|ssh|xterm|konsole|kitty|alacritty|wezterm|gnome-terminal|wt)$/;
+
 const CLAUDE = /(?:^|\/)claude(?:\.(?:cmd|exe|ps1))?$/i;
 
-/** The personal commands that a shell command line runs. */
-export const personalCommands = (line: string): Personal[] => {
+/** The personal commands that a shell command line runs. `within`: it was an argument of another. */
+export const personalCommands = (line: string, within = false): Personal[] => {
   if (!/crewlatch/i.test(line)) return [];
   const found = new Set<Personal>();
   // PowerShell's paths: to it, a backslash before a name is part of the path.
@@ -54,6 +58,11 @@ export const personalCommands = (line: string): Personal[] => {
     const words = unwrap(step);
     const program = /[^/\\]*$/.exec(words[0] ?? "")?.[0].replace(/\.exe$/i, "") ?? "";
     if (TALK_ABOUT.test(program)) continue;
+    if (within || LAUNCHER.test(program)) {
+      for (const w of words) {
+        if (/\s/.test(w) && w !== line) for (const p of personalCommands(w, true)) found.add(p);
+      }
+    }
     // Another Claude would take what we give it for something a person typed.
     if (CLAUDE.test(words[0] ?? "")) for (const p of words.flatMap(typedCommands)) found.add(p);
     words.forEach((w, i) => {
