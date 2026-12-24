@@ -3,6 +3,7 @@
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
 import { type DoctorDeps, doctor } from "./doctor/doctor.js";
 import { stats } from "./doctor/stats.js";
+import { installGuard, uninstallGuard } from "./guard/install.js";
 import { Fail, type Io, Usage } from "./io.js";
 import { merge } from "./merge/merge.js";
 import { invite, join_, relayDev, roomCreate, sayAs } from "./rooms.js";
@@ -48,6 +49,11 @@ const HELP = `crewlatch: several people's Claude Code agents in one repository
       are conflicts to resolve.
   crewlatch merge <task> --abort
       Give up on it: undo the rebase, and let the next one merge.
+  crewlatch guard install
+      Add git hooks that keep commits off files someone else's agent is working
+      on, and the integration and default branches for \`crewlatch merge\`.
+  crewlatch guard uninstall
+      Take them away again. Only for a person, outside Claude Code.
   crewlatch pause, crewlatch resume
       Stop new claims, or allow them again. Admins only.
   crewlatch doctor [--probe] [--list-hook | --no-list-hook]
@@ -175,6 +181,13 @@ const dispatch = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<numb
       wait: number(v.wait, "wait", 240) ?? 5,
       testLimit: number(v["test-limit"], "test-limit", 240) ?? 15,
     });
+  }
+  if (a === "guard") {
+    const [sub, ...rest] = parse(argv.slice(1), {}).positionals;
+    none(rest);
+    if (sub === "install") return installGuard(io);
+    if (sub === "uninstall") return uninstallGuard(io);
+    throw new Usage("say what to do: crewlatch guard install, or crewlatch guard uninstall");
   }
   if (a === "pause" || a === "resume") {
     none(parse(argv.slice(1), {}).positionals);

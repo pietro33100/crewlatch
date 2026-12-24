@@ -53,11 +53,14 @@ export const buildPlugin = async (outdir = join(PLUGIN, "dist")): Promise<void> 
         waiter: join(PLUGIN, "src", "waiter.ts"),
       },
     }),
-    // Old syntax on purpose: this one has to run on an old Node to say it's too old.
+    // Old syntax on purpose: these have to run on an old Node to say it's too old.
     build({
       ...common,
       target: "node18",
-      entryPoints: { "session-start": join(PLUGIN, "src", "session-start.ts") },
+      entryPoints: {
+        "session-start": join(PLUGIN, "src", "session-start.ts"),
+        guard: join(PLUGIN, "src", "guard.ts"),
+      },
     }),
   ]);
   mkdirSync(outdir, { recursive: true });

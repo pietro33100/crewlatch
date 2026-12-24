@@ -141,12 +141,12 @@ export const credentialsPath = (commonDir: string): string =>
   join(commonDir, "crewlatch", "credentials.json");
 
 /** Writes a file that only this user can read, replacing any old one in one step. */
-export const writePrivate = (path: string, text: string): void => {
+export const writePrivate = (path: string, text: string | Uint8Array, mode = 0o600): void => {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   chmodSync(dirname(path), 0o700); // it may have existed with a wider mode
   const tmp = `${path}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`;
   try {
-    writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
+    writeFileSync(tmp, text, { mode, flag: "wx" });
     renameSync(tmp, path);
   } catch (e) {
     rmSync(tmp, { force: true });

@@ -75,7 +75,9 @@ export class Landing extends Bench {
     l.write(l.repo, { "tasks.yaml": plan(tasks), ...o.files });
     l.commit(l.repo, "the plan");
     l.git("push", "-q", "origin", "main", INTEGRATION);
-    if ((await l.run(["tasks", "import", "--approve"])) !== 0) throw new Error(l.out);
+    if (tasks.length > 0 && (await l.run(["tasks", "import", "--approve"])) !== 0) {
+      throw new Error(l.out);
+    }
     l.ada = await l.person(l.repo);
     return l;
   }
