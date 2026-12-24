@@ -80,6 +80,24 @@ describe("commands for everyone's merges (A10)", () => {
     expect(l.task("api").note).toBe("it changes what only a person can approve");
   }, 30_000);
 
+  it("are the newest ones, also for a branch from before they were published", async () => {
+    l = await Landing.start([{ id: "api" }]);
+    const before = l.tip;
+    const plan = readFileSync(join(l.repo, "tasks.yaml"), "utf8");
+    l.write(l.repo, { "tasks.yaml": plan.replaceAll('"true"', '"touch ../newest"') });
+    l.commit(l.repo, "a stricter plan");
+    l.git("push", "-q", "origin", INTEGRATION);
+    expect(await l.run(["tasks", "import", "--approve"]), l.out).toBe(0);
+    await l.ada.ok("claim_task", { id: "api" });
+    l.git("switch", "-q", "-c", "task/api", before);
+    l.write(l.repo, { "a.ts": "a\n" });
+    l.commit(l.repo, "work on api");
+    const r = await l.merge(l.ada, "api");
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("Running done_when: touch ../newest\n");
+    expect(existsSync(join(l.dir, "newest"))).toBe(true);
+  }, 30_000);
+
   it("don't come from a branch that only the room names", async () => {
     l = await Landing.start([{ id: "api" }]);
     const bo = await l.join("Bo");
