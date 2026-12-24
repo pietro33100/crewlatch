@@ -128,7 +128,7 @@ export const LINES = {
   missing:
     "[crewlatch] the Crewlatch server can't be found, so edits may not be lease-checked. Ask your user to look at plugin:crewlatch:crewlatch in /mcp, then to run: crewlatch doctor",
   lost: "[crewlatch] Claude Code no longer calls the Crewlatch server, so edits aren't lease-checked. Ask your user to reconnect plugin:crewlatch:crewlatch in /mcp.",
-  deaf: "[crewlatch] hooks aren't reaching the Crewlatch server, so edits aren't lease-checked. Ask your user to run: crewlatch doctor",
+  deaf: "[crewlatch] hooks aren't reaching the Crewlatch server, so edits aren't lease-checked. Ask your user to reconnect plugin:crewlatch:crewlatch in /mcp, and if that doesn't help, to run: crewlatch doctor",
 } as const;
 
 /** The server may still be starting when the first turn ends. */

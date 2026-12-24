@@ -65,10 +65,13 @@ const inRoom = async (w: World, n: number): Promise<void> => {
   if (!(await until(there, 20_000))) throw new Error("our agent never reached the room");
 };
 const texts = (b: Body | undefined): string => JSON.stringify(b?.messages ?? []);
-/** Claude has been told. If the kill met a hook call, Claude Code started another server for it. */
+/**
+ * Claude has been told. If the kill met a hook call, Claude Code started another
+ * server for it, which is deaf if it was so slow to start that the call was cancelled.
+ */
 const saysSo = (w: World): boolean => {
   const all = texts(w.stub.requests.at(-1));
-  return all.includes(LINES.dead) || all.includes(LINES.lost);
+  return [LINES.dead, LINES.lost, LINES.deaf].some((l) => all.includes(l));
 };
 const count = (s: string, part: string): number => s.split(part).length - 1;
 

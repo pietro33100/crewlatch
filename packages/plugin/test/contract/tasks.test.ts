@@ -122,7 +122,8 @@ const worker = (
       return bash(said[1] ?? "");
     },
     async (b) => {
-      if (w.state().tasks[id]?.status !== "merged") {
+      // We hear of it on a connection of our own, which may be a moment behind the merge's.
+      if (!(await until(() => w.state().tasks[id]?.status === "merged", 10_000))) {
         throw new Error(`${id} wasn't merged: ${news(b).slice(0, 2_000)}`);
       }
       await o.beforeEnd?.();
