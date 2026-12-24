@@ -110,7 +110,11 @@ export class Landing extends Bench {
     return {
       repo,
       agent: { id, name },
-      ok: (type, payload) => relay.ok(conn, type, payload),
+      ok: async (type, payload) => {
+        const r = await relay.ok(conn, type, payload);
+        this.hub.enqueue(async () => {}); // so that everyone hears of it
+        return r;
+      },
       leave: async () => {
         conn.closed = { code: 1000, reason: "" };
         await relay.engine.onClose(conn, 1000);

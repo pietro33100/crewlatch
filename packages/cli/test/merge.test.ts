@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // `crewlatch merge` (spec §9, §11): the real relay engine, real git, a bare
 // origin. After every test: no push was forced, and origin only moved forwards.
-import { existsSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { writeWho } from "../../local/src/who.js";
 import { git } from "./support/bench.js";
 import { INTEGRATION, Landing } from "./support/landing.js";
@@ -58,16 +58,21 @@ describe("a clean merge", () => {
   });
 
   it("lands several commits, tells who leases a changed file, and can be done from a session", async () => {
-    l = await Landing.start([{ id: "api" }]);
+    l = await Landing.start([{ id: "api" }], { files: { "base.ts": "base\n" } });
     const bo = await l.join("Bo");
     await l.work(l.ada, "api", { "src/a.ts": "one\n" });
     l.write(l.repo, { "src/a.ts": "two\n", "src/b.ts": "b\n" });
     l.commit(l.repo, "more on api");
+    git(l.repo, "mv", "base.ts", "src/moved.ts");
+    l.commit(l.repo, "move the base");
     await bo.ok("lease_acquire", { patterns: ["src/b.ts"], mode: "exclusive" });
     l.env.CLAUDE_CODE_SESSION_ID = "s-1";
     writeWho(join(l.repo, ".git"), "s-1", l.ada.agent.id, Date.now());
     expect(await l.merge(l.ada, "api")).toMatchObject({ code: 0 });
-    expect(l.landed).toEqual(["the plan", "work on api", "more on api"]);
+    expect(l.landed).toEqual(["the plan", "work on api", "more on api", "move the base"]);
+    // Whoever works on a moved file knows it by its old name.
+    const merged = JSON.stringify(l.hub.relay.store.dump()).replaceAll("\\", "");
+    expect(merged).toContain('"files":["base.ts","src/a.ts","src/b.ts","src/moved.ts"]');
     expect(messages()).toMatchObject([{ type: "rebase_needed", to: `agent:${bo.agent.name}` }]);
   });
 
@@ -113,6 +118,46 @@ describe("waiting and stopping", () => {
     expect(l.task("api")).toMatchObject({ status: "claimed", note: "the merge was stopped" });
   });
 
+  it("keeps the slot for as long as its checks run", async () => {
+    const wait = "touch ../started; while ! test -f ../go; do sleep 0.05; done";
+    l = await Landing.start([{ id: "api", done_when: wait }]);
+    await l.work(l.ada, "api", { "a.ts": "a\n" });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const m = l.merging(l.ada, "api");
+      await until(() => existsSync(join(l.dir, "started")), "the check has started");
+      // 16 minutes, and the slot lasts 10.
+      for (let i = 0; i < 4; i++) {
+        await l.pass(4);
+        expect(l.state.slot.holder).toBe("api");
+        vi.advanceTimersByTime(60_000);
+        await l.hub.settle();
+      }
+      writeFileSync(join(l.dir, "go"), "");
+      expect(await m.done, m.r.out).toMatchObject({ code: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("looks at the checkout again once it has the slot", async () => {
+    l = await Landing.start([{ id: "api" }, { id: "page" }]);
+    const bo = await l.join("Bo");
+    await l.work(bo, "page", { "b.ts": "b\n" });
+    await bo.ok("task_update", { id: "page", action: "submit" });
+    await l.work(l.ada, "api", { "a.ts": "a\n" });
+    const m = l.merging(l.ada, "api");
+    await until(() => l.state.slot.queue.includes("api"), "api is queued");
+    l.write(l.repo, { "meanwhile.ts": "x\n" });
+    await bo.ok("slot_bounce", { task_id: "page", reason: "other", note: "not yet" });
+    expect(await m.done).toMatchObject({ code: 1 });
+    expect(m.r.out).toContain("  meanwhile.ts\ncrewlatch: the files above aren't committed");
+    expect(l.state.slot.holder).toBeNull();
+    expect(l.pushes).toBe(0);
+    rmSync(join(l.repo, "meanwhile.ts"));
+    expect(await l.merge(l.ada, "api")).toMatchObject({ code: 0 });
+  });
+
   it("stops when the task is taken away", async () => {
     l = await Landing.start([{ id: "api" }, { id: "page" }]);
     const bo = await l.join("Bo");
@@ -156,6 +201,8 @@ describe("what it refuses", () => {
     await says("api", "isn't open. Resume it, then merge");
     expect(l.task("api").status).toBe("claimed");
     expect(l.pushes).toBe(0);
+    // Each was refused before it got in anyone's way.
+    expect(JSON.stringify(l.hub.relay.store.dump())).not.toContain("task_queued");
     expect(await l.run(["merge"])).toBe(64);
   });
 });

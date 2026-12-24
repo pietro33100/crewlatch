@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nudgeLine, rebaseLine } from "../src/render.js";
 import { callTool, PEER_LABEL } from "../src/tools.js";
 import { task } from "./support/relay-imports.js";
@@ -326,7 +326,8 @@ describe("going on to the next task", () => {
 
 describe("someone else's merge", () => {
   it("is news if it changed what my branch changes, and I don't lease that", async () => {
-    await seed(task("mine", { touches: ["leased.ts"] }), task("theirs"), task("small"));
+    const mine = task("mine", { touches: ["leased.ts"] });
+    await seed(mine, ...["theirs", "small", "away", "second"].map((id) => task(id)));
     await cmd(a, "claim_task", { id: "mine" });
     git(w.root, "fetch", "-q");
     git(w.root, "switch", "-q", "-c", "task/mine", "origin/hack/main");
@@ -347,6 +348,14 @@ describe("someone else's merge", () => {
       return contextOf(await a.hook("prompt", { text: `go on, ${nth}` })) ?? "";
     };
     await news();
+    // As it is after a fetch: what is new there isn't a change of my branch's.
+    git(w.root, "switch", "-q", "--detach", "origin/hack/main");
+    writeFileSync(join(w.root, "elsewhere.ts"), "x");
+    git(w.root, "add", "-A");
+    git(w.root, "commit", "-q", "-m", "small");
+    git(w.root, "push", "-q", "origin", "HEAD:hack/main");
+    git(w.root, "fetch", "-q");
+    git(w.root, "switch", "-q", "task/mine");
     await landWith(b, "small", ["elsewhere.ts"]);
     expect(await news()).not.toContain("was merged");
     await landWith(b, "theirs", ["both.ts", "leased.ts", "elsewhere.ts"]);
@@ -355,6 +364,15 @@ describe("someone else's merge", () => {
       "[crewlatch] theirs was merged, and it changed a file that task/mine changes too: both.ts. Commit, then: git fetch origin hack/main && git rebase origin/hack/main",
     );
     expect(await news()).not.toContain("was merged"); // once
+    await landWith(a, "second", ["both.ts"]); // my own, which I know about
+    expect(await news()).not.toContain("was merged");
+    // One that I missed because the connection was down.
+    w.hub.sockets[0]?.cut(); // the first to connect was a
+    expect(a.agent.online).toBe(false);
+    await landWith(b, "away", ["both.ts"]);
+    await vi.waitFor(() => expect(a.agent.online).toBe(true), 5_000);
+    await w.hub.settle();
+    expect(await news()).toContain("away was merged, and it changed a file that task/mine");
   });
 
   it("is told in one short line, however long the names are", () => {

@@ -242,7 +242,8 @@ export const uninstallGuard = async (io: Io): Promise<number> => {
   return 0;
 };
 
-export type GuardState = "none" | "not run" | "old" | "ok";
+/** "unknown": git is too old to be asked (`git hook run` seems to have come with 2.36). */
+export type GuardState = "none" | "not run" | "unknown" | "old" | "ok";
 /** Asks git itself to run each hook, and the guard to say that it's there. */
 export const guardState = (io: Io, repo: RepoRoot): GuardState => {
   if (guardInfo(repo.commonDir) === null) return "none";
@@ -254,10 +255,11 @@ export const guardState = (io: Io, repo: RepoRoot): GuardState => {
     const r = spawnSync("git", ["hook", "run", h, "--", "origin", "origin"], {
       cwd: repo.root,
       encoding: "utf8",
-      env: { ...io.env, [PING]: "1" },
+      env: { ...io.env, LC_ALL: "C", [PING]: "1" },
       timeout: 20_000,
       windowsHide: true,
     });
+    if (/'hook' is not a git command/.test(r.stderr ?? "")) return "unknown";
     if (!`${r.stdout}${r.stderr}`.includes(PONG)) return "not run";
   }
   return guardIsCurrent(repo, bundleOf(io)) === true ? "ok" : "old";

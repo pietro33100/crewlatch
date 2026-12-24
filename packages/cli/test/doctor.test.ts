@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Doctor's judgement and its loudness. The probe itself is tested against the
 // real Claude Code by the contract tests; here it is scripted.
+import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -249,6 +250,26 @@ describe("the other checks", () => {
     writeFileSync(join(b.repo, ".git", "hooks", "pre-push"), "#!/bin/sh\n", { mode: 0o755 });
     expect(await doctor()).toBe(1);
     expect(lineOf("git doesn't run it")).toMatch(/^ {2}FAIL/);
+  });
+
+  // A stand-in for a git from before `git hook run`. A script can't be `git` on Windows.
+  it.skipIf(process.platform === "win32")("can't tell with an older git", async () => {
+    compat();
+    mkdirSync(join(b.plugin, "dist"));
+    const code = `console.log("${PONG}"); process.exit(3);`;
+    writeFileSync(join(b.plugin, "dist", "guard.js"), code);
+    await b.run(["guard", "install"]);
+    const old = join(b.dir, "old");
+    mkdirSync(old);
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    writeFileSync(
+      join(old, "git"),
+      `#!/bin/sh\nif [ "$1" = hook ]; then echo "git: 'hook' is not a git command. See 'git --help'." >&2; exit 1; fi\nexec "${real}" "$@"\n`,
+      { mode: 0o755 },
+    );
+    b.env.PATH = `${old}:${b.env.PATH ?? process.env.PATH}`;
+    expect(await doctor()).toBe(2);
+    expect(lineOf("runs the git guard")).toMatch(/^ {2}\? /);
   });
 
   it("fails when the relay is gone or has turned this machine away", async () => {

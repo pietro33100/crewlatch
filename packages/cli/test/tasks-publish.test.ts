@@ -5,6 +5,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadRepo } from "../../local/src/repo.js";
+import { publish as publishFiles } from "../src/tasks/publish.js";
 import { Bench, git } from "./support/bench.js";
 
 let b: Bench;
@@ -73,6 +75,11 @@ describe("tasks publish", () => {
     await publish();
     expect(b.out).toContain("only a person");
     writeFileSync(file(), plan());
+    // What does the publishing refuses by itself too, whoever calls it.
+    const at = loadRepo(b.repo);
+    if (at.kind !== "ready") throw new Error("the repo isn't joined");
+    await expect(publishFiles(b.io(), at, { replace: false })).rejects.toThrow("only a person");
+    expect(here()).toEqual(before);
     // The same call, from a person's own terminal. An IDE's has CLAUDECODE.
     b.env = { ...b.env, CLAUDE_CODE_SESSION_ID: undefined, CLAUDECODE: "1" };
     expect(await publish(), b.out).toBe(0);

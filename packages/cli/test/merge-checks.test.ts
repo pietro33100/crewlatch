@@ -4,6 +4,8 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { findRepo, type RepoRoot } from "../../local/src/repo.js";
+import { MergeGit } from "../src/merge/git.js";
 import { git } from "./support/bench.js";
 import { INTEGRATION, Landing } from "./support/landing.js";
 
@@ -123,6 +125,18 @@ describe("a push that is rejected", () => {
     expect(readFileSync(join(l.dir, "runs"), "utf8")).toBe("run\nrun\n");
     expect(l.pushes).toBe(2);
     expect(l.task("api").merged_sha).toBe(l.tip);
+  });
+
+  it("isn't tried with a commit that would take something back", async () => {
+    l = await Landing.start([{ id: "api" }]);
+    const old = l.tip;
+    git(l.repo, "commit", "-q", "--allow-empty", "-m", "newer");
+    git(l.repo, "push", "-q", "origin", INTEGRATION);
+    const g = new MergeGit(findRepo(l.repo) as RepoRoot, INTEGRATION, "task/api");
+    const before = l.pushes;
+    expect(await g.push(l.tip, old, "token")).toBe(false);
+    expect(await g.push(l.tip, `--force`, "token")).toBe(false);
+    expect(l.pushes).toBe(before);
   });
 
   it("bounces when the server refuses, with what it said", async () => {

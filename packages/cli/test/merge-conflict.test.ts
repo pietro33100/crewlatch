@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // `crewlatch merge` when the rebase stops: the real relay engine, real git, a bare
 // origin. After every test: no push was forced, and origin only moved forwards.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { git } from "./support/bench.js";
@@ -95,6 +95,39 @@ describe("a conflict", () => {
     const done = await l.merge(l.ada, "api");
     expect(done.code, done.out).toBe(0);
     expect(l.landed).toEqual(["the plan", "work on page", "work on other", "work on api"]);
+  });
+
+  it("gives the author the slot's whole time, however long the merge took to get there", async () => {
+    await conflict();
+    expect(await l.merge(l.ada, "api", { abort: true })).toMatchObject({ code: 0 });
+    const { clock } = l.hub.relay;
+    const out = (line: string): void => {
+      if (line.startsWith("Rebasing onto")) clock.advance(5 * 60_000);
+    };
+    const r = await l.merging(l.ada, "api", {}, { out }).done;
+    expect(r.code).toBe(4);
+    expect(l.state.slot).toMatchObject({ holder: "api", expires_at: clock.t + 10 * 60_000 });
+  });
+
+  it("doesn't put away what someone changes at the last moment", async () => {
+    l = await Landing.start([{ id: "api" }], { files: { "a.ts": "start\n" } });
+    await l.work(l.ada, "api", { "a.ts": "ada\n" });
+    git(l.repo, "config", "rebase.autoStash", "true");
+    const bo = await l.join("Bo");
+    l.write(bo.repo, { "b.ts": "b\n" });
+    l.commit(bo.repo, "outside the flow");
+    git(bo.repo, "push", "-q", "origin", INTEGRATION);
+    const said: string[] = [];
+    const out = (line: string): void => {
+      said.push(line);
+      if (line.startsWith("Rebasing onto")) l.write(l.repo, { "a.ts": "not committed\n" });
+    };
+    const r = await l.merging(l.ada, "api", {}, { out }).done;
+    expect(r.code).toBe(1);
+    expect(said.join("\n")).toContain("The rebase failed. git said:");
+    expect(readFileSync(join(l.repo, "a.ts"), "utf8")).toBe("not committed\n");
+    expect([branch(l.repo), l.state.slot.holder]).toEqual(["task/api", null]);
+    expect(l.landed.at(-1)).toBe("outside the flow");
   });
 
   it("leaves a rebase alone that isn't its own", async () => {

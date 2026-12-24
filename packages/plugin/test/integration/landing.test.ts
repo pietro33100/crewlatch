@@ -180,12 +180,15 @@ describe("two people's agents", () => {
     }
     expect([tip("hack/main"), tip("main")]).toEqual(before);
     must(app, "push", "-q", "origin", "task/api");
+    const ran = (): number =>
+      readFileSync(join(app, ".git", "own-hook"), "utf8").split("ran").length;
+    const once = ran();
 
     const merged = await crewlatch(app, "agent", "merge", "api");
     expect(merged.code, merged.out).toBe(0);
     expect(merged.out).toContain("Now ready to claim: page.");
     expect(tip("hack/main")).toBe(must(app, "rev-parse", "HEAD"));
-    expect(readFileSync(join(app, ".git", "own-hook"), "utf8")).toContain("ran");
+    expect(ran()).toBe(once + 1);
     // The token was for that one push: the way is closed again.
     must(app, "commit", "-q", "--allow-empty", "-m", "more");
     expect(git(app, "agent", "push", "origin", "HEAD:hack/main").code).not.toBe(0);

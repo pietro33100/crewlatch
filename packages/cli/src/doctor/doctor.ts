@@ -301,6 +301,10 @@ const GUARD: Readonly<Record<GuardState, Line>> = {
     status: "fail",
     text: "The git guard is installed, but git doesn't run it",
   },
+  unknown: {
+    status: "not_checked",
+    text: "Couldn't tell whether git runs the git guard: this git is too old to be asked",
+  },
   old: {
     status: "note",
     text: "The git guard is a copy from another version of the plugin",
@@ -338,7 +342,8 @@ const repoLines = async (io: Io, secrets: string[]): Promise<Line[]> => {
 
   const guard = guardState(io, repo);
   const fix = typed(io, "guard install");
-  lines.push(guard === "ok" ? GUARD.ok : { ...GUARD[guard], fix });
+  const fine = guard === "ok" || guard === "unknown";
+  lines.push(fine ? GUARD[guard] : { ...GUARD[guard], fix });
 
   const c = await asMember(io, creds, repo.root, async (m) => m.state);
   if (c.ok) {
