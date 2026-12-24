@@ -18,7 +18,7 @@ const COMMIT_WAIT_MS = 3_000;
 const PUSH_WAIT_MS = 8_000;
 const SHOWN = 10;
 
-/** With git's own variables: `git commit <path>` gives its hook another index (F69). */
+/** With git's own variables: `git commit <path>` gives its hook another index (F70). */
 const git = (io: Io, ...args: string[]): { code: number | null; out: string } => {
   const r = spawnSync("git", args, {
     cwd: io.cwd,
@@ -151,7 +151,7 @@ export const prePush = async (io: Io, refs: string): Promise<number> => {
     if (!closed.has(p.branch)) continue;
     const name = clean(p.branch, 100);
     if (NONE.test(p.sha)) return stop(`crewlatch: ${name} can't be deleted from here.`);
-    // git itself refuses any other push that isn't a fast-forward, before it asks us (F70).
+    // git itself refuses any other push that isn't a fast-forward, before it asks us (F71).
     if (!NONE.test(p.was) && git(io, "merge-base", "--is-ancestor", p.was, p.sha).code !== 0) {
       return stop(
         `crewlatch: this push would overwrite commits on ${name}. Nobody force-pushes that branch.`,

@@ -188,3 +188,20 @@ Each item's decision is recorded under its heading.
 - **`cmd` frames have an optional `as`**: a member's own connection may act for one of that member's agents. Spec §7 says that a token identifies a member and commands may name one of its agents, without saying how.
 - **The planner's command is `/crewlatch:plan`**, not `/room plan`, as with the other commands. It only drafts; importing is a second step that the person types.
 - **New runtime dependency:** `yaml` 2.9.1, in the CLI only.
+
+## A20. Landing work: what the spec leaves open (§5 merge slot, §8 tools, §9)
+- **Decision (2026-12-24): approved with the Phase 6 plan**, with two changes: `tasks publish` refuses to run for Claude, in code and in the Bash hook; and `main` doesn't move before the ultrareview's findings are fixed. Built in Phase 6 (ADR 0014).
+- **`crewlatch tasks publish` is how a plan reaches the integration branch.** The spec has no way once the guard is on. Putting a command there approves it (A10), so only a person can run it, in a terminal outside Claude Code. `/crewlatch:tasks publish` prints the command and runs nothing.
+- **People push past the guard with `git push --no-verify`.** Spec §9 blocks every push to the default branch without a token, people included. So this is how the integration branch gets to `main`, unless by a pull request.
+- **The token is for one push of one commit.** The relay gives it to the slot's holder once the checks have passed, and keeps only a hash, outside room state. Two relay commands are new: `slot_token` and `push_check`.
+- **The merge runs in the author's checkout**, and refuses if there is anything uncommitted.
+- **Whoever stops waiting leaves the queue** (after 5 minutes, or `--wait`).
+- **Overlap between branches is found locally.** Spec §9 has the relay tell everyone whose branch touches a merged file. The relay knows leases, not branches, so it tells the holders, and each local process looks at its own branches.
+- **An agent is recognised by `CLAUDE_CODE_SESSION_ID`.**
+- **Without the relay**, pre-commit warns and lets the commit through. Pre-push stops only pushes to the two protected branches.
+- **With husky the guard goes into the committed `.husky/` files**, and does nothing in clones without it.
+- **As built, beyond the plan's text:**
+  - `tasks publish` makes the integration branch on origin if it is missing, and combines your file with a teammate's newer one. It refuses if they conflict, unless you add `--replace`. It also prints the command that settles your uncommitted copies, because git won't switch branches over them.
+  - `guard uninstall` refuses inside a Claude Code session as well, not only in the Bash hook.
+  - The `guard` setting is about commits. Pushes to the protected branches are stopped for everyone, on every remote, and so is creating one of them.
+  - If the guard itself can't run (no Node, say), commits go through with a warning, and pushes to the protected branches don't.

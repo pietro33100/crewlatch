@@ -221,7 +221,7 @@ describe("two people's agents", () => {
     expect(all.out).toContain(`held.ts: held by ${bo.name} (Bo) until`);
     expect(all.out).not.toContain("mine.ts");
     expect(count()).toBe(n);
-    // `git commit <path>` leaves the other file out, and the hook is given that (F69).
+    // `git commit <path>` leaves the other file out, and the hook is given that (F70).
     expect(git(app, "agent", "commit", "-q", "-m", "mine", "--", "mine.ts")).toEqual({
       code: 0,
       out: "",

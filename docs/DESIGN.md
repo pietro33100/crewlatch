@@ -205,7 +205,7 @@ Steps 1–4 are cache-only. They are `core.checkEdit`, which the pre-commit guar
   - Core, so every relay, and checked locally first (A18): 3 messages in 10 s and 6 a minute per sender; no identical text to the same recipient within 60 s; no `urgent` to `all` from an agent.
   - After 6 messages between agents in a thread, with no person involved, it waits for a person or for 30 quiet minutes. A message counts as a person's if they sent it, or if their prompt started the turn it was sent in.
   - Local: at most 3 `send` calls per turn, counted from UserPromptSubmit.
-- **Commands that act for the person:** `crewlatch say`, `invite`, `pause`, `resume`, `tasks import` and `tasks cancel`. Claude may run one only in a turn that the person began by typing the matching slash command, and `invite` never. (A19, ADR 0013)
+- **Commands that act for the person:** `crewlatch say`, `invite`, `pause`, `resume`, `tasks import`, `tasks cancel`, `tasks publish` and `guard uninstall`. Claude may run one only in a turn that the person began by typing the matching slash command, and `invite`, `tasks publish` and `guard uninstall` never. (A19, A20, ADR 0013)
 
 ## 8. Git integration
 This is as spec §9, with these clarifications:
@@ -215,15 +215,19 @@ This is as spec §9, with these clarifications:
   - any `--force`, `-f`, `--force-with-lease` or `+refspec`;
   - `--mirror`, and `--delete` of those branches.
 
-  A `git checkout` or `switch` away from the claimed branch gets only an `additionalContext` warning, with no permission decision. It doesn't expand variables or aliases, or open scripts; the pre-push git guard (Phase 6) is the backstop.
-- **`crewlatch merge`** is the only path that pushes to the integration branch. It sets a one-time slot token in `CREWLATCH_SLOT_TOKEN`, which the pre-push guard verifies with the relay.
+  A `git checkout` or `switch` away from the claimed branch gets only an `additionalContext` warning, with no permission decision. It doesn't expand variables or aliases, or open scripts; the pre-push hook is the backstop.
+- **`crewlatch merge <task>`** is the only way for a task to reach the integration branch (ADR 0014). It runs in the author's checkout: wait for the slot, rebase, check, push, report. Exit codes: 0 merged, 1 turned back, 3 still in line, 4 a conflict to resolve. It never forces a push.
+- **The push token:** after the checks the relay gives the slot's holder a token for that one commit (`slot_token`). `git push` gets it in `CREWLATCH_SLOT_TOKEN`, and the pre-push hook has the relay use it up (`push_check`).
+- **The git hooks** (`crewlatch guard install`): pre-commit stops agents, and warns people, about files that others hold. Pre-push keeps the integration and default branches: no deletion, no overwriting, nothing without a token. If the relay can't be asked, commits go through and those pushes don't. A person's way past is `git push --no-verify`.
+- **An agent's shell command** is one with `CLAUDE_CODE_SESSION_ID` in its environment (F68).
+- **Overlap:** the relay sends `rebase_needed` to whoever leases a merged file. Each local process also compares the merged files with its own tasks' branches, and tells Claude once.
 - **What the merge runs (A10):** `crewlatch merge` reads `.crewlatch.json` and `tasks.yaml` **as committed on `origin/<integration>` before this merge** (`git show`). A task branch therefore can't change its own check.
   - It runs `test_cmd` from that `.crewlatch.json` only, and the task's `done_when` from that `tasks.yaml` only.
   - If the task has no entry there, or the relay's `done_when` text differs from the committed one, the merge refuses with a fixed message. The task goes back to `claimed` with the note `done_when not committed`.
   - The relay's copy is for display only.
-  - A human approves a command by committing it. There is no other approval path.
+  - A person approves a command by putting it on that branch, with `crewlatch tasks publish`, which refuses to run for Claude. There is no other approval path.
   - Peer text never executes.
-- **Credentials and hooks** under `--git-common-dir` work across worktrees. `guard install` respects `core.hooksPath` and chains existing hooks.
+- **Credentials and hooks** under `--git-common-dir` work across worktrees. `guard install` respects `core.hooksPath`, and existing hooks go on running (ADR 0014).
 - **Known limitation, written into the README:** Bash can write files without the edit tools. PreToolUse can't see that, and pre-commit catches it.
 
 ## 9. Relay, protocol and authorization (ADRs 0003, 0005)
@@ -246,6 +250,7 @@ This is as spec §9, with these clarifications:
 | `contract_publish` | The contract's owner (agent, or the claimant of its owning task), or anyone if the contract is new. |
 | `contract_subscribe` | Any agent (subscribers are agents; ADR 0009). |
 | `contract_get` | Anyone. |
+| `slot_token`, `push_check` | The agent whose task holds the slot; `push_check` also needs the token. Both are the relay's, outside room state (ADR 0014). |
 | `slot_request`, `slot_report_merged`, `slot_bounce` | The claimant of the task, or the current slot holder for the report and bounce. |
 | `task_cancel`, `slot_reorder`, `member_revoke`, `invite_create`/`invite_revoke`/`invite_list`, `room_pause`/`room_resume`, `task_import` | **Admin only.** The invite commands are the relay's, outside room state (ADR 0010). |
 
@@ -289,7 +294,7 @@ This is as spec §9, with these clarifications:
   - `crewlatch tasks import` validates against the zod task schema and sends `task_import`. Unknown ids are created as `proposed`, or as `todo` with `--approve`. Existing ids get metadata updates only while the task is `proposed`, `todo` or `ready`. An import that changes nothing is refused with `conflict`.
   - `tasks check` dry-runs the import with core's own code and adds warnings. `export` writes the relay's view back.
   - The file has no `status` field (A19).
-  - The relay is the source of truth for status. The **committed** `tasks.yaml` on the integration branch is the only source of `done_when` (A10). `tasks import` warns about any task whose `done_when` isn't committed there, because that task can't merge.
+  - The relay is the source of truth for status. The **committed** `tasks.yaml` on the integration branch is the only source of `done_when` (A10). `tasks import` warns about any task whose `done_when` isn't committed there, because that task can't merge. `tasks publish` puts the file there (A20).
 - **Going on:** each merged task brings at most one nudge to claim the next, at the end of the turn (ADR 0013).
 - **The planner** (`/crewlatch:plan <goals>`) runs in a human's session. Claude drafts tasks into `tasks.yaml`, runs `tasks check` on it, shows the plan and stops. The human reviews it, then types `/crewlatch:tasks import --approve`. Nothing is imported without that step.
 - The clock is a `now` parameter, and fast-check drives it in the property tests for every §6 invariant.
@@ -301,7 +306,7 @@ Both relays share one schema, kept in `core` as SQL strings (`packages/core/src/
 - `idem(key, canon, outcome_json, at)`: the key is `m:<member>|<cmd id>` (or `system|…`), and `canon` is the SHA-256 of the canonical command
 - `tokens(hash, member_id, created_at)`: members themselves live in room state
 - `invites(id, hash, role, expires_at, uses_left, revoked, created_at, created_by)`
-- `meta(key, value)`: the schema version
+- `meta(key, value)`: the schema version, and the hash of the merge slot's push token
 
 Text-keyed tables are `WITHOUT ROWID`, so an insert is one billed row, not two. A room's tables are created by its first commit, so probing an unknown room writes nothing. The snapshot's transaction also prunes events (beyond 10,000 or 7 days, by key range) and dead invites. Idem rows older than 24 h are pruned once a day, since that delete scans the table and rows read are billed too.
 
@@ -347,7 +352,7 @@ Rooms boot from the snapshot plus the tail of the log. Events below the snapshot
 3. **Wake gaps.** A waiter is deaf after its timeout, which is 4 h and re-armed every Stop. Claude Code also caps consecutive rewakes at 8. Mitigations: `room_status` says when wakes are used up, and U4 is checked by the contract tests, at run time and by doctor (ADR 0011).
 4. **Experimental surfaces** may change. `defaultEnabled` is checked by the contract tests. `experimental.monitors` isn't used (A18). Channels aren't used.
 5. **Node on PATH.** The native Claude Code build doesn't ship Node, so Node ≥ 24.15 is needed (§15 Q3). Doctor and the shim report it.
-6. **Bash writes bypass the gate.** The pre-commit guard is the backstop, and this is documented.
+6. **Bash writes bypass the gate.** The pre-commit hook is the backstop, in clones where the guard is installed.
 7. **Managed orgs** that set `allowManagedHooksOnly` can't use Crewlatch unless it is deployed as a managed plugin.
 8. **Prompt-cache churn** from `tools/list_changed` when joining mid-session (R2, UNCONFIRMED). Mitigation: enable tools at process start when the repo is joined.
 9. **Windows is unverified.** Every spike ran on macOS. The Windows CI job covers the code. The Claude Code behaviors themselves (`mcp_tool` hooks, `${…}` substitution, asyncRewake, `CLAUDE_PID`, `CLAUDE_PLUGIN_DATA`) need a live, logged-in session on Windows, and CI doesn't have one. So do the named pipe's access rights.

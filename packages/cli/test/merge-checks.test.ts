@@ -64,6 +64,7 @@ describe("a check that fails", () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain("Running test_cmd: true\n");
     expect(r.out).toContain("done_when failed");
+    expect(r.out).not.toContain("  |"); // it printed nothing, so there is nothing to quote
     expect(existsSync(join(l.repo, "ran-mine"))).toBe(false);
     expect(l.pushes).toBe(0);
   });

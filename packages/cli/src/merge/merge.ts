@@ -675,7 +675,8 @@ class Merge {
         : r.code === null
           ? "couldn't be run"
           : `failed with exit code ${r.code}`;
-    const tail = r.tail.trimEnd().split("\n").slice(-40);
+    const said = r.tail.trimEnd();
+    const tail = said === "" ? [] : said.split("\n").slice(-40);
     return this.bounce(
       "tests",
       `${k.name} ${how}`,

@@ -1,0 +1,73 @@
+# ADR 0014: Landing work, and the git guard
+
+- Status: Accepted with the Phase 6 plan on 2026-12-24 (amendment A20).
+- Date: 2026-12-24. Tested on git 2.50.1 and Claude Code 2.1.358, macOS.
+
+## Context
+The slot has been in core since Phase 1: a queue, one holder, an expiry, bounce and report. Nothing used it. Work landed only in tests, so in real use dependent tasks never became ready. The only thing in the way of a stray push was a hook that reads Claude's command line, which can't see scripts, aliases or people.
+
+Questions to settle:
+- where a merge runs, and what it may run;
+- how git can tell the merge's push from any other;
+- what git's hooks do, to whom, and in repos that have hooks already;
+- how `tasks.yaml` gets onto a branch that nobody may push to.
+
+## Decision
+
+**`crewlatch merge <task>`** (`cli/src/merge/`) runs in the author's own checkout, where the dependencies are installed and conflicts can be resolved. It needs `task/<id>` checked out and nothing uncommitted or untracked, or the checks would test something else than what lands. It is a separate process and acts for the agent that claimed the task (`as`, ADR 0013), so that agent's session has to be open.
+1. Fetch, and read the commands. Submit the task if it wasn't, and wait for the slot: 5 minutes, or `--wait`. Whoever stops waiting leaves the queue, so that the slot never goes to someone who isn't there.
+2. Fetch again, read the commands again, rebase.
+3. Run `test_cmd`, then `done_when`, for at most 15 minutes each (`--test-limit`).
+4. Get a token for this one commit and push `<sha>:refs/heads/<integration>`. There is no `+` and no force option anywhere in the code.
+5. Report the commit and its files.
+
+- **It says how it ended with its exit code:** 0 merged, 1 turned back, 3 still in line, 4 a conflict. A Bash command that outlives its timeout goes on in the background, and Claude then gets the code and the output (F69).
+- **The commands come only from what is committed on `origin/<integration>`** (A10). A task branch can't change its own check, and neither can a member through the relay. If the room's `done_when` isn't the committed one, the merge refuses.
+- **After a failed push it looks at the branch**, not at git's words, which don't tell why (F71). Our commit is there: it landed. The branch moved: start again from the rebase, up to 5 times. Neither: the server said no, and the task goes back to its author.
+- **A note in the git directory** (`crewlatch-merge.json`) holds what a later run needs: whose rebase is waiting, or which commit was being pushed. A merge that was killed after its push only reports it the next time.
+- **The room gets fixed notes** such as `done_when failed with exit code 1`, never output. That stays in `crewlatch-merge.log`, because it may have paths and secrets in it.
+
+**Conflicts.**
+- `pnpm-lock.yaml` and `package-lock.json` are written again from the merged `package.json`, with a fixed command that installs nothing and runs no scripts (F72). For the lockfiles of yarn, bun, cargo, poetry, uv, bundler, composer and go it only names a command to run.
+- For anything else it lists the files and whose tasks changed them, keeps the slot for one `slot_ttl_min`, and ends with 4. Running it again goes on. It first checks that nothing is unmerged, left out of the index or full of markers.
+- `--abort` undoes the rebase, gives the slot back and writes to the authors of the other changes.
+
+**The push token** (`relay-cloudflare/src/engine/`). `slot_token {task_id, sha}` is answered only to the agent whose task holds the slot. `push_check {token, branch, sha}` uses it up. It is good for one push, of that commit, to that branch, and dies with the slot.
+- The relay keeps a hash, in its `meta` table. It isn't in room state, which everyone in the room can read.
+- The merge hands it to its own `git push` as `CREWLATCH_SLOT_TOKEN`, and nothing else gets it.
+
+**The git guard** (`crewlatch guard install`).
+- **It is a copy**, in `<git-common-dir>/crewlatch/`: one bundle and a small script per hook. A plugin update or removal can't break git. A session that starts brings an older copy up to date, but never installs one.
+- The scripts use the Node that installed them, then the one on the PATH. If neither works, commits go through with a warning, and only pushes to the protected branches are stopped.
+- **Hooks that were there go on running**, after ours, with the same arguments and input:
+
+| Where git looks for hooks | What install does |
+|---|---|
+| Git's own folder | Our hook takes the name; the old one stays beside it as `pre-push.before-crewlatch` |
+| A folder in the repo, such as husky's | A marked block at the top of `.husky/pre-push`, which gets committed. It does nothing in clones without the guard. Husky writes its `_` folder again at every install, so nothing would last there |
+| A folder outside the repo | Nothing: other repos may use it. It prints the lines to add |
+
+- **Pre-commit** runs `checkEdit` on the staged files. In a merge commit it looks only at files that differ from both sides. Agents are stopped and people warned; `"guard": {"agents": …, "people": …}` in `.crewlatch.json` changes that. If the relay can't be asked, the commit goes through with a warning, as an edit does.
+- **Pre-push** keeps the integration and default branches, on every remote: no deletion, no overwriting, and nothing else without a token that the relay takes. If the relay can't be asked, those stay closed. Other branches aren't its business.
+- **`git push --no-verify` is a person's way past**, for taking the integration branch to `main`, for example. The hook says so to people, and not to an agent.
+
+**Who is an agent:** a command with `CLAUDE_CODE_SESSION_ID` in its environment, which Claude Code gives its shell commands, those typed with `!` included (F68). `CLAUDECODE` isn't used, because IDE terminals may have it. The local process writes down which agent a session is, under `<git-common-dir>/crewlatch/sessions/`, because a shell command doesn't know the plugin's data folder (F45).
+
+**`crewlatch tasks publish`** puts `tasks.yaml` and `.crewlatch.json` on the integration branch, as one commit on top of what is there. It is made beside the checkout, which stays as it is, and pushed as a fast-forward.
+- **This approves commands for everyone's machines (A10), so only a person can do it.** The command refuses inside a Claude Code session before it reads anything, with no option to override. The Bash hook refuses it too, even in a turn that began with `/crewlatch:tasks publish`, which only prints the command to run. It prints each new or changed command before it pushes.
+- If a teammate changed the file meanwhile, both changes are combined. If that can't be done, or gives a file that isn't valid, it refuses; `--replace` takes yours.
+- If origin has no integration branch yet, it is made from the local one.
+- It may push while a merge runs. That merge sees the branch move and starts again.
+
+**Overlapping branches.** The relay tells whoever leases a merged file (`rebase_needed`), but doesn't know what is on a branch. So each local process compares the merged files with its own tasks' branches (`local/src/overlap.ts`), and tells Claude once, in one line, with the rebase to run. Files that it leases are left out, because the relay has written about those.
+
+**No new dependency.**
+
+## Consequences
+- **The guard stops accidents, not intent.** `--no-verify` gets past it, and so does a script that reads your credentials file or clears `CLAUDE_CODE_SESSION_ID`. Branch protection on the git host is the real lock.
+- The guard is per clone and optional. Without it a merge works the same, and nothing checks other pushes but the Bash hook.
+- A rebased task branch no longer matches what was pushed for it, and force-pushing stays blocked. Whoever gives such a task up pushes it as `task/<id>-2` and says so in the note.
+- Claude can still edit files while its checks run. The skill says not to, and a commit or a branch switch in that time is noticed; an uncommitted edit isn't.
+- Everybody waits while one merge tests. That is what makes "tested on top of what is there" true, and the test limit is the longest anyone holds it up.
+- `rebase_needed` covers the first 1,000 files of a merge.
+- **Not confirmed:** the lockfile commands for classic Yarn, uv and Go, which are only printed, never run.

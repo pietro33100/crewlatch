@@ -10,7 +10,7 @@ Crewlatch lets Claude Code agents on different machines, run by different people
 - `docs/MASTER_PROMPT.md` (the v0.1 spec);
 - `docs/DESIGN.md` (how we build it);
 - `docs/adr/` (decisions);
-- `docs/AMENDMENTS.md` (spec changes: A1–A19, all approved);
+- `docs/AMENDMENTS.md` (spec changes: A1–A20, all approved);
 - `PROGRESS.md` (phase status, next steps, known issues).
 
 Read PROGRESS first in every session.
@@ -81,6 +81,7 @@ packages/relay-cloudflare/   Cloudflare relay (Phase 2; ADR 0010)
 packages/local/      the plugin's MCP server and command hooks (Phase 3; ADR 0011)
   src/front.ts       the MCP server on the main thread; link.ts puts the relay client in a worker
   src/hooks.ts       `_hook`: one handler per event; idempotent, never throws, never `allow`
+  src/overlap.ts     which merged files my task's branch changes too (A20)
   src/gate.ts        the edit gate, and what is said when an edit wasn't checked (A17)
   src/relevance.ts, mailbox.ts, peer.ts   which messages concern an agent, once each, how shown
   src/wake.ts        when an idle session is woken (ADR 0012)
@@ -90,21 +91,25 @@ packages/local/      the plugin's MCP server and command hooks (Phase 3; ADR 001
   src/agent.ts       identity, auto-leases, renewal; cache.ts = room state through core's reducer
   src/paths.ts       an edited file → its repo path, from its own nearest git root
   src/push-guard.ts  which `git push` commands to refuse
-  src/personal.ts    `crewlatch` commands only a person may start (say, invite, tasks import, …)
+  src/guard-files.ts the git guard's files in a repo: a copy of its bundle, kept up to date (ADR 0014)
+  src/git-run.ts     runs git with no prompts, no hooks and a time limit; who.ts = which agent a session is
+  src/personal.ts    `crewlatch` commands only a person may start (say, tasks import, …) or run (invite, tasks publish, …)
   src/shim.ts        the SessionStart shim and the Stop waiter; wait.ts = their socket
   src/main.ts        entry point; tells Claude Code's goodbye from a kill (F50)
   src/data.ts        files under CLAUDE_PLUGIN_DATA, one per fact
   src/client/        WebSocket client for protocol v1 (the CLI uses it too)
   test/support/      World (repo + relay engine + agents), McpClient
-packages/cli/        `crewlatch`: room create, invite, join, say, tasks, pause, resume, relay dev, doctor
-  src/tasks/         tasks.yaml: file.ts reads and writes it, check.ts is pure, commands.ts
+packages/cli/        `crewlatch`: room create, invite, join, say, tasks, merge, guard, pause, resume, relay dev, doctor
+  src/tasks/         tasks.yaml: file.ts reads and writes it, check.ts is pure, commands.ts, publish.ts (A20)
+  src/merge/         `crewlatch merge`: merge.ts = the flow, git.ts, commands.ts = what it runs (A10), lockfile.ts
+  src/guard/         install.ts, and hook.ts = what pre-commit and pre-push decide (ADR 0014)
   src/doctor/        the checks; behaviours.ts = U1 to U4; stats.ts = `--stats`
   src/probe/         runs the real `claude` in a sandbox against stub.ts, an API stand-in
 packages/plugin/     manifest, .mcp.json, hooks/, skill, commands, bin/crewlatch, compat.json
-  scripts/build.ts   bundles local, cli, waiter and session-start into dist/ (git-ignored)
+  scripts/build.ts   bundles local, cli, guard, waiter and session-start into dist/ (git-ignored)
   demo/              docs/demo.md's script; clean.ts = `--clean`
   test/integration/  the bundles as real processes, against wrangler dev
-  test/contract/     U1–U4, leases, slow gates, messages, tasks, crash, doctor, --clean in the real Claude Code
+  test/contract/     U1–U4, leases, slow gates, messages, tasks and their merges, crash, doctor, --clean in the real Claude Code
 spikes/              Phase 0 throwaway experiments (not product code)
 docs/                spec, design, ADRs, research
 ```
