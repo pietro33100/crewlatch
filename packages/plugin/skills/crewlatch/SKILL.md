@@ -39,9 +39,11 @@ If your user asked for something no task covers, do what they asked. Lease the f
 3. If its checks take more than a minute or two, run it in the background. Don't edit, commit or switch branches in that checkout until it has ended.
 4. Its exit code says what's next, and its last lines say how:
    - 0: merged.
-   - 1: it was turned back. Nothing was pushed and the task is still yours. Fix what it says, commit, and run it again.
+   - 1: it was turned back. Fix what it says, commit, and run it again. If it says that the task is on the integration branch already, only the room doesn't know yet: just run it again.
    - 3: others are still ahead. Do something else and run it again later.
    - 4: a conflict, and the merge slot waits for you for a few minutes. Resolve the files it lists so that both changes survive, `git add` them, don't commit, and run it again. If you can't tell what the other change needs, `crewlatch merge <task> --abort` undoes the rebase and asks its author.
+
+Leave `tasks.yaml` and `.crewlatch.json` alone on a task's branch: they hold the commands that everyone's merges run, so a merge refuses a branch that changes them. Your user publishes such a change.
 
 Never edit a lockfile by hand to resolve it: the merge writes it again, or tells you the command. Nothing else pushes to the integration branch or the default branch, and nobody force-pushes. If git refuses a commit or a push of yours, it says why; don't look for a way past it.
 

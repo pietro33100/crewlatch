@@ -205,3 +205,6 @@ Each item's decision is recorded under its heading.
   - `guard uninstall` refuses inside a Claude Code session as well, not only in the Bash hook.
   - The `guard` setting is about commits. Pushes to the protected branches are stopped for everyone, on every remote, and so is creating one of them.
   - If the guard itself can't run (no Node, say), commits go through with a warning, and pushes to the protected branches don't.
+  - **`tasks.yaml` and `.crewlatch.json` can't land with a task.** The review showed that a merge could otherwise approve commands without a person, which your first change rules out. If a task needs such a change, you publish it first.
+  - A merge refuses if the room and `.crewlatch.json` name different integration branches.
+  - `tasks publish` lets git and ssh ask you for a password.

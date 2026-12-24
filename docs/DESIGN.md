@@ -225,7 +225,7 @@ This is as spec §9, with these clarifications:
   - It runs `test_cmd` from that `.crewlatch.json` only, and the task's `done_when` from that `tasks.yaml` only.
   - If the task has no entry there, or the relay's `done_when` text differs from the committed one, the merge refuses with a fixed message. The task goes back to `claimed` with the note `done_when not committed`.
   - The relay's copy is for display only.
-  - A person approves a command by putting it on that branch, with `crewlatch tasks publish`, which refuses to run for Claude. There is no other approval path.
+  - A person approves a command by putting it on that branch, with `crewlatch tasks publish`, which refuses to run for Claude. There is no other approval path: a merge refuses a task that changes either file, and refuses if the room and `.crewlatch.json` disagree about the integration branch.
   - Peer text never executes.
 - **Credentials and hooks** under `--git-common-dir` work across worktrees. `guard install` respects `core.hooksPath`, and existing hooks go on running (ADR 0014).
 - **Known limitation, written into the README:** Bash can write files without the edit tools. PreToolUse can't see that, and pre-commit catches it.
@@ -250,7 +250,8 @@ This is as spec §9, with these clarifications:
 | `contract_publish` | The contract's owner (agent, or the claimant of its owning task), or anyone if the contract is new. |
 | `contract_subscribe` | Any agent (subscribers are agents; ADR 0009). |
 | `contract_get` | Anyone. |
-| `slot_token`, `push_check` | The agent whose task holds the slot; `push_check` also needs the token. Both are the relay's, outside room state (ADR 0014). |
+| `slot_token` | The agent whose task holds the slot. The relay's own command, outside room state (ADR 0014). |
+| `push_check` | The member that the token was given to, with the token, while its task holds the slot. Also the relay's own. |
 | `slot_request`, `slot_report_merged`, `slot_bounce` | The claimant of the task, or the current slot holder for the report and bounce. |
 | `task_cancel`, `slot_reorder`, `member_revoke`, `invite_create`/`invite_revoke`/`invite_list`, `room_pause`/`room_resume`, `task_import` | **Admin only.** The invite commands are the relay's, outside room state (ADR 0010). |
 
