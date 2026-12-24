@@ -100,6 +100,21 @@ describe("commands for everyone's merges (A10)", () => {
   });
 });
 
+describe("a branch whose own config names another", () => {
+  it("is no place to merge into", async () => {
+    l = await Landing.start([{ id: "api" }]);
+    const bo = await l.join("Bo");
+    l.write(bo.repo, { ".crewlatch.json": config(bo.repo, { integration_branch: "elsewhere" }) });
+    l.commit(bo.repo, "work goes elsewhere");
+    git(bo.repo, "push", "-q", "origin", `HEAD:${INTEGRATION}`);
+    await l.work(l.ada, "api", { "a.ts": "a\n" });
+    const r = await l.merge(l.ada, "api");
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("the .crewlatch.json on hack/main says that work goes to elsewhere");
+    expect(l.pushes).toBe(0);
+  });
+});
+
 describe("what lands", () => {
   it("is a straight history, also from a branch that merged the integration branch", async () => {
     l = await Landing.start([{ id: "api" }, { id: "page" }]);
