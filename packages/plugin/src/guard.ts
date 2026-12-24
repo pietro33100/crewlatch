@@ -21,7 +21,7 @@ const main = async (hook: string | undefined): Promise<number> => {
     return VERDICT.stop;
   }
   if (hook === "pre-commit") return preCommit(nodeIo());
-  if (hook === "pre-push") return prePush(nodeIo(), await refs());
+  if (hook === "pre-push") return prePush(nodeIo(), await refs(), process.argv[4]);
   return BROKE;
 };
 try {

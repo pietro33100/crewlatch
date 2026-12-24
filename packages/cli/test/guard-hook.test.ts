@@ -4,7 +4,8 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { VERDICT } from "../../local/src/guard-files.js";
+import { VERDICT, writeGuard } from "../../local/src/guard-files.js";
+import { findRepo, type RepoRoot } from "../../local/src/repo.js";
 import { writeWho } from "../../local/src/who.js";
 import { preCommit, prePush } from "../src/guard/hook.js";
 import type { Io } from "../src/io.js";
@@ -134,9 +135,9 @@ describe("a commit", () => {
 
 describe("a push", () => {
   const zero = "0".repeat(40);
-  const push = (as: "person" | "agent", refs: string, token?: string) => {
+  const push = (as: "person" | "agent", refs: string, token?: string, to?: string) => {
     l.env.CREWLATCH_SLOT_TOKEN = token;
-    return hook(l.ada, as, (io) => prePush(io, refs));
+    return hook(l.ada, as, (io) => prePush(io, refs, to));
   };
 
   it("to a protected branch is refused, whoever asks; any other goes ahead", async () => {
@@ -166,6 +167,13 @@ describe("a push", () => {
         [line("refs/heads/main", sha, "1".repeat(40)), "would overwrite commits on main"],
         [`(delete) ${zero} refs/heads/main ${old}\n`, "main can't be deleted"],
         [line("refs/heads/ok") + line("refs/heads/main"), "main is the default branch"],
+        // git gives what was typed as the source, whatever is in it.
+        [
+          `HEAD^{/an old one} ${other} refs/heads/${INTEGRATION} ${sha}\n`,
+          "would overwrite commits on hack/main",
+        ],
+        [`main@{1 day ago} ${sha} refs/heads/main ${old}\n`, "main is the default branch"],
+        [`HEAD^{/a\nb c} ${sha} refs/heads/main ${old}\n`, "main is the default branch"],
       ] as const) {
         const r = await push(as, refs);
         expect(r.code, refs).toBe(stop);
@@ -181,6 +189,36 @@ describe("a push", () => {
     expect(
       await push("agent", line(`refs/heads/${INTEGRATION}`, other, sha), "a".repeat(32)),
     ).toMatchObject({ code: stop });
+  });
+
+  it("that only moves a branch of this repo is let through, and nothing that looks like it", async () => {
+    l = await Landing.start([]);
+    const old = l.tip;
+    l.write(l.repo, { "a.ts": "x\n" });
+    const sha = l.commit(l.repo, "more");
+    const refs = `HEAD ${sha} refs/heads/${INTEGRATION} ${old}\n`;
+    for (const to of [".", l.repo, join(l.repo, ".git")]) {
+      expect(await push("agent", refs, undefined, to)).toEqual({ code: pass, out: "" });
+    }
+    const nested = "https://example.invalid/x.git"; // read as a path, it would be in this repo
+    for (const to of ["", nested, "elsewhere", l.origin, join(l.repo, "sub"), ".."]) {
+      expect(await push("agent", refs, undefined, to), to).toMatchObject({ code: stop });
+    }
+  });
+
+  it("is judged by what was installed on a branch that has no .crewlatch.json", async () => {
+    l = await Landing.start([]);
+    writeFileSync(join(l.plugin, "guard.js"), "");
+    const from = { bundle: join(l.plugin, "guard.js"), version: "1.0.0", node: process.execPath };
+    writeGuard(findRepo(l.repo) as RepoRoot, from, INTEGRATION);
+    const old = l.tip;
+    l.write(l.repo, { "a.ts": "x\n" });
+    const sha = l.commit(l.repo, "more");
+    git(l.repo, "switch", "-q", "--orphan", "bare");
+    rmSync(join(l.repo, ".crewlatch.json"), { force: true });
+    const r = await push("person", `HEAD ${sha} refs/heads/${INTEGRATION} ${old}\n`);
+    expect(r.code).toBe(stop);
+    expect(r.out).toContain("only through: crewlatch merge <task>");
   });
 
   it("goes through once with the token of the merge slot, for its commit only", async () => {

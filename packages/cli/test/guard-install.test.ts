@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -254,7 +255,78 @@ describe("the guard", () => {
     // Another tool puts its own hook in place of ours.
     put(join(hooks, "pre-commit"), own("pre-commit"));
     expect(await b.run(["guard", "install"])).toBe(1);
-    expect(b.out).toContain("both pre-commit and pre-commit.before-crewlatch");
+    expect(b.out).toContain("both pre-commit and before-crewlatch/pre-commit");
+  });
+
+  it("leaves hooks their own name and the files beside them", async () => {
+    const hooks = join(b.repo, ".git", "hooks");
+    // As husky 4 does it: which hook this is, from the name, with a file from beside it.
+    put(
+      join(hooks, "common.sh"),
+      'n=$(basename "$0")\nprintf \'{"by":"own","hook":"%s","args":%s,"input":""}\\n\' "$n" "$#" >> "$GUARD_LOG"\n[ "$n" != pre-commit ] || [ ! -f no-commits ]\n',
+    );
+    // In a language that isn't the shell, and with a byte that isn't UTF-8.
+    const latin = Buffer.from('#!/bin/sh\n# caf\xe9\n. "$(dirname "$0")/common.sh"\n', "latin1");
+    writeFileSync(join(hooks, "pre-commit"), latin, { mode: 0o755 });
+    const node = `#!/usr/bin/env node\nconst { basename } = require("node:path");\nrequire("node:fs").appendFileSync(process.env.GUARD_LOG, JSON.stringify({ by: "own", hook: basename(process.argv[1]), args: process.argv.length - 2, input: "" }) + "\\n");\n`;
+    put(join(hooks, "pre-push"), node);
+    expect(await b.run(["guard", "install"]), b.out).toBe(0);
+    expect(b.out).toContain("Your own pre-commit and pre-push still run, after it.");
+    expect(await b.run(["guard", "install"])).toBe(0);
+    expect(b.out).toContain("already installed");
+    const commit = () => run(b.repo, ["commit", "-q", "--allow-empty", "-m", "one"]);
+    expect(commit().code).toBe(0);
+    expect(calls().map((c) => [c.by, c.hook])).toEqual([
+      ["guard", "pre-commit"],
+      ["own", "pre-commit"],
+    ]);
+    writeFileSync(join(b.repo, "no-commits"), "");
+    expect(commit().code).not.toBe(0); // the hook's own no still counts
+    calls();
+    expect(run(b.repo, ["push", "-q", "origin", "HEAD:refs/heads/x"]).code).toBe(0);
+    expect(calls().map((c) => [c.by, c.hook])).toEqual([
+      ["guard", "pre-push"],
+      ["own", "pre-push"],
+    ]);
+    expect(await b.run(["guard", "uninstall"])).toBe(0);
+    expect(readFileSync(join(hooks, "pre-commit")).equals(latin)).toBe(true);
+    expect(readFileSync(join(hooks, "pre-push"), "utf8")).toBe(node);
+    expect(existsSync(join(hooks, "before-crewlatch"))).toBe(false);
+  });
+
+  it.runIf(posix)("doesn't start a hook that was switched off", async () => {
+    const hooks = join(b.repo, ".git", "hooks");
+    put(join(hooks, "pre-commit"), own("pre-commit"), 0o644);
+    expect(await b.run(["guard", "install"])).toBe(0);
+    expect(b.out).not.toContain("Your own");
+    run(b.repo, ["commit", "-q", "--allow-empty", "-m", "one"]);
+    expect(calls().map((c) => c.by)).toEqual(["guard"]);
+    expect(await b.run(["guard", "uninstall"])).toBe(0);
+    expect(statSync(join(hooks, "pre-commit")).mode & 0o777).toBe(0o644);
+  });
+
+  it.runIf(posix)("changes nothing in a shared folder that .git/hooks is a link to", async () => {
+    const shared = join(b.dir, "shared-hooks");
+    put(join(shared, "pre-commit"), own("pre-commit"));
+    const hooks = join(b.repo, ".git", "hooks");
+    rmSync(hooks, { recursive: true, force: true });
+    symlinkSync(shared, hooks);
+    expect(await b.run(["guard", "install"])).toBe(1);
+    expect(b.out).toContain("from a folder outside it (its .git/hooks is a link), so nothing");
+    expect(readdirSync(shared)).toEqual(["pre-commit"]);
+    expect(readFileSync(join(shared, "pre-commit"), "utf8")).toBe(own("pre-commit"));
+  });
+
+  it("isn't fooled by a push whose source has spaces in it, even when it is broken", async () => {
+    expect(await b.run(["guard", "install"])).toBe(0);
+    run(b.repo, ["commit", "-q", "--allow-empty", "-m", "an old one"]);
+    writeFileSync(join(b.repo, ".git", "crewlatch", "guard.mjs"), "nonsense(");
+    for (const from of ["HEAD^{/an old one}", "HEAD@{1 day ago}", "HEAD"]) {
+      const p = run(b.repo, ["push", "-q", "--force", "origin", `${from}:refs/heads/hack/main`]);
+      expect(p.code, from).not.toBe(0);
+      expect(p.out).toContain("nothing can be pushed to refs/heads/hack/main");
+    }
+    expect(git(join(b.dir, "origin.git"), "for-each-ref")).toBe("");
   });
 
   it("lets commits through when it is broken or gone, and keeps protected branches closed", async () => {

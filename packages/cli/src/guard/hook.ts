@@ -4,11 +4,12 @@
 // through when the relay can't be asked. Pre-push keeps the integration and
 // default branches for `crewlatch merge`; without an answer, those stay closed.
 import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
 import { checkEdit, type EditCheck, own, type RoomState } from "@crewlatch/core";
 import { defaultBranches } from "../../../local/src/git.js";
 import { guardInfo, VERDICT } from "../../../local/src/guard-files.js";
 import { clean, clockTime, safeName } from "../../../local/src/render.js";
-import { findRepo, loadRepo } from "../../../local/src/repo.js";
+import { findRepo, loadRepo, realTarget } from "../../../local/src/repo.js";
 import { readWho, sessionOf } from "../../../local/src/who.js";
 import type { Io } from "../io.js";
 import { asMember } from "../relay.js";
@@ -125,14 +126,21 @@ interface Ref {
 const NONE = /^0+$/;
 const parse = (refs: string): Ref[] =>
   refs.split("\n").flatMap((l) => {
-    const [, sha, ref, was] = l.trim().split(" ");
+    // From the end: what is pushed comes first, and may have spaces: HEAD^{/fix the api}.
+    const [sha, ref, was] = l.trim().split(" ").slice(-3);
     if (sha === undefined || was === undefined || !ref?.startsWith("refs/heads/")) return [];
     return [{ sha, branch: ref.slice("refs/heads/".length), was }];
   });
 
-export const prePush = async (io: Io, refs: string): Promise<number> => {
+/** `to` is what git calls the remote's location. */
+export const prePush = async (io: Io, refs: string, to = ""): Promise<number> => {
   const repo = findRepo(io.cwd);
   if (repo === null) return VERDICT.pass;
+  // `git push . HEAD:hack/main` only moves a branch of this very repo.
+  const there = to === "" ? null : realTarget(resolve(io.cwd, to));
+  if (there !== null && [repo.root, repo.gitDir, repo.commonDir].includes(there)) {
+    return VERDICT.pass;
+  }
   const r = loadRepo(io.cwd);
   // main may not have .crewlatch.json; it is protected all the same.
   const integration = new Set(

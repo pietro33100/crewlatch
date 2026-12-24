@@ -68,7 +68,10 @@ ${push ? "refs=$(cat)\n" : ""}if [ -n "$node" ] && [ -f "$guard" ]; then
 fi
 ${
   push
-    ? `while read -r _from _sha ref _old; do
+    ? `while read -r line; do
+  # The last but one: what is pushed comes first, and may have spaces.
+  line=\${line% *}
+  ref=\${line##* }
   case "$ref" in
     ${refs})
       echo "crewlatch: the git guard can't run, so nothing can be pushed to $ref. See: crewlatch doctor" >&2
