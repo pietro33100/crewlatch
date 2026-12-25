@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+name: An idea
+description: Something that Crewlatch should do, or do differently.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What gets in your way?
+      description: The situation, rather than the solution. How many people and agents, and what went wrong or took too long?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
