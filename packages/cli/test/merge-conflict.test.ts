@@ -196,13 +196,16 @@ describe("a lockfile", () => {
     }
     expect(await l.merge(bo, "page")).toMatchObject({ code: 0 });
   };
-  /** An npm that hangs, and that no polite request ends. Its process id is in the file. */
+  /**
+   * An npm that hangs, and that no polite request ends. Its process id is in the file. It ends
+   * after two minutes, for a test run that is cut short.
+   */
   const hanging = (): string => {
     const [bin, pid] = [join(l.dir, "bin"), join(l.dir, "npm-pid")];
     mkdirSync(bin);
     const text = `process.on("SIGTERM", () => {});
       require("node:fs").writeFileSync(${JSON.stringify(pid)}, String(process.pid));
-      setInterval(() => {}, 1_000);`;
+      setTimeout(() => {}, 120_000);`;
     writeFileSync(join(bin, "hang.cjs"), text);
     writeFileSync(join(bin, "npm.cmd"), '@node "%~dp0hang.cjs"\r\n');
     writeFileSync(join(bin, "npm"), '#!/bin/sh\nexec node "$(dirname -- "$0")/hang.cjs"\n');

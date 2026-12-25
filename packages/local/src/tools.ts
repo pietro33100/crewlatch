@@ -227,7 +227,10 @@ const contractLines = (agent: LocalAgent, t: Task): string[] => {
         ? `Builds on contract ${safeName(name, 64)}, which isn't published yet. You'll hear when it is.`
         : `Builds on contract ${safeName(name, 64)} v${c.version}, at ${peerText(c.pointer ?? "", 300)}`;
     }),
-    ...t.contracts_out.map((name) => `Publishes contract ${safeName(name, 64)}. Do so early.`),
+    ...t.contracts_out.map(
+      (name) =>
+        `Publishes contract ${safeName(name, 64)}: do that with the contract tool, early, before you merge.`,
+    ),
   ];
 };
 

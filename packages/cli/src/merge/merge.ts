@@ -914,6 +914,12 @@ class Merge {
     const more = await git.ahead(push.sha, git.branch);
     if (more > 0)
       this.say(`${plural(more, "commit")} made on ${git.branch} since then didn't land.`);
+    const due = this.task.contracts_out.filter((c) => own(this.state.contracts, c) === undefined);
+    if (due.length > 0) {
+      this.say(
+        `It was to publish the contract ${clean(due.join(", "), 300)}, and hasn't. Publish it now, with the contract tool.`,
+      );
+    }
     const ready = (r.result as { ready?: unknown } | null)?.ready;
     if (Array.isArray(ready) && ready.length > 0) {
       this.say(`Now ready to claim: ${clean(ready.join(", "), 300)}.`);

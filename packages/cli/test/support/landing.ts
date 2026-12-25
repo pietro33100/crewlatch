@@ -28,6 +28,7 @@ export interface TaskEntry {
   done_when?: string;
   touches?: string[];
   depends_on?: string[];
+  contracts_out?: string[];
 }
 
 const plan = (tasks: readonly TaskEntry[]): string =>
@@ -40,6 +41,7 @@ const plan = (tasks: readonly TaskEntry[]): string =>
         `  done_when: ${JSON.stringify(t.done_when ?? "true")}`,
         `  touches: ${JSON.stringify(t.touches ?? [])}`,
         `  depends_on: ${JSON.stringify(t.depends_on ?? [])}`,
+        `  contracts_out: ${JSON.stringify(t.contracts_out ?? [])}`,
         "",
       ].join("\n"),
     )

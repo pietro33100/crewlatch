@@ -76,6 +76,23 @@ describe("a clean merge", () => {
     expect(messages()).toMatchObject([{ type: "rebase_needed", to: `agent:${bo.agent.name}` }]);
   });
 
+  it("reminds the author of a contract that the task was to publish", async () => {
+    l = await Landing.start([
+      { id: "api", contracts_out: ["user", "session"] },
+      { id: "types", contracts_out: ["user"] },
+    ]);
+    await l.work(l.ada, "types", { "t.ts": "t\n" });
+    const cmd = { name: "user", summary: "a user", pointer: "t.ts", task: "types" };
+    await l.ada.ok("contract_publish", cmd);
+    expect((await l.merge(l.ada, "types")).out).not.toContain("contract");
+    await l.work(l.ada, "api", { "a.ts": "a\n" });
+    const r = await l.merge(l.ada, "api");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(
+      "It was to publish the contract session, and hasn't. Publish it now, with the contract tool.",
+    );
+  });
+
   it("takes an empty commit for a task that needed no change", async () => {
     l = await Landing.start([{ id: "api" }]);
     await l.ada.ok("claim_task", { id: "api" });
@@ -119,7 +136,9 @@ describe("waiting and stopping", () => {
   });
 
   it("keeps the slot for as long as its checks run", async () => {
-    const wait = "touch ../started; while ! test -f ../go; do sleep 0.05; done";
+    // It gives up by itself after a minute or so: a test run that is cut short leaves it behind.
+    const wait =
+      "touch ../started; n=0; while ! test -f ../go && test $n -lt 1200; do n=$((n+1)); sleep 0.05; done";
     l = await Landing.start([{ id: "api", done_when: wait }]);
     await l.work(l.ada, "api", { "a.ts": "a\n" });
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
