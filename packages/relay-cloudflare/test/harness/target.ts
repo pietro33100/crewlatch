@@ -40,7 +40,7 @@ export interface RelayTarget {
   request(
     method: string,
     path: string,
-    opts?: { headers?: Record<string, string>; body?: string },
+    opts?: { headers?: Record<string, string>; body?: string | Uint8Array<ArrayBuffer> },
   ): Promise<HttpResult>;
   createRoom(settings?: Record<string, unknown>): Promise<Created>;
   join(roomId: string, code: string, name: string): Promise<HttpResult>;

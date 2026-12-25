@@ -31,7 +31,7 @@ export const ask = (
   url: string,
   method: string,
   headers: Record<string, string> = {},
-  body?: string,
+  body?: string | Uint8Array,
 ): Promise<HttpResult & { headers: Record<string, unknown> }> =>
   new Promise((resolve, reject) => {
     const req = request(url, { method, headers }, (res) => {

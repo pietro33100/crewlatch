@@ -24,11 +24,13 @@ export class NodeStore implements Store {
   /**
    * A room's file. WAL, and FULL so that each commit is on disk before anyone
    * hears of it: with NORMAL a power cut could take back what was acknowledged.
+   * On macOS that takes fullfsync too (3 ms a commit): a plain fsync there
+   * leaves it in the drive's cache. Elsewhere the setting does nothing.
    */
   static open(path: string): NodeStore {
     const db = new DatabaseSync(path, { timeout: 1_000 });
     try {
-      db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
+      db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;");
       return new NodeStore(db);
     } catch (e) {
       db.close();

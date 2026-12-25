@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Node relay's own network rules: who may ask, and connections that go bad.
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { describe, expect, it, type TestContext } from "vitest";
 import { WebSocket as WsClient } from "ws";
 import { SimAgent } from "../../relay-cloudflare/test/harness/sim-agent.js";
@@ -164,6 +164,7 @@ describe.concurrent("requests", () => {
   it("a body that is too large is answered, though it never ends", async (ctx) => {
     const { expect } = ctx;
     const r = await start(ctx);
+    const t = Date.now();
     const text = await new Promise<string>((resolve) => {
       let got = "";
       const s = connect(r.port, "127.0.0.1", () => {
@@ -180,6 +181,42 @@ describe.concurrent("requests", () => {
     });
     expect(text).toMatch(/^HTTP\/1\.1 413 /);
     expect(text).toContain("request body too large");
+    expect(Date.now() - t).toBeLessThan(5_000); // and hung up on, not waited for
+  });
+});
+
+describe.concurrent("frames", () => {
+  it("that arrive in one piece are taken one after the other", async (ctx) => {
+    const { expect } = ctx;
+    const r = await start(ctx);
+    const c = await create(r);
+    const ws = await client(r, c);
+    const got: Array<{ kind: string; id?: string }> = [];
+    const all = new Promise<void>((resolve) =>
+      ws.on("message", (d) => {
+        const f = JSON.parse(String(d)) as { kind: string; id?: string };
+        if (f.kind !== "evt") got.push(f);
+        if (got.length === 4) resolve();
+      }),
+    );
+    // One write to the socket: the commands are there before the hello has been answered.
+    const { _socket: socket } = ws as unknown as { _socket: Socket };
+    socket.cork();
+    ws.send(
+      JSON.stringify({ v: 1, kind: "hello", token: c.token, agent: { machine_label: "m-1" } }),
+    );
+    for (const [i, status] of ["busy", "idle", "busy"].entries()) {
+      const cmd = { v: 1, kind: "cmd", id: `c${i}`, type: "agent_status", payload: { status } };
+      ws.send(JSON.stringify(cmd));
+    }
+    socket.uncork();
+    await all;
+    expect(got.map((f) => [f.kind, f.id])).toEqual([
+      ["welcome", undefined],
+      ["ack", "c0"],
+      ["ack", "c1"],
+      ["ack", "c2"],
+    ]);
   });
 });
 

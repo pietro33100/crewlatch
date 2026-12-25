@@ -95,7 +95,12 @@ export class Rooms {
     if (!existsSync(this.file(id))) return null;
     const room = this.load(id);
     if (room.engine.exists()) return room;
-    // The relay died while making it: nobody ever got its token.
+    if (room.store.exec("SELECT name FROM sqlite_master LIMIT 1").length > 0) {
+      room.end();
+      this.open.delete(id);
+      throw new Error("a database, but not a room's");
+    }
+    // Empty: the relay died while making it, and nobody ever got its token.
     this.remove(room);
     return null;
   }

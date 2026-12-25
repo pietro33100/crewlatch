@@ -51,6 +51,11 @@ export const http = (R: RelayTarget): void => {
       const auth = { Authorization: `Bearer ${R.secret}` };
       expect((await post(R, "/v1/rooms", "not json", auth)).status).toBe(400);
       expect((await post(R, "/v1/rooms", [1, 2], auth)).status).toBe(400);
+      // Not UTF-8: refused, instead of stored with other characters than were sent.
+      const text = '{"admin_name":"Ada","settings":{"shared_paths":["caf\u00e9.ts"]}}';
+      const latin1 = Uint8Array.from(text, (ch) => ch.charCodeAt(0));
+      const sent = { headers: auth, body: latin1 };
+      expect((await R.request("POST", "/v1/rooms", sent)).status).toBe(400);
       expect((await post(R, "/v1/rooms", { admin_name: "/etc/passwd" }, auth)).status).toBe(400);
       const big = { admin_name: "Ada", settings: { shared_paths: ["x".repeat(17_000)] } };
       expect(await post(R, "/v1/rooms", big, auth)).toEqual({

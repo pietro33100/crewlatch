@@ -97,6 +97,20 @@ describe("relay dev", () => {
     expect(await second.stop()).toBe(0);
   });
 
+  it("gives its secret to a relay on this machine only", async () => {
+    await (await dev("--port", String(await freePort()))).stop();
+    const secret = readFileSync(
+      join(b.home, ".crewlatch", "relay", "create-secret"),
+      "utf8",
+    ).trim();
+    const away = ["room", "create", "--relay", "wss://relay.example.com", "--name", "Ada"];
+    expect(await b.run(away)).toBe(1);
+    expect(b.out).toContain("set CREWLATCH_CREATE_SECRET");
+    expect(b.requests).toEqual([]);
+    await b.create(); // the bench's own, on 127.0.0.1
+    expect(b.requests.map((r) => r.auth)).toEqual([`Bearer ${secret}`]);
+  });
+
   it("keeps them in --data instead, and leaves the home folder alone", async () => {
     const r = await dev("--port", String(await freePort()), "--data", "elsewhere");
     const dir = join(b.repo, "elsewhere");

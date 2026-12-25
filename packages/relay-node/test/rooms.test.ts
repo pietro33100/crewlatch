@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // What only the Node relay has to get right about its files (ADR 0015).
-import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SimAgent } from "../../relay-cloudflare/test/harness/sim-agent.js";
 import { internalError } from "../../relay-cloudflare/test/harness/suite/http.js";
@@ -104,6 +105,19 @@ describe("the data folder", () => {
   });
 });
 
+describe("a commit", () => {
+  it("is on the disk before anyone hears of it", async () => {
+    const r = await start();
+    const c = await create(r);
+    const { db } = roomOf(r, c.room_id).store;
+    const pragma = (name: string): unknown =>
+      Object.values(db.prepare(`PRAGMA ${name}`).get() ?? {})[0];
+    expect(pragma("journal_mode")).toBe("wal");
+    expect(pragma("synchronous")).toBe(2); // FULL
+    expect(pragma("fullfsync")).toBe(1);
+  });
+});
+
 describe("room ids as file names", () => {
   it("takes only the ids it makes, so that two spellings can't be one file", async () => {
     const r = await start();
@@ -146,6 +160,39 @@ describe("room ids as file names", () => {
   });
 });
 
+describe("files that aren't a room's", () => {
+  it("are never deleted if there is anything in them", async () => {
+    const r = await start();
+    const id = "r_0123456789abcdef";
+    const file = join(dir, "rooms", `${id}.db`);
+    const other = new DatabaseSync(file);
+    other.exec("CREATE TABLE mine (a TEXT); INSERT INTO mine VALUES ('keep me')");
+    other.close();
+    expect(await join_(r, id, "ABC")).toEqual(internalError);
+    await r.stop();
+    const again = await start(); // the start looks at every file too
+    expect(logs.some((l) => l.includes(id) && l.includes("can't be opened"))).toBe(true);
+    await again.stop();
+    const look = new DatabaseSync(file, { readOnly: true });
+    expect(look.prepare("SELECT a FROM mine").all()).toEqual([{ a: "keep me" }]);
+    look.close();
+  });
+
+  it("don't get in the way", async () => {
+    mkdirSync(join(dir, "rooms"), { mode: 0o755 });
+    writeFileSync(join(dir, "rooms", "notes.txt"), "hello");
+    writeFileSync(join(dir, "rooms", "R_0123456789ABCDEF.db.bak"), "hello");
+    const r = await start();
+    await create(r);
+    expect(logs).toEqual([]);
+    expect(existsSync(join(dir, "rooms", "notes.txt"))).toBe(true);
+    // A folder that was there already is closed to others as well.
+    if (process.platform !== "win32") {
+      expect(statSync(join(dir, "rooms")).mode & 0o777).toBe(0o700);
+    }
+  });
+});
+
 describe("rooms that nobody is using", () => {
   it("are closed, and open again as they were", async () => {
     const r = await start();
@@ -164,6 +211,35 @@ describe("rooms that nobody is using", () => {
     const b = agent(r, c, null);
     const w = await b.connect();
     expect((w.snapshot as { tasks: object }).tasks).toHaveProperty("t1");
+  });
+});
+
+describe("timers", () => {
+  it("are at most one per room, and none once the relay has stopped", async () => {
+    const armed = new Set<object>();
+    const r = await start({
+      schedule: (at, fn) => {
+        const timer = setTimeout(() => {
+          armed.delete(timer);
+          fn();
+        }, at - Date.now());
+        armed.add(timer);
+        return () => {
+          clearTimeout(timer);
+          armed.delete(timer);
+        };
+      },
+    });
+    const c = await create(r);
+    const a = agent(r, c);
+    await a.connect();
+    for (const minutes of [50, 40, 30, 20, 10]) {
+      // Each ends sooner than the one before it, so the alarm moves every time.
+      await a.ok("lease_acquire", { patterns: [`src/${minutes}.ts`], mode: "exclusive", minutes });
+      expect(armed.size).toBe(1);
+    }
+    await r.stop();
+    expect(armed.size).toBe(0);
   });
 });
 
@@ -268,6 +344,26 @@ describe("a disk that fails", () => {
     expect(fresh.engine.state.tasks).toEqual({});
     await a.ok("task_import", { tasks: [task("t1")] });
     expect(logs.filter((l) => l.includes("a write failed"))).toHaveLength(1);
+  });
+
+  it("broken: the room comes back by itself, for the deadlines that are waiting", async () => {
+    const r = await start();
+    const c = await create(r);
+    const a = agent(r, c);
+    await a.connect();
+    await a.ok("task_import", { tasks: [task("t1")], approve: true });
+    await a.ok("claim_task", { id: "t1" });
+    const room = roomOf(r, c.room_id);
+    room.store.db.exec = () => {
+      throw Object.assign(new Error("disk I/O error"), { errcode: 10 });
+    };
+    a.cmd("task_import", { tasks: [task("lost")] }).catch(() => {});
+    await until(() => a.closed !== null);
+    // Nobody connects again. The agent goes offline, and its task's grace period runs.
+    const status = () =>
+      r.rooms.loaded().find((x) => x !== room)?.engine.state.agents[a.agentId as string]?.status;
+    await until(() => status() === "offline");
+    expect(r.rooms.loaded()[0]?.alarmAt).toBeGreaterThan(Date.now() + 25 * MIN);
   });
 
   it("a room whose file is damaged doesn't stop the relay or the other rooms", async () => {
