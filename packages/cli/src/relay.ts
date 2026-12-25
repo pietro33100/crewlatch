@@ -51,6 +51,16 @@ const Joined = z.object({
   token: z.string().min(1).max(200),
 });
 
+/** The relay understood, and said no. */
+export class Refused extends Fail {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 const post = async <S extends z.ZodType>(
   io: Io,
   relay: string,
@@ -80,11 +90,8 @@ const post = async <S extends z.ZodType>(
   const ok = schema.safeParse(answer);
   if (status < 300 && ok.success) return ok.data;
   const e = ErrorBody.safeParse(answer);
-  throw new Fail(
-    e.success
-      ? `the relay refused: ${clean(e.data.message, 200)}`
-      : `the relay at ${relay} gave an answer that isn't Crewlatch's (HTTP ${status})`,
-  );
+  if (e.success) throw new Refused(`the relay refused: ${clean(e.data.message, 200)}`, status);
+  throw new Fail(`the relay at ${relay} gave an answer that isn't Crewlatch's (HTTP ${status})`);
 };
 
 export const createRoom = (

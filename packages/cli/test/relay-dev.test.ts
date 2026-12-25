@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // `relay dev` and `room create` with the bundle that the plugin ships.
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -109,6 +109,28 @@ describe("relay dev", () => {
     expect(b.requests).toEqual([]);
     await b.create(); // the bench's own, on 127.0.0.1
     expect(b.requests.map((r) => r.auth)).toEqual([`Bearer ${secret}`]);
+  });
+
+  it("another relay on this machine, which doesn't take that secret: asks for its own", async () => {
+    await (await dev("--port", String(await freePort()))).stop();
+    const file = join(b.home, ".crewlatch", "relay", "create-secret");
+    writeFileSync(file, `${"x".repeat(43)}\n`); // not the one of the bench's relay
+    expect(await b.create()).toBe(1);
+    expect(b.out).toContain("the relay refused: creating a room needs the relay's create secret");
+    expect(b.out).toContain("set CREWLATCH_CREATE_SECRET to that relay's own");
+    b.interactive = true;
+    b.respond = async () =>
+      Response.json({ code: "bad_request", message: "invalid create request" }, { status: 400 });
+    expect(await b.create()).toBe(1); // that isn't about the secret, so it doesn't ask for one
+    expect(b.asked).toEqual([]);
+    b.respond = null;
+    b.requests.length = 0;
+    b.answers = ["the-create-secret", "n"];
+    expect(await b.create(), b.out).toBe(0);
+    expect(b.requests.map((r) => r.auth)).toEqual([
+      `Bearer ${"x".repeat(43)}`,
+      "Bearer the-create-secret",
+    ]);
   });
 
   it("keeps them in --data instead, and leaves the home folder alone", async () => {

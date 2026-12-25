@@ -24,6 +24,7 @@ import {
   isLoopback,
   joinRoom,
   type Member,
+  Refused,
   relayUrl,
 } from "./relay.js";
 import { localSecret } from "./relay-dev.js";
@@ -48,15 +49,32 @@ const machineLabel = (given: string | undefined): string => {
 const times = (n: number): string => (n === 1 ? "once" : `${n} times`);
 const hours = (n: number): string => (n === 1 ? "1 hour" : `${n} hours`);
 
-/** The relay's create secret: from the environment, from `relay dev`'s own file, or from the person. */
-const createSecret = async (io: Io, relay: string): Promise<string> => {
+/**
+ * Runs `make` with the relay's create secret: from the environment, from
+ * `relay dev`'s own file, or from the person.
+ */
+const withSecret = async <T>(
+  io: Io,
+  relay: string,
+  make: (secret: string) => Promise<T>,
+): Promise<T> => {
   const env = io.env.CREWLATCH_CREATE_SECRET;
-  if (env !== undefined && env !== "") return env;
+  if (env !== undefined && env !== "") return make(env);
   const local = isLoopback(relay) ? localSecret(io) : null;
-  if (local !== null) return local;
+  if (local !== null) {
+    try {
+      return await make(local);
+    } catch (e) {
+      if (!(e instanceof Refused) || e.status !== 403) throw e;
+      // Not `relay dev`'s relay, then: one in Docker, say, or with another --data.
+      if (!io.interactive) {
+        throw new Fail(`${e.message}. Please set CREWLATCH_CREATE_SECRET to that relay's own`);
+      }
+    }
+  }
   const typed = io.interactive ? await io.askSecret("The relay's create secret: ") : "";
   if (typed === "") throw new Fail("set CREWLATCH_CREATE_SECRET to the relay's create secret");
-  return typed;
+  return make(typed);
 };
 
 /** How to start Claude Code with the plugin until there is a marketplace (Phase 8). */
@@ -150,9 +168,8 @@ export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
   }
   const name = await memberName(io, o.name);
   const label = machineLabel(o.label);
-  const secret = await createSecret(io, relay);
 
-  const room = await createRoom(io, relay, secret, name, chosen);
+  const room = await withSecret(io, relay, (secret) => createRoom(io, relay, secret, name, chosen));
   saveCredentials(io, repo, {
     relay_url: relay,
     room: room.room_id,
