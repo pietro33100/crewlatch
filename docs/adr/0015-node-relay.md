@@ -28,7 +28,7 @@ Goal 6 of the spec is a relay that a team can also host itself, from the same co
 
 **Clients that go bad:**
 - Pings every 20 s; gone after two without an answer. A client that is still working through what it was sent counts as alive.
-- One that has stopped reading is dropped when 64 MiB wait for it. It resumes from the last event it read.
+- One that has stopped reading is dropped when 64 MiB wait for it. It resumes from the last event it read. The most that a healthy client is sent at once is its welcome: about 21 MiB, for 1,000 missed events about the largest possible tasks. On Windows all of that counts as waiting, because no write leaves there before the relay is done with the command.
 - `ws` cuts off frames over 1 MiB + 64 KiB with 1009. Up to there the engine decides, as on Cloudflare (A15).
 
 **No HTTPS, and nothing but this machine by default.** It listens on 127.0.0.1 unless told otherwise. The guide puts Caddy or another proxy in front, which gets certificates better than we would. The CLI already refuses `ws://` to other machines.

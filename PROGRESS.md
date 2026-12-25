@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 7: the Node relay. Complete, waiting for your answers in the report.** Branch `phase-7`, from `phase-6`, where `main` is. Nothing of it is pushed, so CI hasn't run it.
+**Phase 7: the Node relay. Complete, waiting for your answers in the report.** Branch `phase-7`, from `phase-6`, where `main` is. Pushed on 2026-12-25 with your OK. `main` moves once CI is green, with your OK.
 
 ## Phase 7 (2026-12-25)
 A team can host the relay itself: one process, one folder, the same engine and the same tests as on Cloudflare. ADR 0015 records the design.
@@ -38,6 +38,8 @@ A team can host the relay itself: one process, one folder, the same engine and t
 - **Minor:** a room on a failing disk was opened again every second; rooms that couldn't be opened weren't logged; `127.1` as the address switched off the check of `Host` and `Origin`; a room file emptied by a broken restore was deleted together with its log; half an upgrade request got a 500; a create secret with spaces was accepted and then never matched; `room create` insisted on `relay dev`'s secret for any relay on this machine; anyone who knew a large room's id could make the relay open it over and over; the image's health check ignored the port setting.
 - **Docs:** the cost note's summary named the wrong limit as the tightest, and `docker restart` doesn't pick up a new secret.
 - Ten of the reviewer's 16 planted bugs went unnoticed by our tests. All but one are caught now. That one, a rollback that SQLite has already done by itself, changes nothing that anybody could see.
+
+**CI, first run:** Ubuntu, both contract jobs and the Docker job passed at once. On Windows one test failed, on Node 24 and 26: "a client that stops reading is dropped" also dropped the client that does read. Its limit of 200 KB was smaller than one import's events, and Windows sends nothing before the relay is done with a command. The limit in the test is 1 MB now. The relay didn't change: its own limit is three times the most that a healthy client is ever sent at once.
 
 **Tests changed to new behaviour** (not weakened):
 - `relay dev` used to ask for a checkout, and a test said so. It doesn't any more, and `cli/test/relay-dev.test.ts` tests the real thing.
@@ -444,7 +446,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Phase 7 (2026-12-25, approved with the plan):** no HTTPS inside the relay; Docker is tested in CI only; the demo uses your login; old `relay dev` rooms don't move over; nothing is published.
 
 ## Next
-1. **Your OK to push `phase-7`**, so that CI runs it on Windows and in Docker. `main` moves after that is green, with your OK.
+1. **Your OK to move `main` to `phase-7`**, once CI is green.
 2. **Phase 8**, starting in plan mode, on a branch from `phase-7`.
 
 ## Known issues and open items
@@ -456,9 +458,9 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Untestable locally:** production's frozen clock (the read-once rule is what makes local tests representative) and whether the output gate covers `ws.send` (the relay awaits `storage.sync()` before any frame that reports a commit, so it doesn't rely on it).
 - **The cost figures assume** production counts rows written as local workerd reports them (UNDOCUMENTED), and that auto-answered pings may be billed as incoming messages.
 - **From Phase 7** (ADR 0015, Consequences):
-  - **The Docker image and its CI job have never run.** There is no Docker on this machine, and nothing is pushed.
+  - The Docker image has run in CI only. There is no Docker on this machine.
   - Nobody has run the relay behind a real proxy or on a real server yet.
-  - Windows runs the relay's tests in CI only, from the next push on. There a stop is a kill.
+  - Windows runs the relay's tests in CI only. There a stop is a kill.
   - There is no command to list or delete rooms. A room is deleted by deleting its files while the relay is stopped.
   - `node:sqlite` is still a release candidate.
   - Rooms made by `relay dev` before this phase stay in wrangler's folder. `pnpm --filter @crewlatch/relay-cloudflare dev` opens them.
