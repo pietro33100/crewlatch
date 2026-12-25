@@ -59,7 +59,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: npm install --global @anthropic-ai/claude-code@2.1.355
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
       - run: pnpm test:contract
 
   # The self-hosted relay as people run it (docs/self-host.md): built from the
