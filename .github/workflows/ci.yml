@@ -61,3 +61,50 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: npm install --global @anthropic-ai/claude-code@2.1.355
       - run: pnpm test:contract
+
+  # The self-hosted relay as people run it (docs/self-host.md): built from the
+  # allow-listed files, then checked end to end with its container killed and
+  # replaced by a new one on the same volume. Nothing is pushed anywhere.
+  docker:
+    name: docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1 (version from packageManager)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: build, with secrets lying around that must stay out
+        run: |
+          echo decoy | tee packages/relay-node/.env packages/relay-node/src/.dev.vars .env
+          docker build -f packages/relay-node/Dockerfile --target build -t crewlatch-relay-build .
+          docker build -f packages/relay-node/Dockerfile -t crewlatch-relay .
+          found=$(docker run --rm crewlatch-relay-build \
+            find /src -name node_modules -prune -o \( -name '.env*' -o -name '.dev.vars*' -o -name .git \) -print)
+          test -z "$found" || { echo "in the build: $found"; exit 1; }
+      - name: check it, killing its container on the way
+        run: |
+          ROOM_CREATE_SECRET=$(openssl rand -hex 32)
+          echo "::add-mask::$ROOM_CREATE_SECRET"
+          export ROOM_CREATE_SECRET
+          cat > start.sh <<'END'
+          docker rm --force relay 2> /dev/null
+          docker run --detach --name relay --env ROOM_CREATE_SECRET \
+            --publish 127.0.0.1:8787:8787 --volume relay-data:/data crewlatch-relay
+          END
+          sh start.sh
+          node packages/relay-node/scripts/smoke.ts --url http://127.0.0.1:8787 --again 'sh start.sh'
+          test "$(docker exec relay id -un)" = node
+          docker exec relay sh -c 'stat -c "%a %n" /data/rooms /data/rooms/*'
+          test "$(docker exec relay stat -c %a /data/rooms)" = 700
+          timeout 90 sh -c \
+            'until [ "$(docker inspect --format "{{.State.Health.Status}}" relay)" = healthy ]; do sleep 1; done'
+          docker stop -t 10 relay
+          test "$(docker inspect --format '{{.State.ExitCode}}' relay)" = 0
+      - if: failure()
+        run: docker logs relay

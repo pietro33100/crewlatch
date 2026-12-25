@@ -1,0 +1,16 @@
+# Nothing gets into the build except these: no .git, no .env, no .dev.vars.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/core/package.json
+!packages/core/src
+!packages/relay-cloudflare/package.json
+!packages/relay-cloudflare/src/engine
+!packages/relay-node/package.json
+!packages/relay-node/src
+!packages/relay-node/scripts
+# Not even from inside those folders.
+**/.env*
+**/.dev.vars*
+**/node_modules
