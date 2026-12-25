@@ -147,13 +147,13 @@ describe("an agent that goes while nothing can be stored", () => {
 
   it("is taken offline by the next alarm, and its task is given up on time", async () => {
     for (const how of ["its socket closes", "it falls silent", "the relay restarts"]) {
-      const { r, admin, a, status, alarm } = await setup();
+      const { r, admin, a, status, alarm, token } = await setup();
+      if (how === "the relay restarts") await r.connect(token); // a second agent
       r.store.failOn = full;
       if (how === "its socket closes") {
-        a.conn.closed = { code: 1006, reason: "" };
+        // The host may list a socket for a while after its close: it isn't marked closed here.
         await r.engine.onClose(a.conn, 1006);
-        await r.engine.onClose(admin.conn, 1006); // so that nobody's frames wake it either
-        admin.conn.closed = { code: 1006, reason: "" };
+        await r.engine.onClose(admin.conn, 1006);
       } else if (how === "it falls silent") {
         r.clock.advance(LIMITS_RELAY.staleMs + 1);
         await r.engine.onAlarm();
@@ -161,6 +161,8 @@ describe("an agent that goes while nothing can be stored", () => {
       } else {
         r.restart({ keepSockets: false });
         await r.engine.onAlarm();
+        // Two agents are gone, and it doesn't go on trying for each of them.
+        expect(r.host.logs.filter((l) => l.startsWith("an agent left"))).toHaveLength(1);
       }
       expect(status(), how).toBe("online");
       expect(r.host.alarms.at(-1), how).toBeLessThanOrEqual(r.clock.t + MIN);
