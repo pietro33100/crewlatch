@@ -45,7 +45,7 @@ What the spikes established:
 | Package | Role | Runtime deps (justified in ADRs) |
 |---|---|---|
 | `packages/core` | Pure engine: zod schemas, `apply(state, cmd, now) → {state, events, error?}`, the task state machine, lease matching, scheduler, merge slot, authorization, replay. No I/O. | `zod` |
-| `packages/relay-node` | `ws` server, auth, `node:sqlite` persistence, timers, limits, Dockerfile. **Phase 7.** | `ws` (Node has no WebSocket server, F34) |
+| `packages/relay-node` | The relay for one's own machine or server: Phase 2's engine and HTTP rules on `node:http`, `ws` and one `node:sqlite` file per room, bundled into one file; a Dockerfile (ADR 0015). **Phase 7.** | `ws` (Node has no WebSocket server, F34), bundled |
 | `packages/relay-cloudflare` | Worker plus one Durable Object per room, using the same core. **Phase 2** (§15 Q5: Cloudflare first). | none beyond core. Dev: `wrangler` and `@cloudflare/vitest-plugin`, justified in the Phase 2 ADR. |
 | `packages/local` | Local agent process: MCP front plus relay worker, cache, hook handlers, delivery, waiter socket. | `@modelcontextprotocol/server` 2.6.x and `zod` 4.x. Relay client: Node's built-in `WebSocket`, so no `ws`. |
 | `packages/plugin` | Manifest, `.mcp.json`, `hooks/hooks.json`, skill, commands, and a bundled `dist/` (esbuild, ESM, node24 target). | none at runtime (bundled) |
@@ -259,13 +259,13 @@ This is as spec §9, with these clarifications:
   The CLI authenticates as a member and may act only for that member's own agents.
 - **Room isolation:**
   - A token hash is looked up only within the room named in the connection URL.
-  - Node keeps one SQLite file and one in-memory state per room.
+  - Node keeps one SQLite file and one in-memory state per room, and opens only ids of the exact form that the relay makes. One process per data folder (ADR 0015).
   - Cloudflare uses one Durable Object per room.
   - No command or query spans rooms.
-- **Liveness:** protocol ping/pong. Node `ws` pings every 20 s and terminates a client after 2 missed pongs. On Cloudflare, the client sends the `ping` frame every 30 s, the runtime auto-answers it for free, and the alarm's sweep (every 2 min while sockets are open) closes a socket silent for 120 s, or one that hasn't said `hello` within 10 s (ADR 0010).
+- **Liveness:** protocol ping/pong. Node `ws` pings every 20 s and terminates a client after 2 missed pongs, unless it is still reading what was sent before; and one that has stopped reading once 64 MiB wait for it (ADR 0015). On Cloudflare, the client sends the `ping` frame every 30 s, the runtime auto-answers it for free, and the alarm's sweep (every 2 min while sockets are open) closes a socket silent for 120 s, or one that hasn't said `hello` within 10 s (ADR 0010).
 - **Room creation:** `POST /v1/rooms` needs the relay's create secret and fails closed without one; `join` redeems an invite for a member token (ADR 0010).
 - **Single writer:** Node runs one queue per room, with `apply` and the SQLite commit finishing before the ack. The DO relies on its input gate plus `transactionSync` (F31). In both, frames reporting a commit wait until it is durable (ADR 0010's outbox).
-- **Timers:** one timer or alarm per room, at the earliest deadline. Every read also checks expiry, with `now` injected. The relay reads its clock once per inbound event, and core clamps it to the room's last event (ADR 0010).
+- **Timers:** one timer or alarm per room, at the earliest deadline. Node's looks at the clock at least once a minute, and at its start every room is opened once, for what fell due meanwhile. Every read also checks expiry, with `now` injected. The relay reads its clock once per inbound event, and core clamps it to the room's last event (ADR 0010).
 - **Limits (defaults):**
   - 50 agents, 500 tasks and 2,000 leases per room;
   - message text ≤ 500 chars and summary ≤ 1,000;
@@ -328,9 +328,9 @@ Rooms boot from the snapshot plus the tail of the log. Events below the snapshot
   - It can never approve anything. `_hook` never emits `allow` (§3), and there is no permission relay; `claude/channel/permission` is never declared (F20).
 - **Local IPC:**
   - The waiter socket lives in a 0700 directory, or is a named pipe on Windows. It is not a TCP port, and the waiter never forwards what it reads.
-  - There is no HTTP listener in v0.1. If one is ever added, it binds 127.0.0.1 and applies the Host/Origin rules.
+  - The local process has no HTTP listener. The relay is one: listening on loopback, it refuses a foreign `Host` and any `Origin` (ADR 0015).
 - **Logs:**
-  - Credentials files are 0600, and logs are redacted.
+  - Credentials files are 0600, and logs are redacted. So are the relay's room files and its create secret on Node, in a 0700 folder.
   - `doctor` masks tokens and paths under `$HOME`.
 - **Deployment constraint:** a managed `allowManagedHooksOnly` disables Crewlatch (F27b). Doctor detects and reports this.
 
@@ -358,7 +358,8 @@ Rooms boot from the snapshot plus the tail of the log. Events below the snapshot
 7. **Managed orgs** that set `allowManagedHooksOnly` can't use Crewlatch unless it is deployed as a managed plugin.
 8. **Prompt-cache churn** from `tools/list_changed` when joining mid-session (R2, UNCONFIRMED). Mitigation: enable tools at process start when the repo is joined.
 9. **Windows is unverified.** Every spike ran on macOS. The Windows CI job covers the code. The Claude Code behaviors themselves (`mcp_tool` hooks, `${…}` substitution, asyncRewake, `CLAUDE_PID`, `CLAUDE_PLUGIN_DATA`) need a live, logged-in session on Windows, and CI doesn't have one. So do the named pipe's access rights.
-10. **Cloudflare first** puts local development on workerd. The Phase 3 demo's "local relay" then means `wrangler dev`, so `crewlatch relay dev` runs this checkout's pinned `wrangler` until Phase 7, and needs the checkout.
+10. **Two relays can drift apart.** They share the engine, the HTTP rules and one test suite. The plugin's integration tests run against workerd, and its contract tests against the Node relay. ADR 0015 lists where the two differ.
+11. **`node:sqlite` is a release candidate** on Node 24 and 26. The store is one file of about 100 lines, so `better-sqlite3` could take its place (ADR 0004).
 
 ## 15. Decisions from Phase 0 (2026-12-19)
 - **§15 answers:**

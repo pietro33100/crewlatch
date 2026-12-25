@@ -16,7 +16,7 @@ You need this checkout (`pnpm install`), Node 24.15 or newer, git, and Claude Co
 pnpm demo --auto
 ```
 
-It takes about a minute and a half, runs four short haiku sessions on your login (a few cents), checks each point above, and exits 1 if one fails. Add `--verbose` to see what each session did. The message and crash parts need `python3` for a pseudo-terminal, so they are skipped on Windows.
+It takes about a minute and a half, runs four short haiku sessions on your login (a few cents), checks each point above, says what the relay stored, and exits 1 if a check fails. Add `--verbose` to see what each session did. The message and crash parts need `python3` for a pseudo-terminal, so they are skipped on Windows.
 
 ## By hand
 
@@ -54,12 +54,12 @@ pnpm demo --clean --yes      # doesn't ask
 - A demo that is still running, or that a session is still open in, is skipped.
 - The plugin's data folder is shared with your real rooms. An entry is removed only if it belongs to one of those demo folders, or if the demo marked it as its own. Anything else is counted and left alone.
 - Claude Code may keep up to five older snapshots of `~/.claude.json` in `~/.claude/backups`, which can still name the folders until they rotate out.
-- The room stays in the dev relay's state, `packages/relay-cloudflare/.wrangler/state`.
+- The room goes with the demo's folder. Demos from before Phase 7 left theirs in `packages/relay-cloudflare/.wrangler/state`.
 
 ## Set up a real repo
 
 ```sh
-crewlatch relay dev                                                   # or a deployed relay
+crewlatch relay dev                                                   # or a relay for a team: docs/self-host.md
 crewlatch room create --relay ws://127.0.0.1:8787 --name Ada          # once; prints an invite
 crewlatch join <invite> --name Bo                                     # everyone else, in their clone
 crewlatch guard install                                               # each clone: git checks commits and pushes too
@@ -83,4 +83,4 @@ crewlatch merge <task>                   # agents run this themselves when a tas
 
 **From `hack/main` to `main`** is yours too: a pull request, or `git push --no-verify origin hack/main:main`. The guard stops accidents, not somebody who means it. For that, protect both branches on your git host.
 
-`crewlatch` is `packages/plugin/bin/crewlatch`; inside a session with the plugin it is on the Bash tool's PATH. `room create` asks for the relay's create secret, which for the dev relay is in `packages/relay-cloudflare/.dev.vars`. It never commits or pushes: it writes `.crewlatch.json` and prints the steps that put it on `hack/main`, where everyone else gets it. Do those before anyone joins.
+`crewlatch` is `packages/plugin/bin/crewlatch`; inside a session with the plugin it is on the Bash tool's PATH. `room create` asks for the relay's create secret, and finds the one of `relay dev` by itself. It never commits or pushes: it writes `.crewlatch.json` and prints the steps that put it on `hack/main`, where everyone else gets it. Do those before anyone joins.

@@ -33,18 +33,18 @@ pnpm typecheck           # tsc --noEmit in every package
 pnpm test                # vitest, all packages
 pnpm test:cov            # with coverage; core must stay >= 90% lines
 FC_NUM_RUNS=2000 pnpm test   # more property-test runs
-pnpm --filter @crewlatch/relay-cloudflare dev     # the relay on 127.0.0.1:8787 (wrangler dev --local)
-pnpm --filter @crewlatch/relay-cloudflare smoke   # end-to-end check against its own wrangler dev
-pnpm --filter @crewlatch/relay-cloudflare bench   # latency p50/p99, 50 agents
-pnpm --filter @crewlatch/plugin build             # bundles into packages/plugin/dist
+pnpm --filter @crewlatch/relay-cloudflare dev     # the Cloudflare relay on 127.0.0.1:8787 (wrangler dev --local)
+pnpm --filter @crewlatch/relay-node smoke         # end-to-end check of the built relay, with a kill -9; relay-cloudflare has one too
+pnpm --filter @crewlatch/relay-node bench         # latency p50/p99, 50 agents; the same
+pnpm --filter @crewlatch/plugin build             # bundles into packages/plugin/dist, relay.js included
 pnpm test:contract       # the real `claude` + the built plugin, against a stub: no tokens
 pnpm demo                # two sessions by hand; --auto runs them with haiku on your login
 pnpm demo --clean        # removes what demos left in your Claude Code config; --dry-run only lists it
 ```
-`pnpm test` runs six vitest projects: `core`, `local`, `cli`, `plugin` (the built bundles against `wrangler dev`), `relay-node` (the relay engine on `node:sqlite`, with coverage) and `relay-workerd` (the Worker and Durable Object on workerd; v8 coverage works there too). With `--project X --coverage`, the coverage globs match nothing and it reports 0/0 with exit 0: use the unfiltered `pnpm test:cov`.
+`pnpm test` runs seven vitest projects: `core`, `local`, `cli`, `plugin` (the built bundles against `wrangler dev`), `relay-engine` (the relay engine on `node:sqlite`, with coverage), `relay-workerd` (the Worker and Durable Object on workerd; v8 coverage works there too) and `relay-node` (the Node relay, its bundle as a process included). The last two share a suite, `relay-cloudflare/test/harness/suite/`: a rule for every relay is tested there. With `--project X --coverage`, the coverage globs match nothing and it reports 0/0 with exit 0: use the unfiltered `pnpm test:cov`.
 
 `pnpm test:contract` needs `claude` on PATH, or `CREWLATCH_CLAUDE=/path/to/claude`, and fails without it. Run it beside `pnpm test:cov` now and then: the load has exposed real timing bugs. A full pass records the version in `packages/plugin/compat.json`; commit that. The probe and the demo never use your Claude Code settings; only `pnpm demo` uses your login.
- The dev relay's create secret is in `packages/relay-cloudflare/.dev.vars` (git-ignored, made on first run). Nothing here talks to a Cloudflare account; deploying is in `docs/deploy-cloudflare.md` and needs your OK.
+The contract tests and the demo run the built `crewlatch relay dev`; the `plugin` project runs workerd. wrangler's create secret is in `packages/relay-cloudflare/.dev.vars` (git-ignored, made on first run); `relay dev` keeps its own in `~/.crewlatch/relay`. Nothing here talks to a Cloudflare account; deploying is in `docs/deploy-cloudflare.md` and needs your OK. Self-hosting is in `docs/self-host.md`; the Docker image is built and checked only in CI.
 A property-test failure prints a seed and path. Replay it by passing `{ seed, path }` to `fc.assert` in that test.
 fast-check 5's `fc.assert` returns a Promise: always `await` it (Biome's noFloatingPromises enforces this).
 
@@ -70,14 +70,21 @@ packages/core/       pure room engine (Phase 1; semantics in ADR 0009)
                      arb.ts = walk generator, check.ts = invariant checkers,
                      walk-coverage.test.ts fails if the walks get shallow
 packages/relay-cloudflare/   Cloudflare relay (Phase 2; ADR 0010)
-  src/engine/        one room's relay logic, host-neutral (Host interface; reused in Phase 7)
+  src/engine/        one room's relay logic, host-neutral (Host interface), and http.ts, the HTTP rules: both relays use it
   src/room.ts        the Room Durable Object: Hibernation API + SQLite adapter, now() seam
   src/index.ts       the Worker: POST /v1/rooms, POST /v1/rooms/:room/join, GET /v1/rooms/:room/ws
-  scripts/           dev (wrangler dev --local), smoke, a minimal client
-  bench/latency.ts   round trip and fan-out against wrangler dev
+  scripts/           dev (wrangler dev --local), smoke, a minimal client; end-to-end.ts = the check for either relay
+  bench/             latency.ts, and measure.ts for either relay
   test/node/         engine tests + the differential test against core's walks
   test/workerd/      acceptance, http, limits, time, cost (@cloudflare/vitest-plugin)
-  test/harness/      SimAgent and RelayTarget, shared with Phase 7's Node relay
+  test/harness/      SimAgent, RelayTarget and suite/, shared with relay-node
+packages/relay-node/ the relay for one's own machine or server (Phase 7; ADR 0015)
+  src/store.ts       the engine's Store on node:sqlite, one file per room; timer.ts = its clock
+  src/room.ts        one room as the engine's Host: a queue, its sockets, its alarm
+  src/rooms.ts       the data folder: its lock, opening, closing and reopening rooms
+  src/server.ts      startRelay(): node:http and ws, who may ask, pings; main.ts = settings from the environment
+  scripts/           build (dist/relay.js, one file), smoke; Dockerfile
+  test/              target.ts runs the shared suite; rooms, server, timer and process tests are Node's own
 packages/local/      the plugin's MCP server and command hooks (Phase 3; ADR 0011)
   src/front.ts       the MCP server on the main thread; link.ts puts the relay client in a worker
   src/hooks.ts       `_hook`: one handler per event; idempotent, never throws, never `allow`
@@ -100,21 +107,20 @@ packages/local/      the plugin's MCP server and command hooks (Phase 3; ADR 001
   src/client/        WebSocket client for protocol v1 (the CLI uses it too)
   test/support/      World (repo + relay engine + agents), McpClient
 packages/cli/        `crewlatch`: room create, invite, join, say, tasks, merge, guard, pause, resume, relay dev, doctor
+  src/relay-dev.ts   runs the bundled Node relay in-process, and finds its create secret for room create
   src/tasks/         tasks.yaml: file.ts reads and writes it, check.ts is pure, commands.ts, publish.ts (A20)
   src/merge/         `crewlatch merge`: merge.ts = the flow, git.ts, commands.ts = what it runs (A10), lockfile.ts
   src/guard/         install.ts, and hook.ts = what pre-commit and pre-push decide (ADR 0014)
   src/doctor/        the checks; behaviours.ts = U1 to U4; stats.ts = `--stats`
   src/probe/         runs the real `claude` in a sandbox against stub.ts, an API stand-in
 packages/plugin/     manifest, .mcp.json, hooks/, skill, commands, bin/crewlatch, compat.json
-  scripts/build.ts   bundles local, cli, guard, waiter and session-start into dist/ (git-ignored)
+  scripts/build.ts   bundles local, cli, guard, waiter, session-start and relay into dist/ (git-ignored)
   demo/              docs/demo.md's script; clean.ts = `--clean`
   test/integration/  the bundles as real processes, against wrangler dev
   test/contract/     U1–U4, leases, slow gates, messages, tasks and their merges, crash, doctor, --clean in the real Claude Code
 spikes/              Phase 0 throwaway experiments (not product code)
 docs/                spec, design, ADRs, research
 ```
-Planned package: relay-node (Phase 7, reusing `relay-cloudflare/src/engine`).
-
 ## Conventions
 - TypeScript strict, ESM, Node ≥ 24.15. CI runs Ubuntu and Windows on Node 24 and 26.
 - Every source file starts with `// SPDX-License-Identifier: Apache-2.0`. The license is Apache-2.0.

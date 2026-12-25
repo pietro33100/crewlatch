@@ -1,9 +1,29 @@
 # What a hackathon costs on Cloudflare
 
-- **Date:** 2026-12-20. **Prices:** Cloudflare's Durable Objects and Workers pricing pages as read on 2026-12-19 (`docs/research/R5-relay-runtimes.md`, A5).
+- **Date:** 2026-12-20; what agents send was measured on 2026-12-25. **Prices:** Cloudflare's Durable Objects and Workers pricing pages as read on 2026-12-19 (`docs/research/R5-relay-runtimes.md`, A5).
 - **Measured:** rows written, rows read and `setAlarm` calls per operation, on workerd 1.20261216.1 (`packages/relay-cloudflare/test/workerd/cost.test.ts`, which pins every number in the first two tables and fails if one changes).
-- **Assumed:** how often agents send commands. No real agent traffic exists until Phase 3, so the hackathon estimates use two rates, one command per agent every 30 s ("typical") and every 10 s ("heavy"). Replace them with measured rates once Phase 3 agents run.
+- **Measured:** how many commands real agents send per turn, task and file (next section).
+- **Assumed:** how much work a team does in 48 hours. No hackathon has been run yet.
 - **Assumed (UNDOCUMENTED):** production counts rows the way local workerd's SQL cursors report them (`rowsWritten`, `rowsRead`). Cloudflare bills by the same counters, and says a full scan counts every row it scans, but no page says the local runtime matches.
+
+**In short:** four agents that work around the clock for 48 hours, each finishing a task every 20 minutes, use about a fifth of the Workers Free plan's tightest daily limit. **That costs nothing.**
+
+## Measured: what agents send
+`pnpm demo --auto` on 2026-12-25: real Claude Code 2.1.358 sessions (haiku) against the Node relay, which stores one row per command. Four sessions, two tasks claimed, edited and merged, one file edited that no task covers, one denied edit, one crash. The relay stored 28 commands and 49 events:
+
+| What | Commands | In the demo |
+|---|---|---|
+| A turn: "busy" at its start, "idle" at its end, and again when the branch changes | about 2 | 14 |
+| A task: claim, submit, push token, push check, report | 5 | 10 |
+| A file that no task covers: its lease, at the first edit | 1 | 2 (two sessions) |
+| A message | 1 | 1 |
+| Importing the tasks | 1 | 1 |
+| An edit that is checked, allowed or denied | **0** (answered on the agent's own machine) | |
+
+- That is all 28, so none was refused and nothing else is sent.
+- Each command made 1.2 events on average, so it writes 2.2 rows. Connecting adds 2 events for a new agent, and leaving 1.
+- **Not in the demo, which took a minute:** a lease is renewed every 10 minutes while its task is open (one command for all of an agent's leases), and a quiet connection pings every 30 s. Both are in the code and its tests.
+- The demo's own rate, 26 commands in one minute of agents being connected, says nothing about a hackathon: its tasks are one-word edits. So the estimate below counts turns and tasks, not minutes.
 
 ## Measured: rows per operation
 
@@ -36,7 +56,20 @@
 Rows are deleted as well as written, and a delete is billed as a row written. In a long-running room each event is deleted once it is past the retained log (10,000 events or 7 days), and each idem row about a day after its command expires. **Over a room's life a state-changing command therefore costs about 4 rows written**: 2 when it runs and 2 when pruned.
 
 ## A 48-hour hackathon: one room, 4 agents, 2 people's CLIs
-Worst case: the agents work around the clock, both days. Per UTC day:
+The agents work around the clock, both days. **Scaled up from the measured counts:** each agent finishes a task every 20 minutes, and for each it takes 3 turns (6 commands), the task itself (5), 3 files outside it (3), 2 messages, 1 contract and 2 renewals. That is 19 commands in 20 minutes, one a minute. Per UTC day, for all four:
+
+| | From measured counts | Free plan | |
+|---|---|---|---|
+| Commands (288 tasks × 19) | 5,500 | | |
+| Rows written, day 1: commands × 2.2 + alarms + snapshots | 12k + 1.3k + 0.1k = **13.5k** | 100,000 | 14% |
+| Rows written, day 2: adds day 1's idem rows and the events past 10,000, pruned | 13.5k + 5.5k + 3k = **22k** | 100,000 | 22% |
+| Rows read, if every event woke the room | at most 7,200 × 62 + pruning ≈ **0.5M** | 5M | 10% |
+| Duration, if the room never slept | at most **10,800 GB-s** | 13,000 | 83% |
+
+The number of turns and messages per task is a guess, and yours will differ. But there is room for it: the rows written would reach the Free plan's limit at just under 4 commands a minute from each agent, day and night, which is a finished task every 5 minutes.
+
+### The first estimate, with assumed rates
+From before any agent existed. "Typical" is twice what the measured counts give, and "heavy" six times, so take these as upper bounds. Per UTC day:
 
 | | Typical: 1 command per agent per 30 s | Heavy: 1 per agent per 10 s | Free plan |
 |---|---|---|---|
@@ -56,10 +89,11 @@ Worst case: the agents work around the clock, both days. Per UTC day:
 - **Alarms.** The liveness sweep runs every 2 minutes while any socket is open (720 `setAlarm` a day). Lease and slot deadlines add about one per ten commands, and each new socket adds one for its hello deadline plus one to re-arm the sweep.
 
 **Verdict.**
-- **Typical use fits the Workers Free plan** for one room: about half the rows-written allowance and about 5% of the rows-read allowance. Rows written is the tightest limit, as R5 predicted.
-- **Heavy use exceeds the Free plan's rows written on day 2**, and is at the edge on day 1. On Free, "further operations on your Durable Objects may fail" until 00:00 UTC, so a team expecting heavy use should take the Paid plan.
+- **The Workers Free plan is enough for one room**: about a fifth of the rows-written allowance by the measured counts, and half of it at twice that rate.
+- **At six times that rate ("heavy") the rows written pass the Free plan's limit on day 2**, and are at its edge on day 1. On Free, "further operations on your Durable Objects may fail" until 00:00 UTC. A team that expects this should take the Paid plan.
 - **On Paid ($5 a month minimum)** everything fits inside the included quotas: 50M rows written a month (heavy use is about 0.25M for the hackathon), 25 billion rows read, 1M requests, 400,000 GB-s. **The hackathon costs $5**, with no overage.
 - More rooms add up linearly. Duration runs out first on Free: a second room that rarely hibernates passes 13,000 GB-s a day.
+- **On your own server** (`docs/self-host.md`) none of this is counted. The same 48 hours are about 11,000 commands.
 
 ## What keeps it cheap
 - One idem row per command, `WITHOUT ROWID` (a TEXT primary key in a rowid table doubles each insert: measured 2 rows against 1).

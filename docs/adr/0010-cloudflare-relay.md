@@ -78,7 +78,7 @@ Clients close with 1000. The relay sends: 1002 protocol (unknown `v`) · 1003 bi
 - **Dev dependencies only:** `wrangler` 4.176.0 (dev server, types, deploy) and `@cloudflare/vitest-plugin` 1.13.0 (tests on workerd), plus `fast-check` 5.0.1 for the differential test, as in core. The only runtime dependency is `@crewlatch/core`. esbuild's and workerd's install scripts stay off (`allowBuilds`): their binaries ship in platform packages.
 
 ### `crewlatch relay dev` (Q1)
-Until Phase 7, it spawns this workspace's pinned wrangler (`scripts/wrangler.ts`): `wrangler dev --local --ip 127.0.0.1`, with metrics and the banner off (the banner's npm update check is wrangler's only other request). From Phase 7 it runs the Node relay in-process, so the published CLI never carries workerd (112–155 MB per platform).
+**Since Phase 7 it runs the Node relay in-process (ADR 0015).** Until then, it spawned this workspace's pinned wrangler (`scripts/wrangler.ts`): `wrangler dev --local --ip 127.0.0.1`, with metrics and the banner off (the banner's npm update check is wrangler's only other request). The published CLI so never carries workerd (112–155 MB per platform).
 
 ## Consequences
 - Every §6 invariant core proves for `execute()` carries over to the relay: a differential test replays core's random walks through the engine's command path, with restarts, snapshots and pruning, and requires identical outcomes and states after every step.

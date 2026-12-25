@@ -45,4 +45,4 @@ All commands run from the repository root.
 - **Removing it:** `pnpm --filter @crewlatch/relay-cloudflare exec wrangler delete` deletes the Worker. Check Cloudflare's docs for what happens to the Durable Objects' stored data before relying on it being gone.
 
 ## Locally instead
-`pnpm --filter @crewlatch/relay-cloudflare dev` runs the same relay on `http://127.0.0.1:8787` with no account (`wrangler dev --local`). The create secret is in `packages/relay-cloudflare/.dev.vars`, created on first run.
+`pnpm --filter @crewlatch/relay-cloudflare dev` runs the same relay on `http://127.0.0.1:8787` with no account (`wrangler dev --local`). The create secret is in `packages/relay-cloudflare/.dev.vars`, created on first run; pass it to `room create` in `CREWLATCH_CREATE_SECRET`. This is for working on the relay itself. To use Crewlatch on one machine, `crewlatch relay dev` needs no checkout, and `docs/self-host.md` is for a server of your own.
