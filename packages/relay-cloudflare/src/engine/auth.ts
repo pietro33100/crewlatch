@@ -11,6 +11,9 @@ export const sameDigest = (a: string, b: string): boolean => {
   return diff === 0;
 };
 
+/** What a create secret can be: anything else doesn't fit in the header. */
+export const SECRET = /^[\x21-\x7e]{1,512}$/;
+
 /** The credential of an `Authorization: Bearer …` header, or null. */
 export const bearer = (header: string | null): string | null => {
   const m = header === null ? null : /^Bearer ([\x21-\x7e]{1,512})$/.exec(header);

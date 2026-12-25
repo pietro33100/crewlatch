@@ -13,6 +13,7 @@ import {
   type HttpRelay,
   type HttpRequest,
   httpError,
+  NEEDS_UPGRADE,
   route,
 } from "../../relay-cloudflare/src/engine/http.js";
 import { LIMITS_NODE, random, sha256 } from "./room.js";
@@ -36,6 +37,8 @@ export interface RelayOptions {
   engine?: EngineOptions;
   pingMs?: number;
   maxQueued?: number;
+  idleMs?: number;
+  requestMs?: number;
 }
 
 export interface Relay {
@@ -48,6 +51,8 @@ export interface Relay {
 }
 
 const PING_MS = 20_000;
+/** For a request's headers; its body gets half as long again. */
+const REQUEST_MS = 10_000;
 /** How long sockets get to say goodbye when the relay stops, or after a close. */
 const CLOSE_MS = 2_000;
 /**
@@ -60,8 +65,11 @@ const GOING_AWAY = { code: 1001, reason: "the relay is restarting" };
 const NOT_LOCAL = httpError(403, "forbidden", "this relay only takes local requests");
 const FAILED = httpError(500, "internal", "the relay couldn't handle this request");
 
-const isLoopback = (host: string): boolean =>
+/** Names for this machine that a Host header may have. */
+const isLocalName = (host: string): boolean =>
   /^(localhost|127(\.\d{1,3}){3}|::1|\[::1\])$/i.test(host);
+/** Whether an address, as the system writes it, is one that only this machine can reach. */
+const isLoopback = (address: string): boolean => /^(::ffff:)?127\.|^::1$/i.test(address);
 
 /** The Host header's name, without the port. */
 const hostName = (header: string | undefined): string =>
@@ -110,7 +118,11 @@ export const startRelay = async (o: RelayOptions): Promise<Relay> => {
     engine: o.engine ?? {},
     log,
     maxQueued: o.maxQueued ?? LIMITS_NODE.queued,
+    idleMs: o.idleMs ?? LIMITS_NODE.idleMs,
   });
+  const requestMs = o.requestMs ?? REQUEST_MS;
+  /** Only this machine can reach the relay. The system says so once it listens: `127.1` is one too. */
+  let local = true;
 
   /**
    * Spec §12: a listener on this machine answers only this machine's programs.
@@ -118,10 +130,10 @@ export const startRelay = async (o: RelayOptions): Promise<Relay> => {
    * the name it was tricked into resolving to 127.0.0.1.
    */
   const welcome = (req: IncomingMessage): boolean => {
-    if (!isLoopback(host)) return true;
+    if (!local) return true;
     if (req.headers.origin !== undefined) return false;
     const name = hostName(req.headers.host);
-    return isLoopback(name) || names.has(name);
+    return isLocalName(name) || names.has(name);
   };
 
   const relay: HttpRelay = {
@@ -145,17 +157,18 @@ export const startRelay = async (o: RelayOptions): Promise<Relay> => {
     {
       // `curl --http2` asks to upgrade as well, and gets an ordinary answer.
       shouldUpgradeCallback: (req) => req.headers.upgrade?.toLowerCase() === "websocket",
-      headersTimeout: 10_000,
-      requestTimeout: 15_000,
-      connectionsCheckingInterval: 5_000,
+      headersTimeout: requestMs,
+      requestTimeout: requestMs * 1.5,
+      connectionsCheckingInterval: requestMs / 2,
     },
     async (req, res) => {
       try {
         if (!welcome(req)) return reply(res, NOT_LOCAL);
         // By default, leaving the loop early would cut the connection before the answer.
         const r = await route(asked(req, req.iterator({ destroyOnReturn: false })), relay);
-        // An upgrade never gets here: Node sends those to the handler below.
-        reply(res, "reply" in r ? r.reply : FAILED);
+        // Node takes an upgrade to the handler below. Only half of one gets here:
+        // a proxy passed on `Upgrade` and not `Connection`.
+        reply(res, "reply" in r ? r.reply : NEEDS_UPGRADE);
       } catch {
         // The client hung up halfway through its body.
         if (!res.headersSent) reply(res, FAILED);
@@ -215,6 +228,7 @@ export const startRelay = async (o: RelayOptions): Promise<Relay> => {
       http.once("error", reject);
       http.listen(o.port ?? 0, host, () => {
         http.off("error", reject);
+        local = isLoopback((http.address() as AddressInfo).address);
         resolve();
       });
     });

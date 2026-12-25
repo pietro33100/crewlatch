@@ -45,6 +45,7 @@ export const httpError = (status: number, code: ErrorCode, message: string): Htt
   body: { code, message },
 });
 export const NOT_FOUND = httpError(404, "not_found", "not found");
+export const NEEDS_UPGRADE = httpError(426, "bad_request", "this route takes a WebSocket upgrade");
 
 const NEEDS_OBJECT = httpError(400, "bad_request", "a JSON object body is required");
 const TOO_LARGE = httpError(413, "too_large", "request body too large");
@@ -119,7 +120,7 @@ export const route = async (req: HttpRequest, relay: HttpRelay): Promise<Routed>
     return call(() => relay.join(roomId, body.value));
   }
   if (req.method !== "GET" || req.header("upgrade")?.toLowerCase() !== "websocket") {
-    return { reply: httpError(426, "bad_request", "this route takes a WebSocket upgrade") };
+    return { reply: NEEDS_UPGRADE };
   }
   return { upgrade: roomId };
 };

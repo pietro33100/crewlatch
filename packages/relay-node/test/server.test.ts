@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Node relay's own network rules: who may ask, and connections that go bad.
 import { connect, type Socket } from "node:net";
-import { describe, expect, it, type TestContext } from "vitest";
+import { describe, expect, it, type TestContext, vi } from "vitest";
 import { WebSocket as WsClient } from "ws";
 import { SimAgent } from "../../relay-cloudflare/test/harness/sim-agent.js";
 import { internalError, refusedCreate } from "../../relay-cloudflare/test/harness/suite/http.js";
 import type { ClientSocket, Created } from "../../relay-cloudflare/test/harness/target.js";
-import { LIMITS_NODE, WsConn } from "../src/room.js";
+import { LIMITS_NODE, type Room, WsConn } from "../src/room.js";
 import { type Relay, type RelayOptions, startRelay } from "../src/server.js";
 import { ask, openSocket, removeDir, SECRET, tempDir, UPGRADE } from "./target.js";
 
@@ -84,6 +84,20 @@ describe.concurrent("who may ask (spec §12)", () => {
     }
   });
 
+  it("on this machine, however its address was written", async (ctx) => {
+    const { expect } = ctx;
+    for (const host of ["127.1", "::ffff:127.0.0.1", "0:0:0:0:0:0:0:1", "localhost"]) {
+      const r = await start(ctx, { host }).catch(() => null);
+      if (r === null) continue; // not every system takes each of them
+      const at = { ...r, url: r.url.replace("127.1:", "127.0.0.1:") };
+      for (const headers of [{ Host: "evil.example" }, { Origin: "https://evil.example" }]) {
+        const h = { ...AUTH, ...headers };
+        const res = await ask(`${at.url}/v1/rooms`, "POST", h, '{"admin_name":"A"}');
+        expect({ status: res.status, body: res.body }, host).toEqual(notLocal);
+      }
+    }
+  });
+
   it("behind a proxy on this machine: also the names it was given", async (ctx) => {
     const { expect } = ctx;
     const r = await start(ctx, { names: ["Relay.Example.com"] });
@@ -136,6 +150,85 @@ describe.concurrent("requests", () => {
     const res = await ask(`${r.url}/v1/rooms`, "POST", h2, '{"admin_name":"Ada"}');
     expect(res.status).toBe(201);
     expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("half an upgrade, as from a proxy that isn't set up for it, is told what is missing", async (ctx) => {
+    const { expect } = ctx;
+    const r = await start(ctx);
+    const c = await create(r);
+    const res = await ask(`${r.url}/v1/rooms/${c.room_id}/ws`, "GET", { Upgrade: "websocket" });
+    expect({ status: res.status, body: res.body }).toEqual({
+      status: 426,
+      body: { code: "bad_request", message: "this route takes a WebSocket upgrade" },
+    });
+  });
+
+  it("an upgrade whose client is gone before the answer harms nobody", async (ctx) => {
+    const { expect } = ctx;
+    const r = await start(ctx);
+    const c = await create(r);
+    const { rooms } = r;
+    const room = rooms.get(c.room_id) as Room;
+    const admit = room.admit.bind(room);
+    let asked = 0;
+    let go = (): void => {};
+    const gone = new Promise<void>((resolve) => {
+      go = resolve;
+    });
+    room.admit = async (accept) => {
+      asked += 1;
+      await gone;
+      return admit(accept);
+    };
+    const clients: Socket[] = [];
+    for (let i = 0; i < 10; i++) {
+      const s = connect(r.port, "127.0.0.1", () => {
+        const lines = Object.entries(UPGRADE).map(([k, v]) => `${k}: ${v}\r\n`);
+        s.write(
+          `GET /v1/rooms/${c.room_id}/ws HTTP/1.1\r\nHost: localhost\r\n${lines.join("")}\r\n`,
+        );
+      });
+      s.on("error", () => {});
+      clients.push(s);
+    }
+    await vi.waitFor(() => expect(asked).toBe(10), 5_000);
+    for (const s of clients) s.resetAndDestroy();
+    // An error nobody handles would end the process, and fail this test run.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    go();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    room.admit = admit;
+    await agent(r, c, null).connect();
+  });
+
+  it("one that never finishes is cut off, before and after its headers", async (ctx) => {
+    const { expect } = ctx;
+    const r = await start(ctx, { requestMs: 400 });
+    const head = "POST /v1/rooms HTTP/1.1\r\nHost: localhost\r\n";
+    const full = `${head}Authorization: Bearer ${SECRET}\r\nContent-Length: 50\r\n\r\n{"admin`;
+    await Promise.all(
+      [head, full].map(async (text) => {
+        const t = Date.now();
+        await new Promise<void>((resolve) => {
+          const s = connect(r.port, "127.0.0.1", () => s.write(text));
+          s.on("error", () => {});
+          s.on("data", () => {});
+          s.on("close", () => resolve());
+        });
+        expect(Date.now() - t).toBeLessThan(10_000);
+      }),
+    );
+  });
+
+  it("doesn't hold up a stop", async (ctx) => {
+    const { expect } = ctx;
+    const r = await start(ctx);
+    const s = connect(r.port, "127.0.0.1", () => s.write("POST /v1/rooms HTTP/1.1\r\nHost: lo"));
+    s.on("error", () => {});
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const t = Date.now();
+    await r.stop();
+    expect(Date.now() - t).toBeLessThan(6_000);
   });
 
   it("a handshake that is no WebSocket's leaves no socket behind", async (ctx) => {
@@ -251,6 +344,36 @@ describe.concurrent("connections that go bad", () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(stays.closed).toBeNull();
     await stays.ok("room_pause", {});
+  });
+
+  it("one that sends without answering pings stays", async (ctx) => {
+    const { expect } = ctx;
+    const r = await start(ctx, { pingMs: 150 });
+    const c = await create(r);
+    const ws = await client(r, c, { autoPong: false });
+    await hello(ws, c);
+    for (let i = 0; i < 30; i++) {
+      ws.send('{"v":1,"kind":"ping"}');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    expect(ws.readyState).toBe(WsClient.OPEN);
+  });
+
+  it("one that only answers pings isn't taken for silent", async (ctx) => {
+    const { expect } = ctx;
+    let t = Date.now();
+    const r = await start(ctx, { pingMs: 30, now: () => t, schedule: () => () => {} });
+    const c = await create(r);
+    const ws = await client(r, c);
+    await hello(ws, c);
+    const room = r.rooms.get(c.room_id) as Room;
+    for (let i = 0; i < 4; i++) {
+      t += 100_000; // the sweep closes what it hasn't heard from in 120 s
+      await new Promise((resolve) => ws.once("ping", () => setTimeout(resolve, 60)));
+      await new Promise((resolve) => ws.once("ping", () => setTimeout(resolve, 60)));
+      await room.fire();
+    }
+    expect(ws.readyState).toBe(WsClient.OPEN);
   });
 
   it("a client that stops reading is dropped, and misses nothing when it comes back", async (ctx) => {

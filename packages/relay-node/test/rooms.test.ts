@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // What only the Node relay has to get right about its files (ADR 0015).
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -131,6 +139,17 @@ describe("a commit", () => {
   });
 });
 
+describe("stopping", () => {
+  it("waits for what is under way: a join that has begun gets its answer", async () => {
+    const r = await start();
+    const c = await create(r);
+    const joined = roomOf(r, c.room_id).join({ invite: c.invite.code, name: "Bo" });
+    const stopped = r.stop();
+    expect((await joined).status).toBe(200);
+    await stopped;
+  });
+});
+
 describe("room ids as file names", () => {
   it("takes only the ids it makes, so that two spellings can't be one file", async () => {
     const r = await start();
@@ -168,8 +187,17 @@ describe("room ids as file names", () => {
     const r = await start();
     const id = "r_0123456789abcdef";
     writeFileSync(join(dir, "rooms", `${id}.db`), "");
+    writeFileSync(join(dir, "rooms", `${id}.db-wal`), "");
     expect(await join_(r, id, "ABC")).toEqual(NO_ROOM);
-    expect(existsSync(join(dir, "rooms", `${id}.db`))).toBe(false);
+    expect(readdirSync(join(dir, "rooms"))).toEqual([]);
+    expect(logs).toEqual([`room ${id}: removed; it was never finished`]);
+  });
+
+  it("says so when it can't make one", async () => {
+    const r = await start();
+    rmSync(join(dir, "rooms"), { recursive: true });
+    for (let i = 0; i < 3; i++) await expect(create(r)).rejects.toThrow("500");
+    expect(logs).toEqual(["a room couldn't be made"]);
   });
 });
 
@@ -191,6 +219,23 @@ describe("files that aren't a room's", () => {
     look.close();
   });
 
+  it("nor is an emptied one whose newest entries are still beside it", async () => {
+    const first = await start();
+    const c = await create(first);
+    await agent(first, c).connect(); // the room is open, so its -wal is there
+    const file = join(dir, "rooms", `${c.room_id}.db`);
+    const wal = readFileSync(`${file}-wal`);
+    await first.stop();
+    expect(wal.length).toBeGreaterThan(0);
+    writeFileSync(file, ""); // a restore that was cut short, after a kill -9
+    writeFileSync(`${file}-wal`, wal);
+    const again = await start();
+    expect(await join_(again, c.room_id, c.invite.code)).toEqual(internalError);
+    await again.stop();
+    expect(readFileSync(`${file}-wal`).equals(wal)).toBe(true);
+    expect(logs.some((l) => l.includes(c.room_id) && l.includes("can't be opened"))).toBe(true);
+  });
+
   it("don't get in the way", async () => {
     mkdirSync(join(dir, "rooms"), { mode: 0o755 });
     writeFileSync(join(dir, "rooms", "notes.txt"), "hello");
@@ -207,8 +252,40 @@ describe("files that aren't a room's", () => {
 });
 
 describe("rooms that nobody is using", () => {
+  it("stay open for a minute, so that knocking on one costs little", async () => {
+    let t = Date.now();
+    const timers = new Map<object, { at: number; fn: () => void }>();
+    const r = await start({
+      now: () => t,
+      schedule: (at, fn) => {
+        const key = {};
+        timers.set(key, { at, fn });
+        return () => void timers.delete(key);
+      },
+    });
+    const c = await create(r);
+    const room = roomOf(r, c.room_id);
+    for (let i = 0; i < 5; i++) {
+      t += 50_000;
+      await join_(r, c.room_id, "nonsense");
+      expect([...timers.values()].map((x) => x.at)).toEqual([t + MIN]);
+    }
+    expect(r.rooms.loaded()).toEqual([room]);
+    t += MIN;
+    for (const [key, x] of timers) {
+      timers.delete(key);
+      x.fn();
+    }
+    expect(r.rooms.loaded()).toEqual([]);
+
+    await join_(r, c.room_id, "nonsense");
+    expect(timers.size).toBe(1);
+    await r.stop();
+    expect(timers.size).toBe(0);
+  });
+
   it("are closed, and open again as they were", async () => {
-    const r = await start();
+    const r = await start({ idleMs: 30 });
     const c = await create(r);
     await until(() => r.rooms.loaded().length === 0);
     const a = agent(r, c, null);
@@ -249,7 +326,7 @@ describe("timers", () => {
     for (const minutes of [50, 40, 30, 20, 10]) {
       // Each ends sooner than the one before it, so the alarm moves every time.
       await a.ok("lease_acquire", { patterns: [`src/${minutes}.ts`], mode: "exclusive", minutes });
-      expect(armed.size).toBe(1);
+      expect(armed.size).toBeLessThanOrEqual(2); // the alarm, and the one that closes idle rooms
     }
     await r.stop();
     expect(armed.size).toBe(0);
@@ -279,7 +356,7 @@ describe("what fell due while the relay was down", () => {
     await second.stop();
 
     t += 2 * MIN;
-    const third = await start({ now });
+    const third = await start({ now, idleMs: 30 });
     // Nobody connects: the start alone does it.
     await until(() => third.rooms.loaded().length === 0);
     const { state } = roomOf(third, c.room_id).engine;
@@ -333,31 +410,39 @@ describe("a disk that fails", () => {
     a.assertClean();
   });
 
-  it("broken: nothing is acknowledged, and the room starts again from its file", async () => {
-    const r = await start();
-    const c = await create(r);
-    const a = agent(r, c);
-    await a.connect();
-    await a.ok("agent_status", { status: "busy" });
-    const room = roomOf(r, c.room_id);
-    const { db } = room.store;
-    const exec = db.exec.bind(db);
-    db.exec = (sql: string) => {
-      if (sql === "COMMIT") throw Object.assign(new Error("disk I/O error"), { errcode: 10 });
-      exec(sql);
-    };
-    const reply = a.cmd("task_import", { tasks: [task("lost")] }).catch((e: Error) => e.message);
-    expect(await reply).toMatch(/^socket closed/); // no ack, and no err that would settle it
-    await until(() => !r.rooms.loaded().includes(room));
-    const again = await a.connect();
-    expect(again.mode).toBe("events");
-    a.assertClean();
-    const fresh = roomOf(r, c.room_id);
-    expect(fresh).not.toBe(room);
-    expect(fresh.engine.state.tasks).toEqual({});
-    await a.ok("task_import", { tasks: [task("t1")] });
-    expect(logs.filter((l) => l.includes("a write failed"))).toHaveLength(1);
-  });
+  it.each([
+    ["an I/O error", 10],
+    ["a short read, an I/O error with more to it", 522],
+    ["a damaged file", 11],
+    ["a file that is no database any more", 26],
+  ])(
+    "broken (%s): nothing is acknowledged, and the room starts again from its file",
+    async (_, errcode) => {
+      const r = await start();
+      const c = await create(r);
+      const a = agent(r, c);
+      await a.connect();
+      await a.ok("agent_status", { status: "busy" });
+      const room = roomOf(r, c.room_id);
+      const { db } = room.store;
+      const exec = db.exec.bind(db);
+      db.exec = (sql: string) => {
+        if (sql === "COMMIT") throw Object.assign(new Error("disk I/O error"), { errcode });
+        exec(sql);
+      };
+      const reply = a.cmd("task_import", { tasks: [task("lost")] }).catch((e: Error) => e.message);
+      expect(await reply).toMatch(/^socket closed/); // no ack, and no err that would settle it
+      await until(() => !r.rooms.loaded().includes(room));
+      const again = await a.connect();
+      expect(again.mode).toBe("events");
+      a.assertClean();
+      const fresh = roomOf(r, c.room_id);
+      expect(fresh).not.toBe(room);
+      expect(fresh.engine.state.tasks).toEqual({});
+      await a.ok("task_import", { tasks: [task("t1")] });
+      expect(logs.filter((l) => l.includes("a write failed"))).toHaveLength(1);
+    },
+  );
 
   it("broken: the room comes back by itself, for the deadlines that are waiting", async () => {
     const r = await start();
@@ -377,6 +462,80 @@ describe("a disk that fails", () => {
       r.rooms.loaded().find((x) => x !== room)?.engine.state.agents[a.agentId as string]?.status;
     await until(() => status() === "offline");
     expect(r.rooms.loaded()[0]?.alarmAt).toBeGreaterThan(Date.now() + 25 * MIN);
+  });
+
+  it("broken for good: it is tried again after a second, and then once a minute", async () => {
+    let t = Date.now();
+    const timers = new Map<object, { at: number; fn: () => void }>();
+    const r = await start({
+      now: () => t,
+      schedule: (at, fn) => {
+        const key = {};
+        timers.set(key, { at, fn });
+        return () => void timers.delete(key);
+      },
+    });
+    /** Goes to the next timer and runs it. */
+    const next = async (): Promise<number> => {
+      const [key, first] = [...timers].sort((x, y) => x[1].at - y[1].at)[0] ?? [];
+      if (key === undefined || first === undefined) throw new Error("no timer");
+      const waited = Math.max(first.at - t, 0);
+      timers.delete(key);
+      t += waited;
+      first.fn();
+      for (const room of r.rooms.loaded()) await room.settled();
+      return waited;
+    };
+    const c = await create(r);
+    const a = agent(r, c);
+    await a.connect();
+    // From here on every write fails, also after the file has been opened again.
+    const prototype = Object.getPrototypeOf(roomOf(r, c.room_id).store) as { tx: () => unknown };
+    const { tx } = prototype;
+    prototype.tx = function (this: { bad: boolean }) {
+      this.bad = true;
+      throw Object.assign(new Error("disk I/O error"), { errcode: 10 });
+    };
+    try {
+      a.cmd("agent_status", { status: "busy" }).catch(() => {});
+      await until(() => r.rooms.loaded().length === 0);
+      const waits: number[] = [];
+      for (let i = 0; i < 9; i++) waits.push(await next());
+      const total = waits.reduce((x, y) => x + y, 0);
+      expect(waits.filter((ms) => ms > 0)[0]).toBe(1_000);
+      expect(total).toBeGreaterThan(3 * MIN);
+      expect(logs.length).toBeLessThan(20);
+    } finally {
+      prototype.tx = tx;
+    }
+    // And when the disk is well again, so is the room.
+    while (timers.size > 0) await next();
+    expect(roomOf(r, c.room_id).engine.state.agents[a.agentId as string]?.status).toBe("offline");
+  });
+
+  it("a room that can't be opened is tried again every minute, and named once in it", async () => {
+    let t = Date.now();
+    const waits: number[] = [];
+    const first = await start();
+    const c = await create(first);
+    await first.stop();
+    const file = join(dir, "rooms", `${c.room_id}.db`);
+    writeFileSync(file, "this isn't a database, not at all".repeat(200));
+    const r = await start({
+      now: () => t,
+      schedule: (at) => {
+        waits.push(at - t);
+        return () => {};
+      },
+    });
+    expect(waits).toEqual([MIN]);
+    const line = `room ${c.room_id}: can't be opened`;
+    expect(logs).toEqual([line]);
+    for (let i = 0; i < 5; i++) expect((await join_(r, c.room_id, "x")).status).toBe(500);
+    expect(logs).toEqual([line]);
+    t += MIN;
+    await join_(r, c.room_id, "x");
+    expect(logs).toEqual([line, line]);
   });
 
   it("a room whose file is damaged doesn't stop the relay or the other rooms", async () => {

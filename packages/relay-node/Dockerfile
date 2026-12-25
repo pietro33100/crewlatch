@@ -21,6 +21,6 @@ VOLUME /data
 EXPOSE 8787
 # Any answer will do: there is nothing at /, so it is a 404.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:8787/').then(() => process.exit(0), () => process.exit(1))"]
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + process.env.CREWLATCH_RELAY_PORT).then(() => process.exit(0), () => process.exit(1))"]
 # It starts no other processes and handles SIGTERM itself, so it can be PID 1.
 CMD ["node", "/app/relay.js"]

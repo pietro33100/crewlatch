@@ -34,6 +34,13 @@ describe("settings from the environment", () => {
     });
   });
 
+  it("refuses a secret that no request could carry, instead of refusing every request", () => {
+    for (const secret of ["correct horse battery staple", "caf\u00e9", "x".repeat(513)]) {
+      expect(() => settings({ ROOM_CREATE_SECRET: secret }), secret).toThrow(BadSetting);
+    }
+    expect(settings({ ROOM_CREATE_SECRET: "x".repeat(512) }).secret).toHaveLength(512);
+  });
+
   it("refuses a port that isn't one", () => {
     for (const port of ["http", "-1", "65536", "80.5"]) {
       expect(() => settings({ CREWLATCH_RELAY_PORT: port }), port).toThrow(BadSetting);

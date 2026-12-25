@@ -15,6 +15,11 @@ export const LIMITS_NODE = {
   queued: 64 * 1024 * 1024,
   /** Pings in a row that may go unanswered. */
   missedPings: 2,
+  /**
+   * How long a room stays open after its last use. Opening a large one takes
+   * milliseconds that every room waits for, and anybody who knows its id can ask.
+   */
+  idleMs: 60_000,
 } as const;
 
 export const sha256 = (text: string): Promise<string> =>
@@ -29,9 +34,10 @@ export interface RoomDeps {
   log(line: string): void;
   /** Bytes a client may leave unread. */
   maxQueued: number;
+  idleMs: number;
   /** A write failed: this room is finished and has to be opened again. */
   onBroken(room: Room): void;
-  /** No sockets, no alarm and nothing under way: the room can be closed. */
+  /** No sockets, no alarm, nothing under way and not used lately: the room can be closed. */
   onIdle(room: Room): void;
 }
 
@@ -87,6 +93,9 @@ export class Room {
   private tail: Promise<unknown> = Promise.resolve();
   private running = 0;
   private alarm: { at: number; cancel: () => void } | null = null;
+  /** The last time somebody wanted something of it; its own alarm doesn't count. */
+  private usedAt: number | null = null;
+  private idle: (() => void) | null = null;
   private ended = false;
   private n = 0;
 
@@ -151,7 +160,7 @@ export class Room {
   async fire(): Promise<boolean> {
     if (this.alarm === null) return false;
     this.clearAlarm();
-    await this.run(() => this.engine.onAlarm());
+    await this.run(() => this.engine.onAlarm(), false);
     return true;
   }
 
@@ -172,6 +181,7 @@ export class Room {
     if (this.ended) return;
     this.ended = true;
     this.clearAlarm();
+    this.idle?.();
     for (const c of this.conns) {
       if (close === undefined) c.ws.terminate();
       else c.ws.close(close.code, close.reason);
@@ -211,8 +221,9 @@ export class Room {
   }
 
   /** One event at a time, in the order they came (ADR 0003). */
-  private run<T>(fn: () => Promise<T>): Promise<T> {
+  private run<T>(fn: () => Promise<T>, use = true): Promise<T> {
     this.running += 1;
+    if (use) this.usedAt = this.deps.now();
     const step = async (): Promise<T> => {
       try {
         if (this.ended) throw new Error("the room was closed");
@@ -229,10 +240,16 @@ export class Room {
 
   private after(): void {
     if (this.ended) return;
-    if (this.engine.failed) this.deps.onBroken(this);
-    else if (this.running === 0 && this.conns.size === 0 && this.alarm === null) {
-      this.deps.onIdle(this);
+    this.idle?.();
+    this.idle = null;
+    if (this.engine.failed) {
+      this.deps.onBroken(this);
+      return;
     }
+    if (this.running > 0 || this.conns.size > 0 || this.alarm !== null) return;
+    const until = this.usedAt === null ? 0 : this.usedAt + this.deps.idleMs;
+    if (until <= this.deps.now()) this.deps.onIdle(this);
+    else this.idle = this.deps.schedule(until, () => this.after());
   }
 
   private setAlarm(at: number): void {

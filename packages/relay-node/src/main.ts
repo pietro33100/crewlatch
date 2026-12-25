@@ -3,6 +3,7 @@
 // environment (docs/self-host.md). `crewlatch relay dev` imports startRelay from it.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { SECRET } from "../../relay-cloudflare/src/engine/auth.js";
 import { FolderInUse } from "./rooms.js";
 import { type Relay, type RelayOptions, startRelay } from "./server.js";
 
@@ -15,15 +16,23 @@ type Env = Readonly<Record<string, string | undefined>>;
 const given = (env: Env, name: string): string | undefined =>
   env[name] === "" ? undefined : env[name];
 
+/** Going on with one that is no good would look like a relay that refuses everybody, for no reason. */
 const createSecret = (env: Env): string | undefined => {
   const file = given(env, "ROOM_CREATE_SECRET_FILE");
-  if (file === undefined) return given(env, "ROOM_CREATE_SECRET");
-  try {
-    return readFileSync(file, "utf8").trim();
-  } catch {
-    // Going on would look like a relay that refuses everybody, for no reason.
-    throw new BadSetting("ROOM_CREATE_SECRET_FILE can't be read");
+  let secret = given(env, "ROOM_CREATE_SECRET");
+  if (file !== undefined) {
+    try {
+      secret = readFileSync(file, "utf8").trim();
+    } catch {
+      throw new BadSetting("ROOM_CREATE_SECRET_FILE can't be read");
+    }
   }
+  if (secret !== undefined && secret !== "" && !SECRET.test(secret)) {
+    throw new BadSetting(
+      "the create secret must be up to 512 letters, digits and signs, without spaces",
+    );
+  }
+  return secret;
 };
 
 export const settings = (env: Env): RelayOptions => {
