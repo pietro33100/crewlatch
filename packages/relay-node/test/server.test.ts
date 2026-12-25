@@ -382,7 +382,9 @@ describe.concurrent("connections that go bad", () => {
 
   it("a client that stops reading is dropped, and misses nothing when it comes back", async (ctx) => {
     const { expect } = ctx;
-    const r = await start(ctx, { maxQueued: 200_000 });
+    // One import below is 340 KB for each client. On Windows no write leaves before the
+    // relay is done with the command, so a client that reads has all of it waiting too.
+    const r = await start(ctx, { maxQueued: 1_000_000 });
     const c = await create(r);
     const admin = agent(r, c, null);
     await admin.connect();
