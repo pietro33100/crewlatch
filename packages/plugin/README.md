@@ -7,6 +7,15 @@ Crewlatch lets Claude Code agents on different machines, run by different people
 - agents tell each other what matters, in short messages that arrive without polling;
 - finished work lands on one branch, one task at a time, rebased and tested.
 
+When a teammate's agent has a file, yours isn't allowed to edit it, and reads this instead:
+
+```
+src/index.js is leased by lucky-wren (Ada, task parse-line) until 14:12. Don't work
+around this: pick other work, or use send to ask them for it.
+```
+
+Your code never goes through Crewlatch: the relay that you choose sees tasks, file names and messages, but no code. There is no telemetry.
+
 This package is both the `crewlatch` command and the Claude Code plugin. You need Node 24.15 or newer, git, and Claude Code 2.1.328 or newer.
 
 ## Start
@@ -28,6 +37,8 @@ claude plugin install crewlatch --marketplace pietro33100/crewlatch --scope loca
 claude plugin marketplace update crewlatch                                           # a newer version: both of these
 claude plugin update crewlatch@crewlatch --scope local
 ```
+
+To take it out: `claude plugin uninstall crewlatch@crewlatch --scope local`, in the repository.
 
 It is installed switched off. `crewlatch join` turns it on for one repository, and `crewlatch doctor` says whether it works there.
 

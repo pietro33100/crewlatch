@@ -21,13 +21,14 @@ const VERSION = pluginVersion();
 /** Claude Code names it after the plugin and its marketplace. */
 const DATA = "crewlatch-crewlatch";
 
-/** The one line of the README's quickstart that begins like this. */
-const quickstart = (start: string): string => {
-  const readme = readFileSync(join(PLUGIN, "..", "..", "README.md"), "utf8");
-  const found = readme.split(/\r?\n/).filter((l) => l.startsWith(`npx crewlatch ${start}`));
+/** The one command in the README that begins like this. */
+const readme = (start: string): string => {
+  const lines = readFileSync(join(PLUGIN, "..", "..", "README.md"), "utf8").split(/\r?\n/);
+  const found = lines.filter((l) => l.startsWith(start));
   expect(found, start).toHaveLength(1);
-  return found[0] as string;
+  return (found[0] as string).replace(/ +#.*/, "");
 };
+const quickstart = (start: string): string => readme(`npx crewlatch ${start}`);
 /** What npx itself asks, the first time. */
 const DOWNLOAD = ["Ok to proceed? (y)", "y"] as const;
 
@@ -128,6 +129,17 @@ describe.concurrent("a published Crewlatch", () => {
         const doctor = await shop.typed("npx crewlatch doctor", bo.repo, bo.env, []);
         expect(doctor.out).not.toContain(DOWNLOAD[0]);
         expect(doctor.out).toContain(`The Crewlatch plugin ${VERSION} is on in this repo`);
+
+        const out = await shop.run(readme("claude plugin uninstall"), bo.repo, bo.env);
+        expect(out.code, out.out).toBe(0);
+        expect(await bo.plugin()).toEqual([]);
+        // What the README says stays: the token's folder, and the rule for the tools.
+        expect(readdirSync(join(bo.repo, ".git", "crewlatch"))).toContain("credentials.json");
+        const settings = readFileSync(join(bo.repo, ".claude", "settings.local.json"), "utf8");
+        expect(JSON.parse(settings)).toEqual({
+          permissions: { allow: ["mcp__plugin_crewlatch_crewlatch__*"] },
+          enabledPlugins: {},
+        });
 
         // Nothing but our own package was fetched: what npm asks on top is its audit.
         const other = shop.asked.filter((a) => !/^GET \/crewlatch(\/-\/|$)|\/security\//.test(a));
