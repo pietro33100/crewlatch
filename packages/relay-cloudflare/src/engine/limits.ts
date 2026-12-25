@@ -5,7 +5,13 @@ export const LIMITS_RELAY = {
   /** Sockets per room, and of those, sockets that haven't said hello yet. */
   sockets: 256,
   unauthedSockets: 32,
-  /** One member's share: the rest is for the others, an admin who removes them included. */
+  /**
+   * Places that only admins get: whoever fills the rest, an admin gets in and
+   * can remove them. A limit per member isn't enough for that, because one
+   * person with an invite can join more than once.
+   */
+  adminSockets: 24,
+  /** One member's share, so that a program gone wrong leaves room for the others. */
   socketsPerMember: 100,
   /** Failed hellos before the socket is closed with 4401. */
   helloFailures: 3,

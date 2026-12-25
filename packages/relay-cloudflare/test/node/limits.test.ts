@@ -134,7 +134,7 @@ describe("socket caps", () => {
     expect(r.engine.admit()).toEqual({ ok: false, status: 429, message: "too many connections" });
   });
 
-  it("caps one member's share, so that nobody can keep an admin out", async () => {
+  it("caps one member's share", async () => {
     const r = new TestRelay();
     const c = await r.createRoom();
     const { token, member_id } = await r.join(c.invite.code);
@@ -162,6 +162,52 @@ describe("socket caps", () => {
     const { conn: admin } = await r.connect(c.token, {});
     await r.ok(admin, "member_revoke", { member_id });
     expect(r.engine.stats().sockets).toBeLessThanOrEqual(2);
+  });
+
+  it("keeps places for admins, however often one person joins with one invite", async () => {
+    const r = new TestRelay();
+    const c = await r.createRoom();
+    const joined = [];
+    for (const name of ["Bo", "Bo 2", "Bo 3"]) joined.push(await r.join(c.invite.code, name));
+    let open = 0;
+    for (const { token } of joined) {
+      for (let i = 0; i < LIMITS_RELAY.socketsPerMember; i++) {
+        if (!r.engine.admit().ok) break;
+        const s = await r.open();
+        await r.engine.onFrame(s, JSON.stringify({ v: 1, kind: "hello", token }));
+        if (s.closed === null) open += 1;
+        else expect(s.closed.code).toBe(4429);
+      }
+    }
+    expect(open).toBe(
+      LIMITS_RELAY.sockets - LIMITS_RELAY.unauthedSockets - LIMITS_RELAY.adminSockets,
+    );
+    // Every place that is kept can be used, and one is enough to end it.
+    const admins = [];
+    for (let i = 0; i < LIMITS_RELAY.adminSockets; i++) {
+      expect(r.engine.admit()).toEqual({ ok: true });
+      admins.push((await r.connect(c.token, {})).conn);
+    }
+    expect(admins.every((a) => a.closed === null)).toBe(true);
+    for (const { member_id } of joined) {
+      await r.ok(admins[0] as FakeConn, "member_revoke", { member_id });
+    }
+    expect(r.engine.stats().sockets).toBe(LIMITS_RELAY.adminSockets);
+  });
+
+  it("counts a connection that names an agent and doesn't take its place", async () => {
+    const r = new TestRelay();
+    const c = await r.createRoom();
+    const { token } = await r.join(c.invite.code);
+    const say = async (more: object): Promise<FakeConn> => {
+      const s = await r.open();
+      await r.engine.onFrame(s, JSON.stringify({ v: 1, kind: "hello", token, ...more }));
+      return s;
+    };
+    await say({ agent: { machine_label: "bo" } });
+    const agent_id = Object.keys(r.engine.state.agents)[0];
+    for (let i = 1; i < LIMITS_RELAY.socketsPerMember; i++) await say({});
+    expect((await say({ agent_id })).closed?.code).toBe(4429);
   });
 });
 

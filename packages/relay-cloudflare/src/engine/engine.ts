@@ -506,13 +506,9 @@ export class RoomEngine {
       this.failHello(conn, m, "unauthorized", "unknown or revoked token");
       return;
     }
-    // An agent that reconnects takes its old socket's place, so that one doesn't count.
-    const others = this.authedConns().filter((c) => {
-      const o = c.meta() as Authed;
-      return o.member_id === member.id && (o.agent_id === null || o.agent_id !== f.agent_id);
-    });
-    if (others.length >= LIMITS_RELAY.socketsPerMember) {
-      this.out.send(conn, errFrame("rate_limited", "this member has too many connections"));
+    const full = this.noPlaceFor(member, f);
+    if (full !== null) {
+      this.out.send(conn, errFrame("rate_limited", full));
       this.drop(conn, CLOSE.full, "full", now);
       return;
     }
@@ -565,6 +561,22 @@ export class RoomEngine {
     this.heard.set(conn.id, now);
     this.buckets.set(conn.id, new RateLimiter(now));
     this.out.send(conn, this.welcome(member, agent, f.last_seq));
+  }
+
+  /** Why this member can't have one more connection, or null if they can. */
+  private noPlaceFor(member: Member, f: HelloFrame): string | null {
+    const { sockets, unauthedSockets, adminSockets, socketsPerMember } = LIMITS_RELAY;
+    // An agent that reconnects takes its old socket's place, so that one doesn't count.
+    const back = f.agent === undefined ? undefined : f.agent_id;
+    const open = this.authedConns()
+      .map((c) => c.meta() as Authed)
+      .filter((o) => back === undefined || o.agent_id !== back || o.member_id !== member.id);
+    if (open.filter((o) => o.member_id === member.id).length >= socketsPerMember) {
+      return "this member has too many connections";
+    }
+    if (member.role === "admin") return null; // admit() has looked at the total
+    const members = open.filter((o) => own(this.s.members, o.member_id)?.role !== "admin").length;
+    return members >= sockets - unauthedSockets - adminSockets ? "the room is full" : null;
   }
 
   private welcome(
