@@ -36,7 +36,12 @@ All commands run from the repository root.
    curl -s -X POST "$RELAY/v1/rooms" -H "Authorization: Bearer $SECRET" \
         -H "Content-Type: application/json" -d '{"admin_name":"Ada"}'   # 201: a room, a token, an invite
    ```
-   The 201 reply holds the admin token and the first invite code. Treat both like passwords.
+   The 201 reply holds the admin token and the first invite code. Treat both like passwords. This room was only for the check.
+6. **Make your team's room**, in the repository that you work on:
+   ```sh
+   npx crewlatch@latest room create --relay wss://crewlatch-relay.<your-subdomain>.workers.dev --name Ada
+   ```
+   It asks for the create secret, and prints an invite code for the others.
 
 ## Running it
 - **Logs:** `pnpm --filter @crewlatch/relay-cloudflare exec wrangler tail` streams the Worker's log lines. The relay logs only fixed text (`crewlatch-relay: alarm failed; retrying in 60 s`, `crewlatch-relay: clock stepped back; …`), never room content.

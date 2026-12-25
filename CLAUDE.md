@@ -10,7 +10,7 @@ Crewlatch lets Claude Code agents on different machines, run by different people
 - `docs/MASTER_PROMPT.md` (the v0.1 spec);
 - `docs/DESIGN.md` (how we build it);
 - `docs/adr/` (decisions);
-- `docs/AMENDMENTS.md` (spec changes: A1–A21, all approved);
+- `docs/AMENDMENTS.md` (spec changes: A1–A21, all approved); `docs/security.md` (each §12 requirement and its test);
 - `PROGRESS.md` (phase status, next steps, known issues).
 
 Read PROGRESS first in every session.
@@ -39,7 +39,9 @@ pnpm --filter @crewlatch/relay-node bench         # latency p50/p99, 50 agents; 
 pnpm --filter @crewlatch/plugin build             # bundles into packages/plugin/dist, relay.js included
 pnpm test:contract       # the real `claude` + the built plugin, against a stub: no tokens
 pnpm demo                # two sessions by hand; --auto runs them with haiku on your login
+pnpm demo --release      # the v0.1 acceptance: two people, four tasks, the packed npm package; on your login
 pnpm demo --clean        # removes what demos left in your Claude Code config; --dry-run only lists it
+node packages/plugin/scripts/pack.ts --tgz   # the npm package, into packages/plugin/release (git-ignored)
 ```
 `pnpm test` runs seven vitest projects: `core`, `local`, `cli`, `plugin` (the built bundles against `wrangler dev`), `relay-engine` (the relay engine on `node:sqlite`, with coverage), `relay-workerd` (the Worker and Durable Object on workerd; v8 coverage works there too) and `relay-node` (the Node relay, its bundle as a process included). The last two share a suite, `relay-cloudflare/test/harness/suite/`: a rule for every relay is tested there. With `--project X --coverage`, the coverage globs match nothing and it reports 0/0 with exit 0: use the unfiltered `pnpm test:cov`.
 
@@ -106,20 +108,25 @@ packages/local/      the plugin's MCP server and command hooks (Phase 3; ADR 001
   src/data.ts        files under CLAUDE_PLUGIN_DATA, one per fact
   src/client/        WebSocket client for protocol v1 (the CLI uses it too)
   test/support/      World (repo + relay engine + agents), McpClient
-packages/cli/        `crewlatch`: room create, invite, join, say, tasks, merge, guard, pause, resume, relay dev, doctor
+packages/cli/        `crewlatch`: room create, invite, join, members, say, tasks, merge, guard, pause, resume, relay dev, doctor
+  src/rooms.ts       room create, invite, join; place.ts = their git work, plugin.ts = installing and enabling the plugin (A21)
+  src/person.ts      is a person at the terminal, and did they say yes; claude.ts = finding and running `claude`
   src/relay-dev.ts   runs the bundled Node relay in-process, and finds its create secret for room create
   src/tasks/         tasks.yaml: file.ts reads and writes it, check.ts is pure, commands.ts, publish.ts (A20)
   src/merge/         `crewlatch merge`: merge.ts = the flow, git.ts, commands.ts = what it runs (A10), lockfile.ts
   src/guard/         install.ts, and hook.ts = what pre-commit and pre-push decide (ADR 0014)
   src/doctor/        the checks; behaviours.ts = U1 to U4; stats.ts = `--stats`
   src/probe/         runs the real `claude` in a sandbox against stub.ts, an API stand-in
-packages/plugin/     manifest, .mcp.json, hooks/, skill, commands, bin/crewlatch, compat.json
+packages/plugin/     manifest, .mcp.json, hooks/, skill, commands, bin/crewlatch, compat.json; README.md is the npm page
   scripts/build.ts   bundles local, cli, guard, waiter, session-start and relay into dist/ (git-ignored)
-  demo/              docs/demo.md's script; clean.ts = `--clean`
+  scripts/pack.ts    the npm package from an allow-list (ADR 0016); licenses/ = texts for what the MCP SDK bundles
+  demo/              docs/demo.md's scripts: main.ts, release.ts (with project/ and examples/tasks.yaml), stage.ts, clean.ts
   test/integration/  the bundles as real processes, against wrangler dev
-  test/contract/     U1–U4, leases, slow gates, messages, tasks and their merges, crash, doctor, --clean in the real Claude Code
+  test/contract/     U1–U4, leases, slow gates, messages, tasks and their merges, crash, doctor, --clean, npx and the install
+                     (against a stub of npm and GitHub, support/shop.ts) in the real Claude Code
 spikes/              Phase 0 throwaway experiments (not product code)
 docs/                spec, design, ADRs, research
+.claude-plugin/      the marketplace entry; its version, plugin.json's and CHANGELOG's are one (a test compares them)
 ```
 ## Conventions
 - TypeScript strict, ESM, Node ≥ 24.15. CI runs Ubuntu and Windows on Node 24 and 26.
@@ -132,4 +139,5 @@ docs/                spec, design, ADRs, research
 - **Hooks:** `_hook` returns `{}`, a deny, or `additionalContext`, and never `allow`. Calls can repeat (F39), so handlers are idempotent. What Claude reads is built in `render.ts`, within its budgets, with peer text labelled.
 - **The local process keeps running** whatever goes wrong: a crash in an interactive session switches the edit gate off (F7). Never write to stdout there; that is the MCP stream.
 - Biome formats the code: 2 spaces, double quotes, width 100. Markdown isn't formatted.
+- On Windows git is started by its full path: use `GIT` from `local/src/program.ts`, never `"git"`.
 - Commit messages are conventional (`feat(core): …`, `test(core): …`, `docs: …`).

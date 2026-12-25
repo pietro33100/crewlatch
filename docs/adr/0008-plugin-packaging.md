@@ -2,6 +2,7 @@
 
 - Status: Accepted. Node ≥ 24.15 was chosen on 2026-12-19 (§15 Q3), with native Windows in scope (§15 Q4).
 - Updated 2026-12-22 (Phase 3, approved with its plan): the CLI ships inside the plugin.
+- Updated 2026-12-25 (Phase 8, A21): ADR 0016 has how the plugin is delivered and enabled. It replaces the point on enablement below: that is per person now, in `.claude/settings.local.json`.
 - Date: 2026-12-19
 
 ## Context

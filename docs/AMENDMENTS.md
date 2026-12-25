@@ -221,3 +221,5 @@ Each item's decision is recorded under its heading.
   - `crewlatch members`, `members remove <name or id>` and `invite --cancel <id>` are new. Spec §7 and §12 want invites and tokens to be revocable; the relay could do it, and no command did. Only an admin can use the last two, and Claude can't remove anyone.
   - One member can have at most 100 of a room's 256 connections.
   - `tasks publish` offers to settle this clone's own copies afterwards, after a yes. It used to print a git command only.
+  - `crewlatch merge` reminds the author if the task was to publish a contract and hasn't, and a claim's answer names the tool for it. In the v0.1 demo a session merged without publishing, and nothing had told it.
+  - Releases go through npm's staging: the workflow hands a version in, and a person approves it with two-factor authentication (F82). The plan had the workflow publish by itself.

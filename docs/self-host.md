@@ -13,8 +13,8 @@ One process and one folder. It does the same as the Cloudflare relay (`docs/depl
 ## On one machine
 
 ```sh
-crewlatch relay dev                          # ws://127.0.0.1:8787, until Ctrl-C
-crewlatch room create --relay ws://127.0.0.1:8787 --name Ada
+npx crewlatch@latest relay dev               # ws://127.0.0.1:8787, until Ctrl-C
+npx crewlatch@latest room create --relay ws://127.0.0.1:8787 --name Ada
 ```
 
 The rooms are in `~/.crewlatch/relay`, and are there again the next time. So is the secret for making rooms, which `room create` finds by itself. `--data <folder>` puts both somewhere else; pass that folder's secret in `CREWLATCH_CREATE_SECRET`. Nobody else can reach this relay.
@@ -50,7 +50,7 @@ You need Docker, this repository, and a name that points to the server, such as 
    Any proxy or tunnel will do that passes WebSockets on and leaves a quiet connection open for at least a minute.
 5. **Make a room**, on your own machine, in the repository your team works on:
    ```sh
-   crewlatch room create --relay wss://relay.example.com --name Ada    # asks for the create secret
+   npx crewlatch@latest room create --relay wss://relay.example.com --name Ada    # asks for the create secret
    ```
 
 ## On a server, without Docker

@@ -88,7 +88,7 @@ Fail-open is the default (`onFailure` is unset), as the spec wants. A not-yet-co
 - Without `.crewlatch.json` at the git root of `cwd`, `tools/list` returns `[]` and `_hook` returns `{}` at once.
 - `session-start.js` prints nothing.
 - `waiter.js` exits 0 at once. It is async, so it never blocks the session.
-- **Enablement is project-scoped** (spec §4): `plugin.json` sets `defaultEnabled: false`, and `crewlatch join` sets `enabledPlugins` for the repo in `.claude/settings.json` (F25). Each user installs the plugin once. `defaultEnabled: false` also applies to `--plugin-dir` (F40), so until there is a marketplace (Phase 8) sessions start with `--settings '{"enabledPlugins":{"crewlatch@inline":true}}'`, and `join` prints that line instead of writing settings.
+- **Enablement is project-scoped** (spec §4): `plugin.json` sets `defaultEnabled: false`, and `crewlatch join` and `room create` install and enable it for one person in one repo, in `.claude/settings.local.json`, after a yes (A21, ADR 0016). `defaultEnabled: false` also applies to `--plugin-dir` (F40), so sessions on a build from a checkout start with `--settings '{"enabledPlugins":{"crewlatch@inline":true}}'`, and there `join` prints that line instead of installing anything.
 
 **Permission prompts.** Plugins can't ship allow rules (F27). `crewlatch join` asks the human once, y/N, whether to add `mcp__plugin_crewlatch_crewlatch__*` to the repo's `.claude/settings.local.json`. If that file isn't already ignored, it adds it to `.git/info/exclude`, so it never gets committed. With a no, the prompts stay. Nothing a peer sends can change permissions (invariant 9). Hooks need no permissions. (A12)
 
