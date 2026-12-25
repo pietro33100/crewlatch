@@ -26,7 +26,14 @@ describe("the engine is host-neutral", () => {
   const files = readdirSync(DIR).filter((f) => f.endsWith(".ts"));
   it("has its files", () => {
     expect(files).toEqual(
-      expect.arrayContaining(["engine.ts", "host.ts", "ids.ts", "limits.ts", "outbox.ts"]),
+      expect.arrayContaining([
+        "engine.ts",
+        "host.ts",
+        "http.ts",
+        "ids.ts",
+        "limits.ts",
+        "outbox.ts",
+      ]),
     );
   });
   it.each(files)("%s uses no runtime globals", (f) => {

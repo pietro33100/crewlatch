@@ -52,6 +52,7 @@ import {
 } from "@crewlatch/core";
 import { sameDigest } from "./auth.js";
 import type { Conn, ConnMeta, Host, HttpReply } from "./host.js";
+import { httpError } from "./http.js";
 import { newId, newInviteCode, newToken, normalizeInvite } from "./ids.js";
 import { LIMITS_RELAY, RateLimiter } from "./limits.js";
 import { Outbox } from "./outbox.js";
@@ -104,10 +105,6 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   internal: 500,
 };
 
-const httpError = (status: number, code: ErrorCode, message: string): HttpReply => ({
-  status,
-  body: { code, message },
-});
 const INVITE_REFUSED = httpError(403, "forbidden", "invalid or expired invite");
 
 const own = <T>(rec: Record<string, T>, key: string): T | undefined =>
