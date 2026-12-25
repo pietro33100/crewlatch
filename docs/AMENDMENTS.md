@@ -209,3 +209,10 @@ Each item's decision is recorded under its heading.
   - A merge refuses if the room and `.crewlatch.json` name different integration branches.
   - `tasks publish` lets git and ssh ask you for a password.
   - After the ultrareview: a setting in `.crewlatch.json` that a version doesn't know is left out and named, instead of turning Crewlatch off. `tasks publish` refuses new ones, so that a typo doesn't get through.
+
+## A21. The release: what the spec leaves open (§5 limits, §8 plugin, §9 branches, §11 Phase 8)
+- **Decision (2026-12-25): approved with the Phase 8 plan.** Built in Phase 8 (ADR 0016).
+- **One npm package, `crewlatch`, holds the plugin and the command.** `.claude-plugin/marketplace.json` at the root of this repo lists the plugin with an `npm` source, pinned to an exact version. The install id is `crewlatch@crewlatch`. Spec §11 lists a marketplace entry and an npm package for the CLI separately.
+- **The plugin is enabled per person and repo**, in `.claude/settings.local.json`, by `join` and `room create`, after a yes. DESIGN §3 and ADR 0008 had planned the committed `.claude/settings.json`. This way no repo gets a new committed file, and nobody gets a plugin that they didn't ask for. It is installed with `--scope local` (F77).
+- **`room create` can put `.crewlatch.json` on the integration branch, and `join` can fetch it from there and switch to that branch.** Until now both only printed the git commands. Only after a yes from a person, in a terminal outside Claude Code; otherwise they still print them. The v0.1 demo asks for zero git commands from people.
+- **A limit on leased patterns: 10,000 in a room, 2,500 per agent.** Without it, 2,000 leases of 50 long patterns could add about 50 MB to a room's state, against 128 MB of memory for a Durable Object. Now leases stay under about 5 MB. A claim takes at most 50 patterns.

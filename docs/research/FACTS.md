@@ -114,3 +114,10 @@ These facts were verified against Claude Code **2.1.353**, Node 24.18 and macOS 
 - F73: On pre-push's stdin the first field is what was typed as the source, spaces included: `HEAD^{/an old one}`. Only the last three fields have a fixed place.
 - F74: When a rebase stops because a commit can't be made, though nothing conflicts (signing fails), `git rebase --continue` refuses with "you have staged changes", also after the cause is gone. After a resolved conflict it does go on.
 - F75: A rebase leaves submodules at the commits they were at, and `git status` then shows them as changed.
+
+**Phase 8 additions** (Claude Code 2.1.358 and npm 11.16.0 against the token-free stub and a registry stub, 2026-12-25; `spikes/j-npm-install`):
+
+- F76: **A plugin can come from an `npm` source**, and from an `http` registry on 127.0.0.1 if that is the user's own default one (`npm_config_registry`). So an install can be tested without publishing. Install scripts never run (docs).
+- F77: **`claude plugin update` can update the wrong copy.** Enabling a plugin in `.claude/settings.local.json` adds an install record for that repo (`local`) beside the user's. A plain update in the repo changes only the `local` record and reports success, and sessions go on loading the user's version. With `install --scope local` there is one record, and the update works.
+- F78: `npm trust` needs a package that exists, so a package's first version can't be published with trusted publishing (npm's docs, 2026-12-25).
+- F79: `claude plugin validate` says that claude.ai refuses plugins with files in `bin/`. Claude Code loads them.
