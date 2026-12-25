@@ -63,7 +63,7 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
   The last condition keeps invariant 2 simple: whatever moves lies inside the request, which has just been checked against every other lease. A first version moved the lease whole, files that weren't asked for included, and broke the invariant when the old agent held one of those files through a second lease. The random walks found it in CI.
 - When `shared_paths` changes, existing leases keep their modes.
 - `checkEdit` refuses a path of `**` or ending in `/**` as `invalid`: a file literally named `**` is legal on POSIX, but it would read as a directory prefix.
-- **Budget:** each agent may hold up to 500 of the room's 2,000 leases, so one agent can't starve the rest. An agent near the cap should lease a directory instead of single files.
+- **Budget:** each agent may hold up to 500 of the room's 2,000 leases, and 2,500 of its 10,000 leased patterns (A21), so one agent can't starve the rest. The patterns are what bounds the size of a room's leases, at about 5 MB. An agent near the cap should lease a directory instead of single files.
 - **Overlap queries** go through an index of pattern bases (exact paths, `dir/**` prefixes, and every pattern filed under its ancestor directories), kept up to date by diffing lease objects. It is memoization only: the answers are those of `overlaps` over every live lease, which a reference test checks.
 
 ### Tasks
@@ -138,6 +138,7 @@ The spec fixes the domain model (§5), the invariants (§6) and the authorizatio
   - 50 connected agents, and 200 agent records;
   - 500 tasks;
   - 2,000 leases, at most 500 per agent;
+  - 10,000 leased patterns, at most 2,500 per agent (A21). Expired leases count until the next tick removes them, and a room from before this limit keeps what it has;
   - 200 contracts;
   - 100 `shared_paths`;
   - 1,000 messages in the ring.

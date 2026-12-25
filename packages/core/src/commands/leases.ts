@@ -7,12 +7,15 @@ import type { LeaseEndReason } from "../events.js";
 import { exclusiveConflict, isLive, splitShared, yieldingLeases } from "../leasing.js";
 import { LIMITS, MINUTE_MS } from "../limits.js";
 import type { Payload } from "../schemas.js";
-import { ACTIVE_STATUSES, type LeaseMode, own } from "../state.js";
+import { ACTIVE_STATUSES, type Lease, type LeaseMode, own } from "../state.js";
 import type { Tx } from "../tx.js";
 
 /** Holder name for a conflict message: names are constrained (§12), never free text. */
 export const holderName = (tx: Tx, agentId: string): string =>
   own(tx.s.agents, agentId)?.name ?? "another agent";
+
+const patternCount = (leases: readonly Lease[]): number =>
+  leases.reduce((n, l) => n + l.patterns.length, 0);
 
 /** Emits one lease per non-empty mode; returns the new ids, exclusive first. */
 export const grantLeases = (
@@ -31,9 +34,16 @@ export const grantLeases = (
   if (Object.keys(tx.s.leases).length + wanted > LIMITS.leases) {
     fail("too_large", "the room has too many leases");
   }
-  const mine = Object.values(tx.s.leases).filter((l) => l.holder === holder).length;
-  if (mine + wanted > LIMITS.leasesPerAgent) {
+  const mine = Object.values(tx.s.leases).filter((l) => l.holder === holder);
+  const more = parts.exclusive.length + parts.shared.length;
+  if (
+    mine.length + wanted > LIMITS.leasesPerAgent ||
+    patternCount(mine) + more > LIMITS.patternsPerAgent
+  ) {
     fail("too_large", "this agent holds too many leases; release some or lease a directory");
+  }
+  if (patternCount(Object.values(tx.s.leases)) + more > LIMITS.patterns) {
+    fail("too_large", "the room has too many leased files; lease directories instead");
   }
   const ids: string[] = [];
   for (const [mode, patterns] of modes) {

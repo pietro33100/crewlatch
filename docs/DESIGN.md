@@ -267,7 +267,7 @@ This is as spec §9, with these clarifications:
 - **Single writer:** Node runs one queue per room, with `apply` and the SQLite commit finishing before the ack. The DO relies on its input gate plus `transactionSync` (F31). In both, frames reporting a commit wait until it is durable (ADR 0010's outbox).
 - **Timers:** one timer or alarm per room, at the earliest deadline. Node's looks at the clock at least once a minute, and at its start every room is opened once, for what fell due meanwhile. Every read also checks expiry, with `now` injected. The relay reads its clock once per inbound event, and core clamps it to the room's last event (ADR 0010).
 - **Limits (defaults):**
-  - 50 agents, 500 tasks and 2,000 leases per room;
+  - 50 agents, 500 tasks, 2,000 leases and 10,000 leased patterns per room (A21);
   - message text ≤ 500 chars and summary ≤ 1,000;
   - 20 commands per second per connection, with a burst of 40;
   - 256 sockets per room, at most 32 of them before `hello` (a newcomer closes the oldest); 100 usable invites.

@@ -150,18 +150,19 @@ describe("one agent can't take the whole lease budget", () => {
     );
   });
 
-  it("answers conflicts quickly with the room full of wide leases", () => {
+  // As many leases as fit, and as many patterns (A21).
+  it("answers conflicts quickly with the room full of leases", () => {
     const room = new Room();
     const agents = ["a1", "a2", "a3", "a4"];
     for (const [n, a] of agents.entries()) {
       for (let i = 0; i < LIMITS.leasesPerAgent - 1; i++) {
-        const patterns = Array.from({ length: 50 }, (_, j) => `p${n}/d${i}/f${j}.ts`);
+        const patterns = Array.from({ length: 5 }, (_, j) => `p${n}/d${i}/f${j}.ts`);
         room.okAs(a, "lease_acquire", { patterns, mode: "exclusive", minutes: 600 });
       }
     }
     room.tasks(
       Array.from({ length: 60 }, (_, i) =>
-        task(`t${i}`, { touches: [`p${i % 4}/d${i}/f${i % 50}.ts`, `free/${i}.ts`] }),
+        task(`t${i}`, { touches: [`p${i % 4}/d${i}/f${i % 5}.ts`, `free/${i}.ts`] }),
       ),
     );
     const start = performance.now();

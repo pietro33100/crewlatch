@@ -14,6 +14,12 @@ export const LIMITS = {
   leases: 2000,
   /** One agent's share of the room's leases, so no agent can starve the rest. */
   leasesPerAgent: 500,
+  /**
+   * Leased patterns in the room, and one agent's share (A21). At 512 characters
+   * each this is what bounds the size of a room's leases: about 5 MB.
+   */
+  patterns: 10_000,
+  patternsPerAgent: 2_500,
   contracts: 200,
   /** Messages kept in room state (a ring); older ones stay in the event log. */
   messages: 1000,
