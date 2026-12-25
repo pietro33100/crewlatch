@@ -351,7 +351,8 @@ export class RoomEngine {
       if (this.hellos.has(conn.id)) this.closedMidHello.add(conn.id);
       this.forget(conn);
       if (m.phase === "authed" && m.agent_id !== null && !this.hasSocket(m.agent_id, conn)) {
-        this.system("agent_disconnect", { agent_id: m.agent_id }, now);
+        // If that has to be tried again, this socket mustn't pass for the agent's.
+        if (!this.takeOffline(m.agent_id, now)) conn.setMeta({ phase: "closed" });
       }
     });
   }
@@ -795,9 +796,25 @@ export class RoomEngine {
       for (const id of Object.keys(this.s.agents).sort()) {
         const a = own(this.s.agents, id);
         if (a !== undefined && a.status !== "offline" && !this.hasSocket(id)) {
-          this.system("agent_disconnect", { agent_id: id }, now);
+          if (!this.takeOffline(id, now)) break;
         }
       }
+    }
+  }
+
+  /**
+   * An agent's last socket is gone. If that can't be stored (a full disk), the
+   * next event reconciles again, and the alarm sees to it that there is one:
+   * nothing else would ever notice, and its work would stay claimed for good.
+   */
+  private takeOffline(agentId: string, now: number): boolean {
+    try {
+      this.system("agent_disconnect", { agent_id: agentId }, now);
+      return true;
+    } catch {
+      this.reconciled = false;
+      this.host.log("an agent left, and that couldn't be stored; trying again");
+      return false;
     }
   }
 
@@ -901,7 +918,7 @@ export class RoomEngine {
     this.forget(conn);
     this.out.close(conn, code, reason);
     if (m.phase === "authed" && m.agent_id !== null && !this.hasSocket(m.agent_id)) {
-      this.system("agent_disconnect", { agent_id: m.agent_id }, now);
+      this.takeOffline(m.agent_id, now);
     }
   }
 
@@ -940,6 +957,9 @@ export class RoomEngine {
           m.opened_at + LIMITS_RELAY.helloMs + 1,
         );
       }
+    }
+    if (!this.reconciled) {
+      target = Math.min(target ?? Number.POSITIVE_INFINITY, now + LIMITS_RELAY.alarmRetryMs);
     }
     if (target === null) return;
     if (this.armedAt !== null && this.armedAt > now && this.armedAt <= target) return;

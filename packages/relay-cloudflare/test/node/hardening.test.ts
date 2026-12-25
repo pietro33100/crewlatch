@@ -125,6 +125,83 @@ describe("a commit that fails", () => {
   });
 });
 
+describe("an agent that goes while nothing can be stored", () => {
+  const GRACE = 10 * MIN;
+  const setup = async () => {
+    const r = new TestRelay();
+    const c = await r.createRoom({ abandon_grace_min: 10 });
+    const admin = await r.connect(c.token, {});
+    await r.ok(admin.conn, "task_import", { tasks: [task("t1")], approve: true });
+    const a = await r.connect(c.token);
+    await r.ok(a.conn, "claim_task", { id: "t1" });
+    const id = (a.welcome.agent as { id: string }).id;
+    const status = () => r.engine.state.agents[id]?.status;
+    /** Goes to the time that the relay last asked to be woken at, and wakes it. */
+    const alarm = async () => {
+      r.clock.t = Math.max(r.clock.t, r.host.alarms.at(-1) ?? 0);
+      await r.engine.onAlarm();
+    };
+    return { r, admin, a, status, alarm, token: c.token };
+  };
+  const full = /^INSERT INTO events/;
+
+  it("is taken offline by the next alarm, and its task is given up on time", async () => {
+    for (const how of ["its socket closes", "it falls silent", "the relay restarts"]) {
+      const { r, admin, a, status, alarm } = await setup();
+      r.store.failOn = full;
+      if (how === "its socket closes") {
+        a.conn.closed = { code: 1006, reason: "" };
+        await r.engine.onClose(a.conn, 1006);
+        await r.engine.onClose(admin.conn, 1006); // so that nobody's frames wake it either
+        admin.conn.closed = { code: 1006, reason: "" };
+      } else if (how === "it falls silent") {
+        r.clock.advance(LIMITS_RELAY.staleMs + 1);
+        await r.engine.onAlarm();
+        expect(a.conn.closed, how).toEqual({ code: 4408, reason: "timeout" });
+      } else {
+        r.restart({ keepSockets: false });
+        await r.engine.onAlarm();
+      }
+      expect(status(), how).toBe("online");
+      expect(r.host.alarms.at(-1), how).toBeLessThanOrEqual(r.clock.t + MIN);
+      await alarm(); // still full
+      expect(status(), how).toBe("online");
+      expect(r.host.alarms.at(-1), how).toBeLessThanOrEqual(r.clock.t + MIN);
+      r.store.failOn = null;
+      await alarm();
+      expect(status(), how).toBe("offline");
+      r.clock.advance(GRACE);
+      await r.engine.onAlarm();
+      expect(r.engine.state.tasks.t1, how).toMatchObject({ status: "ready", claimant: null });
+    }
+  });
+
+  it("doesn't keep the others from hearing an answer", async () => {
+    const { r, admin, a, status } = await setup();
+    r.store.failOn = full;
+    a.conn.closed = { code: 1006, reason: "" };
+    await r.engine.onClose(a.conn, 1006);
+    expect(await r.cmd(admin.conn, "room_pause", {}, "p1")).toMatchObject({ code: "internal" });
+    r.store.failOn = null;
+    expect(await r.cmd(admin.conn, "room_pause", {}, "p1")).toMatchObject({ kind: "ack" });
+    expect(status()).toBe("offline"); // with the first event that can be stored
+  });
+
+  it("stays online, with its task, if it is back by then", async () => {
+    const { r, a, status, alarm, token } = await setup();
+    r.store.failOn = full;
+    a.conn.closed = { code: 1006, reason: "" };
+    await r.engine.onClose(a.conn, 1006);
+    r.store.failOn = null;
+    const agent_id = (a.welcome.agent as { id: string }).id;
+    await r.connect(token, { agent_id, agent: { machine_label: "machine-1a2b" } });
+    expect(status()).toBe("online");
+    await alarm();
+    expect(status()).toBe("online");
+    expect(r.engine.state.tasks.t1).toMatchObject({ status: "claimed", claimant: agent_id });
+  });
+});
+
 describe("sockets that never say hello", () => {
   it("can't crowd a room out: the oldest makes way for a newcomer", async () => {
     const r = new TestRelay();
