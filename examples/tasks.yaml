@@ -1,5 +1,5 @@
 # A plan for a small project that reads and prints receipts. `/crewlatch:plan` drafts
-# files like this one, and `pnpm demo --release` gives this one to two agents.
+# files like this one.
 #
 # Look a plan over with `crewlatch tasks check`, put it on the integration branch with
 # `crewlatch tasks publish`, and bring it into the room with `crewlatch tasks import --approve`.
@@ -12,21 +12,20 @@
     have several words. Anything else throws an Error that quotes the line. Also export
     it from src/index.js, under "Reading". The object that it returns is the contract "item".
   done_when: node --test test/parse.test.js
-  touches: [src/parse.js, src/index.js]
+  touches: [src/parse.js]
   contracts_out: [item]
   size: S
   priority: 3
 
-# This one also needs a line in src/index.js, which parse-line has leased. So whoever takes
-# it is stopped there, and has to sort that out with the other agent. That is on purpose, for
-# the demo. In a plan of your own, list the file in touches, or give it to one task.
 - id: format-money
   title: Print amounts of money
   goal: >-
     Export formatMoney(cents) from src/index.js, under "Money", and write it in src/money.js.
-    1234 gives "12.34", 5 gives "0.05", and -250 gives "-2.50".
+    1234 gives "12.34", 5 gives "0.05", and -250 gives "-2.50". The function is the
+    contract "money".
   done_when: node --test test/money.test.js
   touches: [src/money.js]
+  contracts_out: [money]
   size: S
   priority: 2
 
@@ -39,12 +38,10 @@
   done_when: node --test test/receipt.test.js
   touches: [src/receipt.js]
   depends_on: [parse-line, format-money]
-  contracts_in: [item]
+  contracts_in: [item, money]
   size: S
   priority: 1
 
-# package.json is one of the room's shared paths: nobody can keep it to themselves, everybody
-# may change it, and the merge sorts it out.
 - id: check-script
   title: Add a script that checks the syntax
   goal: >-

@@ -208,15 +208,19 @@ const run = async (claude: string): Promise<void> => {
   const both = ["parseLine", "formatMoney"].every((f) => index.includes(f));
   check(both, "and that file has both changes in the end, though nobody was asked");
 
-  const contract = of("contract_published").find((e) => e.payload.name === "item");
-  const reader = people.filter((_, i) =>
-    /Builds on contract item v\d+, at /.test(turns[i]?.all ?? ""),
+  // Two tasks publish one each, and the third builds on both: so on somebody else's as well.
+  const user = claims.filter((c) => c.id === "receipt-total").at(-1)?.by;
+  const read = turns[people.findIndex((p) => p.name === user)]?.all ?? "";
+  const theirs = of("contract_published").find(
+    (e) =>
+      who(e.payload.owner_agent) !== user &&
+      new RegExp(`Builds on contract ${String(e.payload.name)} v\\d+, at `).test(read),
   );
-  const uses = claims.filter((c) => c.id === "receipt-total").at(-1)?.by;
-  const owner = who(contract?.payload.owner_agent);
   check(
-    contract !== undefined && reader.some((p) => p.name === uses),
-    `${owner} published the contract "item", and ${uses === owner ? "the same agent" : (uses ?? "nobody")} built on it`,
+    theirs !== undefined,
+    theirs === undefined
+      ? `${user ?? "nobody"} built on a contract that the other agent published`
+      : `${who(theirs.payload.owner_agent)} published the contract "${String(theirs.payload.name)}", and ${user} built on it`,
   );
 
   const merged = of("task_merged").map((e) => String(e.payload.id));

@@ -58,7 +58,9 @@ Then tell each Claude: *"Work through the Crewlatch tasks until all are merged."
 - one agent published the shape of its data, and the task that builds on it used that;
 - the tests pass, and no person ran a git command.
 
-DEMO_RATE [docs/demo.md](docs/demo.md) has a second demo that you can drive by hand.
+Of the last five runs with Haiku, four passed every check, in one to two minutes and for about $0.04 each. In the fifth, the agent asked for the file before it edited, so there was no edit to refuse. All four tasks landed in each of them. Models vary, so yours may differ.
+
+[docs/demo.md](docs/demo.md) has a second demo that you can drive by hand.
 
 ## What leaves your machine
 
