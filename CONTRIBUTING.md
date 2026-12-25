@@ -49,13 +49,15 @@ People get it with `npx crewlatch`, and the plugin with the two update commands 
 
 A version with a hyphen, such as `0.2.0-rc.1`, gets npm's tag `next`, and any other `latest`.
 
-**The very first version** is published by hand, because npm lets you set up trusted publishing only for a package that exists:
+**The very first version** needs this repository to be public, since people's Claude Code reads the marketplace from it. It is published by hand, because npm lets you set up trusted publishing only for a package that exists:
 
 ```sh
 node packages/plugin/scripts/pack.ts --tgz                                # makes packages/plugin/release/crewlatch-<version>.tgz
 npm publish packages/plugin/release/crewlatch-<version>.tgz --tag next    # logged in, with two-factor authentication
 npm dist-tag ls crewlatch                                                 # `npx crewlatch` needs a `latest`
 ```
+
+If `latest` isn't in that list: `npm dist-tag add crewlatch@<version> latest`.
 
 Then, once:
 - on npmjs.com, in the package's settings: add this repository and `release.yml` as a trusted publisher, with nothing but staging allowed, and disallow tokens. **Run the workflow and approve its version within two days,** or npm drops the setting again;

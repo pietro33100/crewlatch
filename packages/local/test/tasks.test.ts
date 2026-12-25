@@ -163,6 +163,13 @@ describe("claiming a task", () => {
 });
 
 describe("going on to the next task", () => {
+  it("lets a contract be published after the merge, as the merge reminds one to", async () => {
+    await seed(task("t1", { contracts_out: ["ui-kit"] }));
+    await claimAndLand(a, "t1");
+    const o = { action: "publish", name: "ui-kit", summary: "Buttons", pointer: "src/ui.ts" };
+    expect(await call(a, "contract", o)).toContain("Published ui-kit v1");
+  });
+
   it("says so once for each merged task, until nothing is ready", async () => {
     await seed(task("t1"), task("t2", { depends_on: ["t1"] }), task("t3", { priority: 0 }));
     await claimAndLand(a, "t1");

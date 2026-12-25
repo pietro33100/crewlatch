@@ -219,7 +219,9 @@ Each item's decision is recorded under its heading.
 - **As built, beyond the plan's text:**
   - `room create` also switches the clone to the integration branch, in the same question as the push.
   - `crewlatch members`, `members remove <name or id>` and `invite --cancel <id>` are new. Spec §7 and §12 want invites and tokens to be revocable; the relay could do it, and no command did. Only an admin can use the last two, and Claude can't remove anyone.
-  - One member can have at most 100 of a room's 256 connections.
+  - One member can have at most 100 of a room's 256 connections, and 24 are kept for admins, because one person can join more than once.
+  - `members remove` lists the open invites and offers to end them, since the person may know one.
+  - `join` takes up what a stopped `room create` left open, the push included. Commits of the person's own that go along in that push run their pre-push hook.
   - `tasks publish` offers to settle this clone's own copies afterwards, after a yes. It used to print a git command only.
   - `crewlatch merge` reminds the author if the task was to publish a contract and hasn't, and a claim's answer names the tool for it. In the v0.1 demo a session merged without publishing, and nothing had told it.
   - Releases go through npm's staging: the workflow hands a version in, and a person approves it with two-factor authentication (F82). The plan had the workflow publish by itself.

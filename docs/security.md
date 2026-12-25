@@ -8,7 +8,7 @@ What Crewlatch defends against, how, and where that is tested. Written for the v
 |---|---|---|
 | **Someone with nothing** | reach the relay's address | make a room (that needs the relay's create secret), or learn whether a room exists beyond guessing its 80-bit id |
 | **Someone with a room's id**, which is in `.crewlatch.json` and so in your repo | open connections that are closed after 10 s, and try invite codes (128 bits) | read or change anything; keep others out with silent connections |
-| **A member** | see the room, claim tasks, take leases, send messages. Make trouble: hold leases, fill the room's 50 agents, use up the relay's time | act for someone else, remove people, approve or cancel tasks, take more than 100 of the 256 connections. So an admin always gets in to remove them |
+| **A member** | see the room, claim tasks, take leases, send messages. Make trouble: hold leases, fill the room's 50 agents, use up the relay's time, take the connections of the other members | act for someone else, remove people, approve or cancel tasks, or take the 24 connections that are kept for admins. So an admin always gets in to remove them, also if they joined several times |
 | **An admin** | all that, and invite, remove, import, cancel, pause | read your files, or run anything on your machine |
 | **Whoever runs the relay** | read everything in the rooms, and change it | see your code: it is never sent |
 | **Whoever can push to your repo** | what they always could | get commands into everyone's merges with a task: `tasks.yaml` and `.crewlatch.json` only change by `tasks publish`, which a person runs |
@@ -16,11 +16,12 @@ What Crewlatch defends against, how, and where that is tested. Written for the v
 **Not covered:**
 - **A teammate who means harm.** They can push code that you then run.
 - **Claude itself, if it sets out to get around the hooks.** They read what it is about to do; they aren't a sandbox. A script it writes and then runs can push, or edit a file that is leased.
+- **`npx` in a repository that means harm.** npm reads that repository's `.npmrc`, which may name another registry, and prefers a `crewlatch` in its `node_modules`. Both run before any code of ours. There, use a copy that you installed with `npm install -g crewlatch`.
 - **The relay's own security**: its machine, its Cloudflare account, its TLS certificate.
 
 ## If something got out
 - **An invite code:** `crewlatch members` shows the open invites, `crewlatch invite --cancel <id>` ends one.
-- **A machine or its token:** `crewlatch members remove <name>`. Their token, connections and invites end at once.
+- **A machine or its token:** `crewlatch members remove <name>`. Their token, their connections and the invites they made end at once. An invite is for several people, so the one that they came with may still be open: the command lists those, and offers to end them.
 - **The only admin's token:** make an admin invite, join again with it and `--replace`, then remove your old self by its id.
 - **The create secret:** set a new one on the relay. Rooms and tokens stay as they are.
 
@@ -46,17 +47,19 @@ Tests are named by file. `suite/` is `packages/relay-cloudflare/test/harness/sui
 - **The npm package** has no dependencies and runs nothing when it is installed. Everything it contains is on an allow-list (`plugin/test/integration/package.test.ts`).
 - **`room create` and `join` only push, switch branches, install or change settings after a yes** from a person in a terminal. For Claude, and without a terminal, they print the commands instead (`cli/test/setup.test.ts`).
 - **The plugin is only turned on if it comes from our marketplace.** Another one could have the same name.
-- **On Windows we start git by its full path.** Windows would otherwise run a `git.exe` that lies in the repo (`local/test/program.test.ts`).
+- **On Windows we start git by its full path,** and `crewlatch.cmd` does the same with node. Windows would otherwise run a `git.exe` or `node.exe` that lies in the repo (`local/test/program.test.ts`).
+- **Setting up loses nothing of yours.** It doesn't switch over uncommitted work, or over files that git ignores. If commits of yours go along in the push, your own pre-push hook sees them (`cli/test/setup.test.ts`).
 - **What only a person may run** is refused to Claude: `invite`, `tasks publish`, `guard uninstall` and `members remove` always, and `say`, `pause`, `resume`, `tasks import` and `tasks cancel` unless the person typed the slash command (`local/test/talk.test.ts`).
 
 ## The review for v0.1 (2026-12-25)
 Found and fixed:
 1. No command could remove a member or end an invite, although the relay could.
-2. One member could take all of a room's connections, and so keep out the admin who would remove them.
+2. One person could take all of a room's connections, and so keep out the admin who would remove them. A first fix counted per member, and joining three times got around it. Now there are places that only admins get.
 3. On Windows, a `git.exe` in the repo would have been run instead of git.
 4. The stand-in API of `doctor --probe` didn't check `Host` and `Origin`.
 5. The check on Claude's commands didn't recognise some ways to start ours, such as `npx crewlatch@^0.1`.
 6. Leases could grow a room's state to about 50 MB. The limit on patterns (A21) keeps them to about 5.
+7. Someone who had been removed could come back with the invite that they first joined with.
 
 Known, and left as it is:
 - **Knocking costs the relay a little.** Anyone who knows a room's id can make the relay answer 403 or 404. On Cloudflare each of these is a billed request. If your repo is public, put a rate limiting rule in front (`docs/deploy-cloudflare.md`).

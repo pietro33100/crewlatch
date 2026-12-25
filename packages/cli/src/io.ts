@@ -61,8 +61,13 @@ const prompt = (question: string, hidden: boolean): Promise<string> =>
       rl.close();
     });
     // Ctrl-D, or a terminal that went away: that's no answer, so not a yes either.
-    rl.once("close", () => resolve(""));
+    let answered = false;
+    rl.once("close", () => {
+      if (!answered) process.stdout.write("\n");
+      resolve("");
+    });
     rl.question(question, (answer) => {
+      answered = true;
       resolve(answer.trim());
       rl.close();
       if (hidden) process.stdout.write("\n");

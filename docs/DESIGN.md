@@ -270,7 +270,7 @@ This is as spec §9, with these clarifications:
   - 50 agents, 500 tasks, 2,000 leases and 10,000 leased patterns per room (A21);
   - message text ≤ 500 chars and summary ≤ 1,000;
   - 20 commands per second per connection, with a burst of 40;
-  - 256 sockets per room, at most 32 of them before `hello` (a newcomer closes the oldest) and at most 100 of one member; 100 usable invites.
+  - 256 sockets per room, at most 32 of them before `hello` (a newcomer closes the oldest) at most 100 of one member, and 24 kept for admins; 100 usable invites.
 
 ## 10. Core engine, tasks and planning (Phases 1 and 5)
 - **State** holds settings, members, agents, tasks, leases, messages (a ring of the last 1,000), contracts, slot, `seq` and `paused`.

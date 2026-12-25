@@ -7,6 +7,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -209,18 +210,23 @@ const run = async (claude: string): Promise<void> => {
   check(both, "and that file has both changes in the end, though nobody was asked");
 
   // Two tasks publish one each, and the third builds on both: so on somebody else's as well.
+  // It heard of it when it claimed the task, and what landed calls that very function.
+  const functions: Record<string, string> = { item: "parseLine", money: "formatMoney" };
+  const receipt = join(final, "src", "receipt.js");
+  const code = existsSync(receipt) ? readFileSync(receipt, "utf8") : "";
   const user = claims.filter((c) => c.id === "receipt-total").at(-1)?.by;
   const read = turns[people.findIndex((p) => p.name === user)]?.all ?? "";
   const theirs = of("contract_published").find(
     (e) =>
       who(e.payload.owner_agent) !== user &&
+      code.includes(`${functions[String(e.payload.name)]}(`) &&
       new RegExp(`Builds on contract ${String(e.payload.name)} v\\d+, at `).test(read),
   );
   check(
     theirs !== undefined,
     theirs === undefined
       ? `${user ?? "nobody"} built on a contract that the other agent published`
-      : `${who(theirs.payload.owner_agent)} published the contract "${String(theirs.payload.name)}", and ${user} built on it`,
+      : `${who(theirs.payload.owner_agent)} published the contract "${String(theirs.payload.name)}", and ${user}'s code calls it`,
   );
 
   const merged = of("task_merged").map((e) => String(e.payload.id));

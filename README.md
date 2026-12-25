@@ -29,7 +29,7 @@ A team needs a relay that everyone reaches: [on Cloudflare](docs/deploy-cloudfla
 npx crewlatch room create --relay ws://127.0.0.1:8787 --name Ada
 ```
 
-It asks before each thing it does: pushing `.crewlatch.json` to a new branch, `hack/main`, where finished work will land; installing the Claude Code plugin for this repository; and letting Claude use Crewlatch's tools without asking. Then it prints an invite code.
+It prints an invite code, and then asks before each thing it does: pushing `.crewlatch.json` to a new branch, `hack/main`, where finished work will land; installing the Claude Code plugin for this repository; and letting Claude use Crewlatch's tools without asking. If you stop halfway, `npx crewlatch join` asks what is left.
 
 **3. Everyone else,** in their own clone (to try it alone, clone the repository a second time):
 
@@ -55,7 +55,7 @@ Then tell each Claude: *"Work through the Crewlatch tasks until all are merged."
 
 - both agents claimed work, and all four tasks landed, one at a time;
 - an edit was refused because the other agent had the file, and the two settled it between themselves;
-- one agent published the shape of its data, and the task that builds on it used that;
+- one agent published a contract, and the code of the other calls what it describes;
 - the tests pass, and no person ran a git command.
 
 Of the last five runs with Haiku, four passed every check, in one to two minutes and for about $0.04 each. In the fifth, the agent asked for the file before it edited, so there was no edit to refuse. All four tasks landed in each of them. Models vary, so yours may differ.
@@ -77,6 +77,7 @@ To the relay that you chose, over TLS, and to nobody else:
 ## What it doesn't do
 
 - **It isn't a sandbox.** The hooks see what Claude is about to do and refuse edits, commits and pushes. A script that Claude writes and runs could still change a leased file.
+- **`npx` trusts the folder it is started in.** A repository can bring its own `.npmrc` and its own `crewlatch`, and `npx` runs those. In one that you don't trust, install it once with `npm install -g crewlatch`, and leave out the `npx`.
 - **It doesn't protect you from a teammate who means harm.** They can push code that you then run, as before.
 - **If the relay can't be reached, you go on working.** Edits are let through, and Claude tells you that they aren't checked.
 - **It is for hours and days, not months:** at most 50 connected agents, 500 tasks and 100 people in a room.

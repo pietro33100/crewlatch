@@ -67,7 +67,7 @@ Core's `SCHEMA`/`SQL` (ADR 0004), shared with Phase 7: `events`, `snapshot`, `sn
 ### Limits (A15 and DESIGN §9)
 - Inbound text frames: **16 KiB until a `hello` succeeds** (larger: `err too_large`, close 1009); **1 MiB after** (larger: `err too_large`, no idempotency row, the socket stays open). Sizes are UTF-8 bytes. Binary frames: `err bad_request`, close 1003.
 - Outbound frames over 1 MiB (in practice, large snapshots) go as ordered `part` frames.
-- 20 commands per second per connection, burst 40 (`rate_limited`). 256 sockets per room, of which at most 32 wait for hello (the oldest makes way), and at most 100 of one member (added in Phase 8, so that an admin can always get in to remove them; the 101st gets 4429).
+- 20 commands per second per connection, burst 40 (`rate_limited`). 256 sockets per room, of which at most 32 wait for hello (the oldest makes way), and at most 100 of one member. 24 places are kept for admins, so members have 200 between them: one person can join several times, and an admin must always get in to remove them. Whoever is over a limit gets 4429. (Both limits are from Phase 8.)
 
 ### Close codes
 Clients close with 1000. The relay sends: 1002 protocol (unknown `v`) · 1003 binary · 1009 too large (before hello) · 4401 unauthorized (3 failed hellos) · 4403 revoked · 4408 timeout (no hello in 10 s, made way for a newcomer, or stale) · 4409 replaced · 4429 full (core refused `agent_connect`, in practice the agent cap; or one member's share of sockets). A room that doesn't exist, or too many sockets, is refused before the upgrade (HTTP 404, 429).
