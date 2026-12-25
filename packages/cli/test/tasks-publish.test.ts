@@ -139,6 +139,7 @@ describe("tasks publish", () => {
 
   it("says how to settle the uncommitted copies, so that a task's branch can be checked out", async () => {
     expect(await publish()).toBe(0);
+    expect(b.asked).toEqual([]); // nobody is there to answer
     git(b.repo, "branch", "task/api", "origin/hack/main");
     expect(() => git(b.repo, "switch", "-q", "task/api")).toThrow();
     const settle = /^ {2}git (checkout .*)$/m.exec(b.out)?.[1] ?? "";

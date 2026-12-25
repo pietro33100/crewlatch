@@ -391,10 +391,17 @@ describe("the plugin in this repo", () => {
 
   it("is only turned on if it is installed already, for this person or this repo", async () => {
     claude.installed = { scope: "user", version: "0.1.0" };
+    const mine = { enabledPlugins: { "other@market": true, "off@market": false }, model: "opus" };
+    mkdirSync(join(b.repo, ".claude"), { recursive: true });
+    writeFileSync(join(b.repo, ".claude", "settings.local.json"), JSON.stringify(mine));
     answer(YES);
     expect(await rejoin()).toBe(0);
     expect(claude.calls).not.toContain(INSTALL);
-    expect(settings()).toMatchObject({ enabledPlugins: { [PLUGIN_ID]: true } });
+    // Everything else in that file is the person's own.
+    expect(settings()).toMatchObject({
+      ...mine,
+      enabledPlugins: { ...mine.enabledPlugins, [PLUGIN_ID]: true },
+    });
   });
 
   it("isn't turned on if it came from someone else's marketplace with our name", async () => {
