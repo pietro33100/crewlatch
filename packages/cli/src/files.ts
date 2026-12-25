@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { GIT } from "../../local/src/program.js";
 import {
   type Credentials,
   credentialsPath,
@@ -25,7 +26,7 @@ import {
 import { Fail, type Io } from "./io.js";
 
 const runGit = (cwd: string, args: readonly string[]): string | null => {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+  const r = spawnSync(GIT, args, { cwd, encoding: "utf8", windowsHide: true });
   return r.status === 0 ? r.stdout : null;
 };
 /** Runs git and returns what it printed, or null if it failed. */

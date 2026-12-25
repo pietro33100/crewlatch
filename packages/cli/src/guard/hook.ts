@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { checkEdit, type EditCheck, own, type RoomState } from "@crewlatch/core";
 import { defaultBranches } from "../../../local/src/git.js";
 import { guardInfo, VERDICT } from "../../../local/src/guard-files.js";
+import { GIT } from "../../../local/src/program.js";
 import { clean, clockTime, safeName } from "../../../local/src/render.js";
 import { findRepo, loadRepo, realTarget } from "../../../local/src/repo.js";
 import { readWho, sessionOf } from "../../../local/src/who.js";
@@ -21,7 +22,7 @@ const SHOWN = 10;
 
 /** With git's own variables: `git commit <path>` gives its hook another index (F70). */
 const git = (io: Io, ...args: string[]): { code: number | null; out: string } => {
-  const r = spawnSync("git", args, {
+  const r = spawnSync(GIT, args, {
     cwd: io.cwd,
     env: io.env,
     encoding: "utf8",

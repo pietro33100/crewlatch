@@ -5,6 +5,7 @@
 // terminal and no prompt. It gets a time limit, and it never outlives us.
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { GIT } from "./program.js";
 
 const QUIET = [...["-c", "gc.auto=0"], ...["-c", "maintenance.auto=false"]];
 const NO_HOOKS = ["-c", "core.hooksPath=/dev/null"];
@@ -70,7 +71,7 @@ export const runGit = (cwd: string, args: readonly string[], o: RunOptions): Pro
     const out: Buffer[] = [];
     let err = "";
     const ask = o.ask === true;
-    const child = spawn("git", [...(o.hooks === true ? [] : NO_HOOKS), ...QUIET, ...args], {
+    const child = spawn(GIT, [...(o.hooks === true ? [] : NO_HOOKS), ...QUIET, ...args], {
       cwd,
       env: gitEnv(o),
       stdio: [ask ? "inherit" : "ignore", "pipe", "pipe"],

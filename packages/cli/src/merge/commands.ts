@@ -7,6 +7,7 @@ import { createWriteStream, existsSync } from "node:fs";
 import { join } from "node:path";
 import { CrewlatchJsonSchema, type Task, unknownSettings } from "@crewlatch/core";
 import { endTree } from "../../../local/src/git-run.js";
+import { GIT } from "../../../local/src/program.js";
 import { CONFIG_FILE } from "../../../local/src/repo.js";
 import { parseTasks, TASKS_FILE } from "../tasks/file.js";
 import type { MergeGit } from "./git.js";
@@ -86,7 +87,7 @@ export const committedChecks = async (
  */
 export const shell = (platform: NodeJS.Platform): string => {
   if (platform !== "win32") return "/bin/sh";
-  const at = spawnSync("git", ["--exec-path"], { encoding: "utf8", windowsHide: true });
+  const at = spawnSync(GIT, ["--exec-path"], { encoding: "utf8", windowsHide: true });
   // …/Git/mingw64/libexec/git-core
   const root = join((at.stdout ?? "").trim(), "..", "..", "..");
   const found = [join(root, "bin", "sh.exe"), join(root, "usr", "bin", "sh.exe")].find(existsSync);

@@ -33,6 +33,7 @@ import {
   PONG,
   writeGuard,
 } from "../../../local/src/guard-files.js";
+import { GIT } from "../../../local/src/program.js";
 import { type RepoRoot, realTarget } from "../../../local/src/repo.js";
 import { VERSION } from "../../../local/src/version.js";
 import { git } from "../files.js";
@@ -299,7 +300,7 @@ export const guardState = (io: Io, repo: RepoRoot): GuardState => {
     const text = read(join(dir, h));
     if (text === null || without(text) === null) return "not run";
     if (!text.includes(block(h))) return "old";
-    const r = spawnSync("git", ["hook", "run", h, "--", "origin", "origin"], {
+    const r = spawnSync(GIT, ["hook", "run", h, "--", "origin", "origin"], {
       cwd: repo.root,
       encoding: "utf8",
       env: { ...io.env, LC_ALL: "C", [PING]: "1" },

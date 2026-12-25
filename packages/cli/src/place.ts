@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { type CrewlatchJson, CrewlatchJsonSchema, RoomSettingsSchema } from "@crewlatch/core";
 import { currentBranch, isBranchName } from "../../local/src/git.js";
 import { runGit } from "../../local/src/git-run.js";
+import { GIT } from "../../local/src/program.js";
 import { clean } from "../../local/src/render.js";
 import { CONFIG_FILE, findRepo, type RepoRoot } from "../../local/src/repo.js";
 import { git } from "./files.js";
@@ -52,7 +53,7 @@ const rooms = (repo: RepoRoot): Place[] => {
   const names = (list ?? "").split("\n").filter(isBranchName);
   if (names.length === 0) return [];
   const input = names.map((n) => `${remote(n)}:${CONFIG_FILE}\n`).join("");
-  const r = spawnSync("git", ["cat-file", "--batch-check=%(objectname)"], {
+  const r = spawnSync(GIT, ["cat-file", "--batch-check=%(objectname)"], {
     cwd: repo.root,
     encoding: "utf8",
     input,
