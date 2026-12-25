@@ -39,7 +39,7 @@ import {
 const HERE = fileURLToPath(new URL("..", import.meta.url)); // packages/plugin
 const option = (name: string): string | undefined =>
   process.argv.find((x) => x.startsWith(`--${name}=`))?.slice(name.length + 3);
-const MODEL = option("model") ?? "haiku";
+const MODEL = option("model") ?? "sonnet";
 const LIMIT_MS = 12 * 60_000;
 const BRANCH = "hack/main";
 

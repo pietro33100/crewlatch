@@ -39,7 +39,7 @@ pnpm --filter @crewlatch/relay-node bench         # latency p50/p99, 50 agents; 
 pnpm --filter @crewlatch/plugin build             # bundles into packages/plugin/dist, relay.js included
 pnpm test:contract       # the real `claude` + the built plugin, against a stub: no tokens
 pnpm demo                # two sessions by hand; --auto runs them with haiku on your login
-pnpm demo --release      # the v0.1 acceptance: two people, four tasks, the packed npm package; on your login
+pnpm demo --release      # the v0.1 acceptance: two people, four tasks, the packed npm package; sonnet, on your login
 pnpm demo --clean        # removes what demos left in your Claude Code config; --dry-run only lists it
 node packages/plugin/scripts/pack.ts --tgz   # the npm package, into packages/plugin/release (git-ignored)
 ```

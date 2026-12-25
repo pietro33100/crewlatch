@@ -10,7 +10,7 @@ Two people, a clone each, and the package exactly as it goes to npm. The people 
 - both of them publish a contract, and `receipt-total` waits for them and builds on the two. So whoever takes it uses something that the other person's agent made;
 - `check-script` changes `package.json`, which is a shared path: anyone may edit it, and the merge sorts it out.
 
-At the end the script looks at git, the relay's log and the hooks' own records, not at what Claude says, and exits 1 if something doesn't hold. Now and then that happens although nothing went wrong: an agent that asks for the file before it tries to edit it is never refused an edit. It takes one to two minutes and costs a few cents with haiku. `--model=sonnet` takes another model, `--verbose` shows every step of both sessions, and `--keep` keeps the folder. It needs `python3` for a terminal to answer questions in, so it doesn't run on Windows.
+At the end the script looks at git, the relay's log and the hooks' own records, not at what Claude says, and exits 1 if something doesn't hold. It takes one to four minutes, and about $0.37 with sonnet. `--model=haiku` costs a tenth of that, but then about four runs in ten end with 1 although nothing went wrong: haiku often asks for the file before it edits, and so is never refused an edit. `--verbose` shows every step of both sessions, and `--keep` keeps the folder. It needs `python3` for a terminal to answer questions in, so it doesn't run on Windows.
 
 ## Each part by itself: `pnpm demo`
 

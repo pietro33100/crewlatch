@@ -1,7 +1,78 @@
 # Progress
 
 ## Current phase
-**Phase 8: hardening and the v0.1 release. Being planned.** Branch `phase-8`, from `phase-7`. Phase 7 is complete: pushed on 2026-12-25 with your OK, CI green on its second run, and `main` moved to it (`0089632`) the same day, with your OK.
+**Phase 8: hardening and the v0.1 release. Built and reviewed locally; nothing is pushed, published or public.** Branch `phase-8`, from `phase-7`. `main` is at `phase-7` (`0089632`). What comes next needs your OK, step by step: see Next.
+
+## Phase 8 (2026-12-25)
+Someone without this checkout can install Crewlatch, and set a repository up without typing a git command. ADR 0016 records how it is delivered; A21 the changes to the spec; `docs/security.md` the security review.
+
+**Built:**
+- **One npm package, `crewlatch`,** that is both the plugin and the command, and a marketplace entry that points to it. 25 files, 1.1 MB, no dependencies, with the licences of the twelve packages bundled in it.
+- **`room create` and `join` do the git work and install the plugin,** each step after a yes. `tasks publish` settles this clone's copies the same way. Claude and scripts get the commands printed instead.
+- **`crewlatch members`, `members remove` and `invite --cancel`.** The relay could do this all along, and no command did.
+- **`doctor` looks at the installed plugin:** whether it is on here, and whether it and the command have different versions.
+- **`pnpm demo --release`:** §11's acceptance with two real sessions, on the packed package.
+- **README, CHANGELOG, CONTRIBUTING, SECURITY** and `examples/tasks.yaml`. The install test takes its commands from the README.
+- **`release.yml`,** started by hand. It hands a version in to npm, and a person approves it with a second factor. No token is stored.
+- No new dependency.
+
+**Acceptance** (spec §11), by `pnpm demo --release`. Each session gets one prompt; the checks read git, the relay's log, the hooks' records and what the hooks told Claude:
+
+| Point | Checked | Sonnet | Haiku |
+|---|---|---|---|
+| Both agents claim work | Claims by two agents | 5 of 5 | 10 of 10 |
+| A blocked edit, handled without help | An edit was refused, nobody typed anything, and the file has both changes in the end | 5 of 5 | **6 of 10** |
+| A contract published and used | By one person's agent, used in the code of the other's | 5 of 5 | 8 of 10, see below |
+| All land through the merge slot | Four merges, one line of history, no other push | 5 of 5 | 10 of 10 |
+| Nobody runs git, the tests pass | The plan's own tests, in a new clone | 5 of 5 | 10 of 10 |
+
+- **Haiku often asks for the lease before it edits.** Then it is refused that, and there's no edit to refuse. The two agents settle it in the same way. As the plan foresaw, Sonnet was tried next, and it is the default now. A run takes one to four minutes: about $0.37 with Sonnet, $0.04 with Haiku.
+- The two missing contracts were the check's fault: it looked for a call and not for the import. That is corrected, but those runs weren't done again.
+- **The example plan was changed four times after looking at runs,** and these rates belong to the last version only. The versions before it passed 7 of 7 (but the contract never went from one person to the other, and nothing checked that), 2 of 5 (comments in the plan told the agents that they would be blocked), 2 of 5 (one task said that it needs the shared file, so agents asked first) and 5 of 5 (the contract could again stay with one person).
+- In all 37 runs since the example project was fixed, the four tasks landed, the history was straight and the tests passed.
+
+**Security review** (`docs/security.md`): every §12 requirement has a test now. Six things found and fixed:
+- nobody could be removed from a room, nor an invite ended;
+- one member could take all 256 connections of a room, and keep out the admin who would remove them (the review found that the first fix wasn't enough);
+- on Windows, a `git.exe` in the repo would have run instead of git;
+- the stand-in API of `doctor --probe` answered web pages;
+- the check on Claude's commands missed some ways to start ours, such as `npx crewlatch@^0.1`;
+- leases could grow a room's state to about 50 MB. A21's limit keeps them to about 5.
+- None of the 263 packages in the lockfile has a known vulnerability in npm's advisories (2026-12-25).
+
+**Tests:** 1,207 in 98 files, plus 2 that are skipped on this machine, and 42 contract tests on the real Claude Code 2.1.358 (2 more run only on Windows).
+- Coverage (lines): 93.1% overall, core over 99%.
+- Property tests pass with 2,000 runs each. Both smoke checks, `claude plugin validate --strict` and `pnpm demo --auto` pass.
+- **The README's quickstart, word for word,** in a clean home with an npm stand-in: it works, with 6 seconds of commands, eight answers (npx's one included) and no git command. The plan came from `examples/tasks.yaml`, since `/crewlatch:plan` needs a real model. It showed that npx asked about the download twice; fixed (F83).
+- **Teeth check:** 42 planted bugs. Three got through: two have a test now, and one changed nothing, because a second check covers it.
+- **CI has not run on this phase.** The new Windows code (starting git by its full path) and `release.yml` have never run where they are meant to.
+
+**History scan before going public** (every file version on every branch, all commit messages and authors): no keys, tokens, private addresses, email addresses of yours, or home folders. Your first name is in three files (`docs/DESIGN.md`, `docs/MASTER_PROMPT.md` and a test), and the computer model in two. Every commit is by `pietro33100` with GitHub's no-reply address. The old branches `phase-0` to `phase-7` and the past Actions logs become public with the repository.
+
+**Tests changed to new behaviour** (not weakened):
+- The relay's test of its 256 connections uses three members now, because one may have only 100. A new test covers that limit.
+- The speed test's room respects the new limit on leased patterns.
+- The install test begins with the README's own commands, npx's question included.
+- `clean.test.ts` also expects the data of a second clone to go.
+- The tests of the plugin's installation begin with a room whose file is pushed, because `join` now offers that push again after a "no".
+- Two test commands that waited forever now end by themselves. Runs that were cut short had left some behind.
+
+**Review** (a fresh reviewer subagent, against the acceptance criteria): no blocker, seven major findings and nine minor ones. Fixed, with 13 tests that didn't exist before:
+- **A removed member could come straight back** with the invite they first joined with, although we said they couldn't. `members remove` now lists the open invites and offers to end them.
+- **One person could still lock the admin out,** by joining three times. 24 connections are now kept for admins.
+- **`tasks publish` replaced edits made while its question was open.** It now looks again first, and `room create` does the same.
+- **Switching branches overwrote files that git ignores,** such as `.env`. It now refuses.
+- **`room create` pushed the person's own commits past their pre-push hook.** The hook now runs if commits of theirs go along.
+- **A local `hack/main` that had gone its own way** gave wrong messages, and `join` couldn't finish. Nothing is switched now, and the message says how to get out of it.
+- **After Ctrl-C at a question nothing said how to go on.** `join` now takes up what is left.
+- Smaller: the demo only checked that an agent was told of the other's contract, and now checks that its code imports it; two missing release steps; `crewlatch.cmd` and a `node.exe` in the repo.
+
+Not done as proposed:
+- **`npx` in a hostile repository** runs that repository's own `crewlatch` or registry before any code of ours, so skipping folders on the PATH wouldn't help. It is documented, with a global install as the way out.
+- The reminder about an unpublished contract was said to lead to a refusal. Through our tool it doesn't; a test shows it.
+- Claude could give itself a terminal and a clean environment, and then answer `join`'s questions. That is the known limit of reading commands.
+
+20 more bugs planted in these fixes: 15 caught at once, four after new tests, and one changed nothing.
 
 ## Phase 7 (2026-12-25)
 A team can host the relay itself: one process, one folder, the same engine and the same tests as on Cloudflare. ADR 0015 records the design.
@@ -445,14 +516,22 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 
 - **Phase 7 (2026-12-25, approved with the plan):** no HTTPS inside the relay; Docker is tested in CI only; the demo uses your login; old `relay dev` rooms don't move over; nothing is published.
 
+- **Phase 8 (2026-12-25, approved with the plan):** A21. One npm package for the plugin and the command; the repository becomes public with its history; `room create` and `join` do the git work after a yes. Publishing is not part of the phase.
+
 ## Next
-1. **Your OK on the Phase 8 plan.** Nothing is pushed, published or made public before you say so.
+Each step needs your OK by itself:
+1. Push `phase-8` and watch CI. Before that, an ultrareview if you want one; only you can start it (`/code-review ultra`).
+2. Move `main` to it.
+3. Make the repository public. Anyone can then copy all of it, for good.
+4. You publish `0.1.0-rc.1` to npm, with your second factor (CONTRIBUTING.md has the commands).
+5. Install it for real from GitHub and npm. Then set up trusted publishing, run `release.yml` for `0.1.0`, approve it, and tag it.
+6. Optional: deploy the relay to your Cloudflare account and run the smoke check against it.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
 - **`gh` lives in `/opt/homebrew/bin`**, which isn't on the PATH of agent shells; call it by full path. Pushes use `gh auth git-credential` as a one-off helper, so the global git config stays unchanged.
 - **The clock is clamped only backwards.** A relay clock that jumps forward expires leases, the slot and abandonment early in real time; that is safe for invariant 2 but surprising. Workers have no monotonic clock that survives a move to another host, so a forward jump can't be detected; it shows up later as a counted step-back.
-- **Room state has no byte budget.** Core's per-field limits allow a state of tens of MB (500 full tasks are about 14 MB; 2,000 leases of 50 long patterns could add about 50 MB), against a Durable Object's 128 MB of memory. Storage now copes (snapshot parts), but memory doesn't have a bound. A total-size cap would change the spec's limits, so it is a Phase 8 amendment candidate.
+- **Room state is bounded at about 20 MB** (500 full tasks are about 14 MB, and A21's limit keeps leases to about 5), against a Durable Object's 128 MB. It was computed, not measured on Cloudflare.
 - **Unauthenticated traffic still costs something.** Anyone who knows a room id (it is in the committed `.crewlatch.json`) can open sockets and send frames. Each costs a billed request, and the runtime accepts messages of up to 32 MiB before the relay's 16 KiB check sees them (unconfirmed whether that can exhaust memory). Cloudflare-level rate limiting is outside Crewlatch.
 - **Untestable locally:** production's frozen clock (the read-once rule is what makes local tests representative) and whether the output gate covers `ws.send` (the relay awaits `storage.sync()` before any frame that reports a commit, so it doesn't rely on it).
 - **The cost figures assume** production counts rows written as local workerd reports them (UNDOCUMENTED), and that auto-answered pings may be billed as incoming messages.
@@ -464,11 +543,15 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
   - `node:sqlite` is still a release candidate.
   - Rooms made by `relay dev` before this phase stay in wrangler's folder. `pnpm --filter @crewlatch/relay-cloudflare dev` opens them.
 - **The lease index** is a per-process cache of 16 rooms. A relay hosting more rooms in one isolate rebuilds the index when it switches; correct, just slower.
+- **From Phase 8** (ADR 0016, Consequences):
+  - The marketplace entry names a version that npm doesn't have yet, so the README's commands work only after step 4 above. The README says so.
+  - Not confirmed until then: the install from the real GitHub and npm, whether a first version with the tag `next` also becomes `latest`, and `release.yml`.
+  - `room create` and `join` can't be tested with a person at a terminal on Windows.
+  - `npx crewlatch` needs a network, since npm looks for a newer version each time (F83).
 - **From Phase 3:**
   - **Windows is only partly tested.** U1, U3, the lease gate and the end of `claude -p` are checked there in CI. There is no pseudo-terminal we can drive, so the U2, crash and `/branch` contract tests don't run on it, and doctor says `NOT CHECKED` for U2. How an interactive session ends there is unknown (F50).
   - **An edit can still go unchecked** if the room takes over 3 s to connect, or our answer over 5 s (A17). Claude is then told which file it was, and it is counted.
   - The push guard doesn't expand variables or aliases, or open scripts. Shell commands can also write files without the gate. The git guard is the backstop for both, where it is installed.
-  - Until there is a marketplace (Phase 8), sessions start with `--plugin-dir` and a `--settings` line, which `join` prints.
   - The probe types into a real terminal session, so it depends on the wording of Claude Code's first-launch dialogs. If that changes, U2 becomes `NOT CHECKED`, not a false pass.
   - `claude plugin validate` gives one warning: no icon.
 - **From Phase 4** (ADR 0012, Consequences):
