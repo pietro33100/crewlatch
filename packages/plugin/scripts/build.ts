@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { relayBuild } from "../../relay-node/scripts/build.ts";
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), "..");
 const packages = join(PLUGIN, "..");
@@ -62,6 +63,8 @@ export const buildPlugin = async (outdir = join(PLUGIN, "dist")): Promise<void> 
         guard: join(PLUGIN, "src", "guard.ts"),
       },
     }),
+    // On its own, so that no other command has to load it.
+    build({ ...relayBuild(outdir), write: false }),
   ]);
   mkdirSync(outdir, { recursive: true });
   for (const f of built.flatMap((b) => b.outputFiles)) replaceFile(f.path, f.contents);

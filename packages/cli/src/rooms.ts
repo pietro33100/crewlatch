@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// room create, invite, join and relay dev. None of them pushes, and none
-// prints a token.
-import { spawn } from "node:child_process";
+// room create, invite and join. None of them pushes, and none prints a token.
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LIMITS, NameSchema, RoomSettingsSchema, type RoomState } from "@crewlatch/core";
 import { clean, safeName } from "../../local/src/render.js";
@@ -28,6 +26,7 @@ import {
   type Member,
   relayUrl,
 } from "./relay.js";
+import { localSecret } from "./relay-dev.js";
 
 const NAME_RULE = "use 1 to 32 letters, digits, spaces, dots, dashes or underscores";
 
@@ -49,17 +48,12 @@ const machineLabel = (given: string | undefined): string => {
 const times = (n: number): string => (n === 1 ? "once" : `${n} times`);
 const hours = (n: number): string => (n === 1 ? "1 hour" : `${n} hours`);
 
-const relayPackage = (io: Io): string => join(io.pluginRoot, "..", "relay-cloudflare");
-
-/** The relay's create secret: from the environment, the local dev relay's own file, or the person. */
+/** The relay's create secret: from the environment, from `relay dev`'s own file, or from the person. */
 const createSecret = async (io: Io, relay: string): Promise<string> => {
   const env = io.env.CREWLATCH_CREATE_SECRET;
   if (env !== undefined && env !== "") return env;
-  const devVars = join(relayPackage(io), ".dev.vars");
-  if (isLoopback(relay) && existsSync(devVars)) {
-    const m = /^ROOM_CREATE_SECRET=(\S+)$/m.exec(readFileSync(devVars, "utf8"));
-    if (m?.[1] !== undefined) return m[1];
-  }
+  const local = isLoopback(relay) ? localSecret(io) : null;
+  if (local !== null) return local;
   const typed = io.interactive ? await io.askSecret("The relay's create secret: ") : "";
   if (typed === "") throw new Fail("set CREWLATCH_CREATE_SECRET to the relay's create secret");
   return typed;
@@ -349,29 +343,4 @@ export const join_ = async (
   for (const l of guardHint(io)) io.out(l);
   for (const l of launchHint(io)) io.out(l);
   await offerTools(io, r.repo);
-};
-
-/** Runs the workspace's dev relay until Ctrl-C. From Phase 7 it runs in this process. */
-export const relayDev = async (io: Io, port: number | undefined): Promise<number> => {
-  const script = join(relayPackage(io), "scripts", "dev.ts");
-  if (!existsSync(script)) {
-    throw new Fail("relay dev needs a checkout of the Crewlatch repo for now (until Phase 7)");
-  }
-  const child = spawn(process.execPath, [script], {
-    stdio: "inherit",
-    env: { ...io.env, ...(port === undefined ? {} : { CREWLATCH_RELAY_PORT: String(port) }) },
-  });
-  const pass = (sig: NodeJS.Signals) => (): void => void child.kill(sig);
-  const [int, term] = [pass("SIGINT"), pass("SIGTERM")];
-  process.on("SIGINT", int);
-  process.on("SIGTERM", term);
-  try {
-    return await new Promise((resolve) => {
-      child.once("error", () => resolve(1));
-      child.once("exit", (code) => resolve(code ?? 0));
-    });
-  } finally {
-    process.off("SIGINT", int);
-    process.off("SIGTERM", term);
-  }
 };

@@ -454,9 +454,4 @@ describe("the command line", () => {
       expect(b.out).toContain("See: crewlatch --help");
     }
   });
-
-  it("needs the source checkout for relay dev, and says so", async () => {
-    expect(await b.run(["relay", "dev"])).toBe(1);
-    expect(b.out).toContain("needs a checkout");
-  });
 });

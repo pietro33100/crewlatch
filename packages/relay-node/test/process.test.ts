@@ -4,11 +4,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { build } from "esbuild";
 import { afterAll, beforeAll, describe, it } from "vitest";
 import { SimAgent } from "../../relay-cloudflare/test/harness/sim-agent.js";
 import type { Created } from "../../relay-cloudflare/test/harness/target.js";
-import { relayBuild } from "../scripts/build.ts";
+import { buildRelay } from "../scripts/build.ts";
 import { ask, openSocket, removeDir, SECRET, tempDir } from "./target.js";
 
 let root: string;
@@ -17,7 +16,7 @@ const children = new Set<ChildProcess>();
 
 beforeAll(async () => {
   root = tempDir();
-  await build(relayBuild(join(root, "built")));
+  await buildRelay(join(root, "built"));
   // Somewhere with no node_modules around it.
   mkdirSync(join(root, "alone"));
   bundle = join(root, "alone", "relay.js");

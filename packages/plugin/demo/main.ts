@@ -32,7 +32,6 @@ import { Client } from "../../relay-cloudflare/scripts/client.js";
 import { MARK, PID_FILE } from "./clean.js";
 
 const PLUGIN = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
-const RELAY_PKG = join(PLUGIN, "..", "relay-cloudflare");
 const CLI = join(PLUGIN, "dist", "cli.js");
 const AUTO = process.argv.includes("--auto");
 /** Also shows what each session did. */
@@ -82,10 +81,10 @@ const freePort = (): Promise<number> =>
 const setUp = async (): Promise<string> => {
   const port = await freePort();
   const url = `ws://127.0.0.1:${port}`;
-  say(`Starting the relay: crewlatch relay dev --port ${port}`);
-  const relay = spawn(process.execPath, [CLI, "relay", "dev", "--port", String(port)], {
-    stdio: "ignore",
-  });
+  const data = join(root, "relay"); // goes with the demo's folder
+  say(`Starting the relay: crewlatch relay dev --port ${port} --data ${data}`);
+  const args = [CLI, "relay", "dev", "--port", String(port), "--data", data];
+  const relay = spawn(process.execPath, args, { stdio: "ignore" });
   children.add(relay);
   let up = false;
   for (let i = 0; i < 150 && !up && relay.exitCode === null; i++) {
@@ -111,9 +110,7 @@ const setUp = async (): Promise<string> => {
   git(root, "init", "-q", "--bare", "-b", "main", "origin.git");
   git(a, "remote", "add", "origin", join(root, "origin.git"));
   git(a, "push", "-q", "origin", "main");
-  const secret = /^ROOM_CREATE_SECRET=(\S+)$/m.exec(
-    readFileSync(join(RELAY_PKG, ".dev.vars"), "utf8"),
-  )?.[1];
+  const secret = readFileSync(join(data, "create-secret"), "utf8").trim();
   say("Creating the room:  crewlatch room create --relay … --name Ada");
   crewlatch(["room", "create", "--relay", url, "--name", "Ada"], {
     CREWLATCH_CREATE_SECRET: secret,

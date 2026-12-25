@@ -2,8 +2,8 @@
 // Starts the relay locally under this package's pinned wrangler: no account,
 // no remote bindings (--local), no usage metrics or update check, listening
 // on 127.0.0.1 only.
-// Used by scripts/dev.ts and bench/latency.ts; Phase 3's `crewlatch relay dev`
-// does the same until Phase 7 replaces it with the Node relay.
+// Used by the dev, smoke and bench scripts and by the plugin's tests. For using
+// Crewlatch on one machine there is `crewlatch relay dev`, the Node relay.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";

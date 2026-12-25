@@ -21,7 +21,7 @@ export default defineConfig({
   test: {
     name: "contract",
     include: ["test/contract/**/*.test.ts"],
-    globalSetup: ["test/support/relay.ts"],
+    globalSetup: ["test/support/relay-dev.ts"],
     testTimeout: 90_000,
     hookTimeout: 90_000,
     maxWorkers: Math.min(4, half),

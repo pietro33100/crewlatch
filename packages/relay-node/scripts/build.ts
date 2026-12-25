@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BuildOptions, build } from "esbuild";
 
-const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
+export const PKG = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const relayBuild = (outdir: string): BuildOptions => ({
   entryPoints: { relay: join(PKG, "src", "main.ts") },
@@ -28,4 +28,8 @@ export const relayBuild = (outdir: string): BuildOptions => ({
   logLevel: "warning",
 });
 
-if (import.meta.main) await build(relayBuild(join(PKG, "dist")));
+export const buildRelay = async (outdir = join(PKG, "dist")): Promise<void> => {
+  await build(relayBuild(outdir));
+};
+
+if (import.meta.main) await buildRelay();

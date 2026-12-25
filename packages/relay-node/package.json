@@ -7,7 +7,9 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "node scripts/build.ts"
+    "build": "node scripts/build.ts",
+    "smoke": "node scripts/smoke.ts",
+    "bench": "node bench/latency.ts"
   },
   "dependencies": {
     "@crewlatch/core": "workspace:*",

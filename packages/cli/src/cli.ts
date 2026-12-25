@@ -6,7 +6,8 @@ import { stats } from "./doctor/stats.js";
 import { installGuard, uninstallGuard } from "./guard/install.js";
 import { Fail, type Io, Usage } from "./io.js";
 import { merge } from "./merge/merge.js";
-import { invite, join_, relayDev, roomCreate, sayAs } from "./rooms.js";
+import { relayDev } from "./relay-dev.js";
+import { invite, join_, roomCreate, sayAs } from "./rooms.js";
 import {
   cancelTask,
   checkTasks,
@@ -67,8 +68,9 @@ const HELP = `crewlatch: several people's Claude Code agents in one repository
   crewlatch doctor --stats
       What Crewlatch did and cost in this repo: edits checked, refused and
       NOT checked, hook times, context added, messages and wakes.
-  crewlatch relay dev [--port <n>]
-      Run a relay on this machine, for trying things out.
+  crewlatch relay dev [--port <n>] [--data <folder>]
+      Run a relay on this machine, for trying things out. It keeps its rooms in
+      ~/.crewlatch/relay, or in --data. For a team: docs/self-host.md.
 
 Exit codes: 0 done; 1 it failed; 2 doctor couldn't check everything; 64 usage.`;
 
@@ -215,9 +217,9 @@ const dispatch = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<numb
     return doctor(io, { probe: v.probe === true, listHook: v["list-hook"] }, deps);
   }
   if (a === "relay" && b === "dev") {
-    const { values: v, positionals } = parse(argv.slice(2), { port: text });
+    const { values: v, positionals } = parse(argv.slice(2), { port: text, data: text });
     none(positionals);
-    return relayDev(io, number(v.port, "port", 65_535));
+    return relayDev(io, { port: number(v.port, "port", 65_535), data: v.data });
   }
   throw new Usage(`there's no command "${argv.slice(0, 2).join(" ").slice(0, 40)}"`);
 };

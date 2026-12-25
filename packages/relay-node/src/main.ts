@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// dist/relay.js. Run by itself it is the self-hosted relay, set up through its
+// dist/relay.js. Run by itself, it is the self-hosted relay, set up through its
 // environment (docs/self-host.md). `crewlatch relay dev` imports startRelay from it.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { FolderInUse } from "./rooms.js";
-import { type RelayOptions, startRelay } from "./server.js";
+import { type Relay, type RelayOptions, startRelay } from "./server.js";
 
-export { FolderInUse, startRelay };
+export { type Relay, startRelay };
 
 /** A setting that won't do. The message is for whoever runs the relay. */
 export class BadSetting extends Error {}
