@@ -70,7 +70,7 @@ pnpm demo --clean --yes      # doesn't ask
 
 ## Set up a real repo
 
-In your own terminal, each of these with `npx` in front (`npx crewlatch@latest …` the first time, or npx may take an older version that it has kept):
+In your own terminal, each of these with `npx` in front:
 
 ```sh
 crewlatch relay dev                                                   # or a relay for a team: docs/self-host.md

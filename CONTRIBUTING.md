@@ -45,7 +45,7 @@ The files that Crewlatch keeps for itself, under `.git/crewlatch`, `~/.crewlatch
 5. **Look at it and approve it,** on npmjs.com under *Staged Packages* or with `npm stage list`, `download` and `approve`. This takes your second factor, and only then can people install it. A version number can be used only once, ever.
 6. **Move `main`** to the commit, and tag it `v<version>`.
 
-People get it with `npx crewlatch@latest`, and the plugin with the two update commands in its README.
+People get it with `npx crewlatch`, and the plugin with the two update commands in its README.
 
 A version with a hyphen, such as `0.2.0-rc.1`, gets npm's tag `next`, and any other `latest`.
 
@@ -54,7 +54,7 @@ A version with a hyphen, such as `0.2.0-rc.1`, gets npm's tag `next`, and any ot
 ```sh
 node packages/plugin/scripts/pack.ts --tgz                                # makes packages/plugin/release/crewlatch-<version>.tgz
 npm publish packages/plugin/release/crewlatch-<version>.tgz --tag next    # logged in, with two-factor authentication
-npm dist-tag ls crewlatch                                                 # `npx crewlatch@latest` needs a `latest`
+npm dist-tag ls crewlatch                                                 # `npx crewlatch` needs a `latest`
 ```
 
 Then, once:

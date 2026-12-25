@@ -39,7 +39,7 @@ All commands run from the repository root.
    The 201 reply holds the admin token and the first invite code. Treat both like passwords. This room was only for the check.
 6. **Make your team's room**, in the repository that you work on:
    ```sh
-   npx crewlatch@latest room create --relay wss://crewlatch-relay.<your-subdomain>.workers.dev --name Ada
+   npx crewlatch room create --relay wss://crewlatch-relay.<your-subdomain>.workers.dev --name Ada
    ```
    It asks for the create secret, and prints an invite code for the others.
 

@@ -18,7 +18,7 @@ You need Node 24.15 or newer, git, and Claude Code 2.1.328 or newer, and a repos
 **1. A relay.** To try it on one machine, leave this running in a terminal of its own:
 
 ```sh
-npx crewlatch@latest relay dev
+npx crewlatch relay dev
 ```
 
 A team needs a relay that everyone reaches: [on Cloudflare](docs/deploy-cloudflare.md), free for a weekend with four agents, or [on a server of your own](docs/self-host.md).
@@ -26,7 +26,7 @@ A team needs a relay that everyone reaches: [on Cloudflare](docs/deploy-cloudfla
 **2. A room,** once per repository, made in your clone:
 
 ```sh
-npx crewlatch@latest room create --relay ws://127.0.0.1:8787 --name Ada
+npx crewlatch room create --relay ws://127.0.0.1:8787 --name Ada
 ```
 
 It asks before each thing it does: pushing `.crewlatch.json` to a new branch, `hack/main`, where finished work will land; installing the Claude Code plugin for this repository; and letting Claude use Crewlatch's tools without asking. Then it prints an invite code.
@@ -34,7 +34,7 @@ It asks before each thing it does: pushing `.crewlatch.json` to a new branch, `h
 **3. Everyone else,** in their own clone (to try it alone, clone the repository a second time):
 
 ```sh
-npx crewlatch@latest join <invite code> --name Bo
+npx crewlatch join <invite code> --name Bo
 ```
 
 **4. Work.** Start `claude` in each clone. Edits are protected from here on. To hand out work:

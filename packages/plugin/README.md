@@ -14,9 +14,9 @@ This package is both the `crewlatch` command and the Claude Code plugin. You nee
 In your clone of a repository with a remote called `origin`:
 
 ```sh
-npx crewlatch@latest relay dev                                                  # a relay on this machine, to try it
-npx crewlatch@latest room create --relay ws://127.0.0.1:8787 --name Ada         # in a second terminal
-npx crewlatch@latest join <invite code> --name Bo                               # everyone else, in their own clone
+npx crewlatch relay dev                                           # a relay on this machine, to try it
+npx crewlatch room create --relay ws://127.0.0.1:8787 --name Ada  # in a second terminal
+npx crewlatch join <invite code> --name Bo                        # everyone else, in their own clone
 ```
 
 `room create` and `join` ask before each thing they do, and offer to install the plugin for that repository. Then start `claude`, and plan work with `/crewlatch:plan <goals>`. The whole guide, with relays for a team and what leaves your machine, is in [the repository](https://github.com/pietro33100/crewlatch#readme).

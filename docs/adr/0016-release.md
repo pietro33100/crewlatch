@@ -34,7 +34,7 @@ Spec §11 asks for an npm package for the CLI and a marketplace entry for the pl
 ## Consequences
 - **The first install needs GitHub and npm.** Starting a session needs neither, as before.
 - **The command and the plugin can have different versions,** since `npx crewlatch` takes one and the plugin's update is separate. `doctor` says so. The git guard's copy is only ever replaced by a newer one.
-- **npx keeps old versions.** `npx crewlatch` may run one that it has downloaded before, so the docs say `npx crewlatch@latest` for the first step.
+- **`npx crewlatch` asks npm for the newest version each time** (F83), so it needs a network, and `@latest` would add nothing but a second download question. A copy in the project's `node_modules`, or one installed with `npm install -g`, comes first, however old it is.
 - **An update takes two commands** (F80).
 - claude.ai refuses plugins with files in `bin/` (F79), so this one is for Claude Code only, and isn't in Anthropic's directory.
 - **Not confirmed until something is published:** the install from the real GitHub and npm, whether a first version published as `next` also becomes `latest`, and `release.yml` itself. Its shell steps were run by hand, with npm's `--dry-run` and a dead registry address.

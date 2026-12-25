@@ -24,7 +24,7 @@ const DATA = "crewlatch-crewlatch";
 /** The one line of the README's quickstart that begins like this. */
 const quickstart = (start: string): string => {
   const readme = readFileSync(join(PLUGIN, "..", "..", "README.md"), "utf8");
-  const found = readme.split(/\r?\n/).filter((l) => l.startsWith(`npx crewlatch@latest ${start}`));
+  const found = readme.split(/\r?\n/).filter((l) => l.startsWith(`npx crewlatch ${start}`));
   expect(found, start).toHaveLength(1);
   return found[0] as string;
 };
@@ -124,7 +124,9 @@ describe.concurrent("a published Crewlatch", () => {
         );
         expect(existsSync(join(bo.repo, "shared.txt"))).toBe(false);
 
-        const doctor = await shop.run("npx --yes crewlatch doctor", bo.repo, bo.env);
+        // Without --yes: npx has asked once, and doesn't again.
+        const doctor = await shop.typed("npx crewlatch doctor", bo.repo, bo.env, []);
+        expect(doctor.out).not.toContain(DOWNLOAD[0]);
         expect(doctor.out).toContain(`The Crewlatch plugin ${VERSION} is on in this repo`);
 
         // Nothing but our own package was fetched: what npm asks on top is its audit.
@@ -173,6 +175,10 @@ describe.concurrent("a published Crewlatch", () => {
       const next = `${VERSION.split("-")[0]?.replace(/\d+$/, (n) => String(Number(n) + 1))}`;
       expect(newer(next, VERSION)).toBe(true);
       shop.publishAs(next);
+      // Its name alone is enough for the newest one, whatever npx has kept (F83).
+      const asked = shop.asked.length;
+      await shop.run("npx --yes crewlatch tasks check", p.repo, p.env);
+      expect(shop.asked.slice(asked)).toContain(`GET /crewlatch/-/crewlatch-${next}.tgz`);
       await claude("plugin marketplace update crewlatch");
       await claude(`plugin update ${PLUGIN_ID} --scope local`);
       expect(await p.plugin()).toMatchObject([{ version: next, scope: "local", enabled: true }]);
