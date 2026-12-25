@@ -6,7 +6,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { SimAgent } from "../harness/sim-agent.js";
-import { T0 } from "./clock.js";
+import { T0 } from "../harness/target.js";
 import { workerd as R, stub } from "./target.js";
 import type { TestRoom } from "./worker.js";
 

@@ -6,7 +6,7 @@
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { emptyState, type RoomEvent, type RoomState, replay } from "@crewlatch/core";
-import type { ClientSocket, Created, HttpResult, RelayTarget } from "../harness/target.js";
+import { type ClientSocket, type Created, post, type RelayTarget } from "../harness/target.js";
 import { clock } from "./clock.js";
 import type { TestRoom } from "./worker.js";
 
@@ -25,19 +25,6 @@ const wrap = (ws: WebSocket): ClientSocket => {
       }),
     onClose: (cb) => ws.addEventListener("close", (e) => cb(e.code, e.reason)),
   };
-};
-
-export const post = async (
-  path: string,
-  body: unknown,
-  headers: Record<string, string> = {},
-): Promise<HttpResult> => {
-  const res = await exports.default.fetch(`${BASE}${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...headers },
-    body: typeof body === "string" ? body : JSON.stringify(body),
-  });
-  return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 };
 
 export const stub = (roomId: string) => env.ROOM.getByName(roomId);
@@ -63,10 +50,20 @@ const fromStorage = (s: DurableObjectStorage): RoomState => {
   return replay(events, from);
 };
 
-export const workerd: RelayTarget = {
+export const workerd: RelayTarget & {
+  /** Evicts the room; its sockets hibernate and stay connected. */
+  hibernate(roomId: string): Promise<void>;
+} = {
   clock,
+  secret: SECRET,
+  closeReason: () => "closed", // Room.webSocketClose answers with its own
+  async request(method, path, opts = {}) {
+    const res = await exports.default.fetch(`${BASE}${path}`, { method, ...opts });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  },
   async createRoom(settings = {}) {
     const r = await post(
+      this,
       "/v1/rooms",
       { admin_name: "Ada", settings },
       { Authorization: `Bearer ${SECRET}` },
@@ -75,7 +72,7 @@ export const workerd: RelayTarget = {
     return r.body as unknown as Created;
   },
   join(roomId, code, name) {
-    return post(`/v1/rooms/${roomId}/join`, { invite: code, name });
+    return post(this, `/v1/rooms/${roomId}/join`, { invite: code, name });
   },
   async open(roomId) {
     const res = await exports.default.fetch(`${BASE}/v1/rooms/${roomId}/ws`, {
@@ -100,4 +97,13 @@ export const workerd: RelayTarget = {
       live: JSON.parse(JSON.stringify(inst.roomState)) as RoomState,
       stored: JSON.parse(JSON.stringify(fromStorage(s.storage))) as RoomState,
     })),
+  tables: (roomId) =>
+    runInDurableObject(stub(roomId), (_i, s) =>
+      s.storage.sql
+        .exec("SELECT name FROM sqlite_master")
+        .toArray()
+        .map((r) => String(r.name)),
+    ),
+  clockStepBacks: (roomId) =>
+    runInDurableObject(stub(roomId), (inst: TestRoom) => inst.stats().clock_step_back),
 };
