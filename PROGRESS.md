@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 7: the Node relay. Complete, waiting for your answers in the report.** Branch `phase-7`, from `phase-6`, where `main` is. Pushed on 2026-12-25 with your OK. `main` moves once CI is green, with your OK.
+**Phase 8: hardening and the v0.1 release. Being planned.** Branch `phase-8`, from `phase-7`. Phase 7 is complete: pushed on 2026-12-25 with your OK, CI green on its second run, and `main` moved to it (`0089632`) the same day, with your OK.
 
 ## Phase 7 (2026-12-25)
 A team can host the relay itself: one process, one folder, the same engine and the same tests as on Cloudflare. ADR 0015 records the design.
@@ -446,8 +446,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Phase 7 (2026-12-25, approved with the plan):** no HTTPS inside the relay; Docker is tested in CI only; the demo uses your login; old `relay dev` rooms don't move over; nothing is published.
 
 ## Next
-1. **Your OK to move `main` to `phase-7`**, once CI is green.
-2. **Phase 8**, starting in plan mode, on a branch from `phase-7`.
+1. **Your OK on the Phase 8 plan.** Nothing is pushed, published or made public before you say so.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
