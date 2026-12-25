@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -16,6 +17,7 @@ import {
 import { createServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import {
   command,
@@ -282,6 +284,35 @@ const landed = (id: string, word: string): boolean => {
   return there && (admin?.events.some(merged) ?? false);
 };
 
+/** What the relay stored of all this: the measured half of docs/cost-cloudflare.md. */
+const traffic = (): void => {
+  const rooms = join(root, "relay", "rooms");
+  const name = readdirSync(rooms).find((f) => f.endsWith(".db"));
+  if (name === undefined) return;
+  const db = new DatabaseSync(join(rooms, name), { readOnly: true });
+  const n = (sql: string): number => Number(db.prepare(sql).get()?.n);
+  const events = db.prepare("SELECT at, type, payload_json FROM events ORDER BY seq").all();
+  const by = new Map<string, number>();
+  const since = new Map<string, number>();
+  let connected = 0;
+  for (const e of events) {
+    const type = String(e.type);
+    by.set(type, (by.get(type) ?? 0) + 1);
+    const { agent_id: id = "" } = JSON.parse(String(e.payload_json)) as { agent_id?: string };
+    if (type === "agent_connected") since.set(id, Number(e.at));
+    if (type === "agent_offline") {
+      connected += Number(e.at) - (since.get(id) ?? Number(e.at));
+      since.delete(id);
+    }
+  }
+  const last = Number(events.at(-1)?.at);
+  for (const at of since.values()) connected += last - at;
+  say(`\nWhat the relay stored: ${n("SELECT COUNT(*) AS n FROM idem")} commands`);
+  say(`  agents were connected for ${(connected / 60_000).toFixed(1)} minutes in all`);
+  say(`  ${events.length} events: ${[...by].map(([t, k]) => `${t} ${k}`).join(", ")}`);
+  db.close();
+};
+
 const byItself = async (claude: string): Promise<void> => {
   await blocked(claude);
   await wakeAndCrash(claude);
@@ -353,7 +384,8 @@ const wakeAndCrash = async (claude: string): Promise<void> => {
   }
   const args = ["--model", "haiku", "--plugin-dir", PLUGIN, "--settings", SETTINGS];
   args.push("--setting-sources", "project", "--permission-mode", "acceptEdits");
-  args.push(`--allowedTools=mcp__plugin_crewlatch_crewlatch__*`);
+  // Git too: haiku may look at its own diff, and would then wait at a permission prompt.
+  args.push(`--allowedTools=${TOOLS}`);
   const c = inTerminal(claude, args, b, cleanEnv());
   children.add(c);
   const s = new Session(c);
@@ -407,6 +439,7 @@ try {
   await setUp();
   if (AUTO && claude !== null) {
     await byItself(claude);
+    traffic();
     say(failed === 0 ? "\nEverything held." : `\n${failed} checks FAILED.`);
   } else await byHand();
 } catch (e) {
