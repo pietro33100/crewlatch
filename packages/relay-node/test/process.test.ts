@@ -106,7 +106,9 @@ describe.concurrent("the relay as a process", () => {
           await new Promise((resolve) => setTimeout(resolve, 55)); // under 20 a second
         }
       });
-      await new Promise((resolve) => setTimeout(resolve, 700 + round * 130));
+      // By count, not by time: a busy disk confirms fewer in a second. The kill comes
+      // right after a reply, with the other agents' commands still on their way.
+      while (acked.size < (round + 1) * 40) await new Promise((resolve) => setTimeout(resolve, 3));
       child.kill("SIGKILL");
       kills += 1;
       await exit(child);
@@ -116,7 +118,7 @@ describe.concurrent("the relay as a process", () => {
       for (const a of agents) expect((await a.connect()).mode).toBe("events");
     }
     expect(kills).toBe(3);
-    expect(acked.size).toBeGreaterThan(100);
+    expect(acked.size).toBeGreaterThanOrEqual(120);
 
     const look = new SimAgent(target, c.room_id, c.token, { machineLabel: null });
     const room = (await look.connect()).snapshot as {

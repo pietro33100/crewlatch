@@ -14,7 +14,6 @@ const sqliteCode = (e: unknown): number | null => {
 export class NodeStore implements Store {
   private written = 0;
   private read = 0;
-  private depth = 0;
   private bad = false;
   /** The engine's statements are a fixed set, so this stays small. */
   private readonly statements = new Map<string, StatementSync>();
@@ -60,8 +59,6 @@ export class NodeStore implements Store {
   }
 
   tx<T>(fn: () => T): T {
-    if (this.depth > 0) return fn();
-    this.depth += 1;
     try {
       this.db.exec("BEGIN IMMEDIATE");
       const out = fn();
@@ -73,8 +70,6 @@ export class NodeStore implements Store {
       // SQLite has already rolled back after some errors, such as a full disk.
       if (this.db.isTransaction) this.db.exec("ROLLBACK");
       throw e;
-    } finally {
-      this.depth -= 1;
     }
   }
 

@@ -80,6 +80,19 @@ describe("the data folder", () => {
     expect((await join_(second, c.room_id, c.invite.code)).status).toBe(200);
   });
 
+  it("isn't touched any more once the relay is stopping: the next one may have it", async () => {
+    const r = await start();
+    const c = await create(r);
+    const stopped = r.stop();
+    expect(() => r.rooms.get(c.room_id)).toThrow("stopping");
+    await expect(r.rooms.create("r_0123456789abcdef", { admin_name: "Ada" })).rejects.toThrow(
+      "stopping",
+    );
+    await stopped;
+    expect(() => r.rooms.get(c.room_id)).toThrow("stopping");
+    expect(readdirSync(join(dir, "rooms"))).toEqual([`${c.room_id}.db`]);
+  });
+
   it.skipIf(process.platform === "win32")("can be read by nobody else", async () => {
     const r = await start();
     const c = await create(r);
