@@ -14,9 +14,9 @@ import { z } from "zod";
 import { type Ran, runGit } from "../../../local/src/git-run.js";
 import { clean, safeName } from "../../../local/src/render.js";
 import { CONFIG_FILE, type RepoRoot, writePrivate } from "../../../local/src/repo.js";
-import { personOnly } from "../guard/install.js";
 import { Fail, type Io } from "../io.js";
 import { ASK_MS, MergeGit } from "../merge/git.js";
+import { personHere, personOnly } from "../person.js";
 import { parseTasks, TASKS_FILE } from "./file.js";
 
 const FILES = [CONFIG_FILE, TASKS_FILE] as const;
@@ -40,6 +40,8 @@ type Last = z.output<typeof LastSchema>["files"];
 export interface PublishOptions {
   /** Take this clone's version where it and origin's have both changed. */
   replace: boolean;
+  /** Not the others, for a caller that also settles what is left in the checkout. */
+  only?: readonly Name[];
 }
 
 export const publish = async (
@@ -78,7 +80,7 @@ class Publisher {
   ) {
     this.git = new MergeGit(repo, branch, branch);
     this.lastPath = join(repo.commonDir, "crewlatch", "published.json");
-    this.net = io.interactive ? { ms: ASK_MS, ask: true } : { ms: PUSH_MS, ask: false };
+    this.net = personHere(io) ? { ms: ASK_MS, ask: true } : { ms: PUSH_MS, ask: false };
   }
 
   private exec(args: readonly string[], env: Record<string, string> = {}): Promise<Ran> {
@@ -123,7 +125,7 @@ class Publisher {
         io.out(
           `${fresh ? `Made ${branch} on origin. ` : ""}It's there now, as ${commit.slice(0, 7)}.`,
         );
-        await this.settle(names);
+        if (this.o.only === undefined) await this.settle(names);
         return;
       }
       const moved = (await git.fetch(this.net.ask)) && (await git.commit(git.remote)) !== base;
@@ -152,7 +154,7 @@ class Publisher {
   /** The new versions of the files that change. */
   private async changes(base: string): Promise<Map<Name, Version>> {
     const found = new Map<Name, Version>();
-    for (const f of FILES) {
+    for (const f of this.o.only ?? FILES) {
       const mine = await this.exec(["hash-object", "-w", `--path=${f}`, "--", f]);
       if (!mine.ok) continue; // not in this checkout: what is there stays
       const ours = mine.out.trim();

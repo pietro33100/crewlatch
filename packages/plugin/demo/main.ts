@@ -19,15 +19,8 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import {
-  command,
-  findClaude,
-  hasPython,
-  inTerminal,
-  Session,
-  sleep,
-  until,
-} from "../../cli/src/probe/sandbox.js";
+import { command, findClaude } from "../../cli/src/claude.js";
+import { hasPython, inTerminal, Session, sleep, until } from "../../cli/src/probe/sandbox.js";
 import { DataDir } from "../../local/src/data.js";
 import { findRepo, repoKey } from "../../local/src/repo.js";
 import { Client } from "../../relay-cloudflare/scripts/client.js";

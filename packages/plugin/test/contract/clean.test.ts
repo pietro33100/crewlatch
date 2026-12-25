@@ -15,7 +15,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { command, Sandbox } from "../../../cli/src/probe/sandbox.js";
+import { command } from "../../../cli/src/claude.js";
+import { Sandbox } from "../../../cli/src/probe/sandbox.js";
 import { startStub } from "../../../cli/src/probe/stub.js";
 import { repoKey } from "../../../local/src/repo.js";
 import { type CleanOptions, clean, MARK, PID_FILE, runClaude } from "../../demo/clean.js";

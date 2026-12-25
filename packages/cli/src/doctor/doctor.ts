@@ -10,6 +10,7 @@ import { BEHAVIOURS } from "../../../local/src/data.js";
 import { clean, safeName } from "../../../local/src/render.js";
 import { CONFIG_FILE, loadRepo } from "../../../local/src/repo.js";
 import { MIN_NODE, nodeIsOldEnough, processAlive, setupLine } from "../../../local/src/shim.js";
+import { findClaude, MIN_CLAUDE } from "../claude.js";
 import { typed } from "../command.js";
 import { credentialsArePrivate, readSettings } from "../files.js";
 import { type GuardState, guardState } from "../guard/install.js";
@@ -21,12 +22,9 @@ import {
   probeResume,
   probeWake,
 } from "../probe/probe.js";
-import { claudeVersion, findClaude } from "../probe/sandbox.js";
+import { claudeVersion } from "../probe/sandbox.js";
 import { asMember } from "../relay.js";
 import { ABOUT, dataDirs, homeOf, type Known, known, readCompat, settle } from "./behaviours.js";
-
-/** The oldest Claude Code with hooks that call plugin tools the way we need (plugin.json engines). */
-export const MIN_CLAUDE = "2.1.328";
 
 type Status = "ok" | "fail" | "not_checked" | "note";
 interface Line {

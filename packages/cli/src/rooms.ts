@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// room create, invite and join. None of them pushes, and none prints a token.
+// room create, invite and join. None of them pushes unless a person says yes to
+// it, and none prints a token.
 import { randomBytes } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LIMITS, NameSchema, RoomSettingsSchema, type RoomState } from "@crewlatch/core";
+import {
+  CrewlatchJsonSchema,
+  LIMITS,
+  NameSchema,
+  RoomSettingsSchema,
+  type RoomState,
+} from "@crewlatch/core";
 import { clean, safeName } from "../../local/src/render.js";
 import {
   CONFIG_FILE,
@@ -14,9 +21,12 @@ import {
   type RepoRoot,
 } from "../../local/src/repo.js";
 import { address } from "../../local/src/talk.js";
-import { typed } from "./command.js";
+import { forPerson, forTeammate, typed } from "./command.js";
 import { allowTools, git, saveCredentials, TOOLS_RULE, toolsAllowed } from "./files.js";
 import { Fail, type Io, Usage } from "./io.js";
+import { personHere, saysYes } from "./person.js";
+import { goToRoom, lookAtOrigin, offerPush } from "./place.js";
+import { offerPlugin } from "./plugin.js";
 import {
   asMember,
   createRoom,
@@ -77,12 +87,6 @@ const withSecret = async <T>(
   return make(typed);
 };
 
-/** How to start Claude Code with the plugin until there is a marketplace (Phase 8). */
-const launchHint = (io: Io): string[] => [
-  "Start Claude Code in this repo with:",
-  `  claude --plugin-dir "${io.pluginRoot}" --settings '{"enabledPlugins":{"crewlatch@inline":true}}'`,
-];
-
 const guardHint = (io: Io): string[] => [
   "To have git check commits and pushes in this clone as well:",
   `  ${typed(io, "guard install")}`,
@@ -90,20 +94,17 @@ const guardHint = (io: Io): string[] => [
 
 const offerTools = async (io: Io, repo: RepoRoot): Promise<void> => {
   if (toolsAllowed(repo)) return;
-  if (!io.interactive) {
+  if (!personHere(io)) {
     io.out(
       "Claude Code will ask before each use of Crewlatch's tools. To allow them all, a person",
     );
-    io.out("can run `crewlatch join` in a terminal.");
+    io.out(`can run \`${forPerson(io, "join")}\` in a terminal.`);
     return;
   }
   io.out("");
   io.out("Claude Code asks before each use of a plugin's tools. Crewlatch's tools only read and");
   io.out("change the room: tasks, leases and status.");
-  const yes = /^y(es)?$/i.test(
-    await io.ask("Let Claude use them in this repo without asking? [y/N] "),
-  );
-  if (!yes) return;
+  if (!(await saysYes(io, "Let Claude use them in this repo without asking?"))) return;
   const by = `add "${TOOLS_RULE}" to permissions.allow yourself`;
   const r = allowTools(repo);
   if (r === "done") io.out("Added to .claude/settings.local.json, which git ignores.");
@@ -136,7 +137,7 @@ export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
   const config = join(repo.root, CONFIG_FILE);
   if (existsSync(config)) {
     throw new Fail(
-      `${CONFIG_FILE} is already here, so this repo has a room. To add someone, run: crewlatch invite`,
+      `${CONFIG_FILE} is already here, so this repo has a room. To add someone, run: ${forPerson(io, "invite")}`,
     );
   }
   refuseToReplace(repo.commonDir, o.replace);
@@ -158,11 +159,12 @@ export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
     throw new Fail(`${flag[field as keyof typeof flag] ?? "a setting"} isn't valid`);
   }
   const branch = settings.data.integration_branch;
+  await lookAtOrigin(io, repo, branch);
   for (const at of [branch, `origin/${branch}`]) {
     const ref = `refs/${at === branch ? "heads" : "remotes"}/${at}`;
     if (git(repo.root, "cat-file", "-e", `${ref}:${CONFIG_FILE}`) !== null) {
       throw new Fail(
-        `${at} already has ${CONFIG_FILE}, so this repo has a room. Switch to ${branch}, then run: crewlatch join <invite code>`,
+        `${at} already has ${CONFIG_FILE}, so this repo has a room. To get in, run: ${forPerson(io, "join <invite code>")}`,
       );
     }
   }
@@ -185,13 +187,17 @@ export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
   io.out(`  It works ${times(room.invite.uses)}, for 24 hours. Send it privately.`);
   io.out("");
   const next = integrationBranch(repo, branch);
-  io.out(next.line);
-  io.out("Next, so teammates can join:");
-  for (const s of next.steps) io.out(`  ${s}`);
-  io.out(`They ${next.arrive}, then run: crewlatch join <invite code>`);
+  if (await offerPush(io, repo, CrewlatchJsonSchema.parse(committed))) {
+    io.out(`In their clone, teammates run: ${forTeammate(io, "join <invite code>")}`);
+  } else {
+    io.out(next.line);
+    io.out("Next, so teammates can join:");
+    for (const s of next.steps) io.out(`  ${s}`);
+    io.out(`They ${next.arrive}, then run: ${forTeammate(io, "join <invite code>")}`);
+  }
   for (const l of guardHint(io)) io.out(l);
   io.out("");
-  for (const l of launchHint(io)) io.out(l);
+  await offerPlugin(io, repo);
   await offerTools(io, repo);
 };
 
@@ -206,7 +212,7 @@ interface Next {
  * Makes the integration branch if it's missing, and says what is left to do.
  * The config has to be on that branch, because tasks' branches start there and
  * Crewlatch is off in a checkout without it; and best on the current one too.
- * Nothing is committed or pushed here.
+ * Nothing is committed or pushed here (`offerPush` does that, if it may).
  */
 const integrationBranch = (repo: RepoRoot, branch: string): Next => {
   const ok = (...args: string[]): boolean => git(repo.root, ...args) !== null;
@@ -248,17 +254,20 @@ const integrationBranch = (repo: RepoRoot, branch: string): Next => {
     : { line, steps: [`git switch ${branch}`, commit, push(branch)], ...switched };
 };
 
-export const NOT_READY: Readonly<Record<Exclude<LoadedRepo["kind"], "ready">, string>> = {
-  unconfigured: `there's no ${CONFIG_FILE} here. Pull the branch that has it, or make a room with: crewlatch room create`,
-  invalid_config: `${CONFIG_FILE} isn't valid`,
-  not_joined: "this machine hasn't joined the room. Run: crewlatch join <invite code>",
-  invalid_credentials: "this machine's credentials are damaged. Run: crewlatch join <invite code>",
-  mismatch: `${CONFIG_FILE} names a different relay or room than the one this machine joined`,
+export const notReady = (io: Io, kind: Exclude<LoadedRepo["kind"], "ready">): string => {
+  const join = `Run: ${forPerson(io, "join <invite code>")}`;
+  return {
+    unconfigured: `there's no ${CONFIG_FILE} here. Pull the branch that has it, or make a room with: ${forPerson(io, "room create")}`,
+    invalid_config: `${CONFIG_FILE} isn't valid`,
+    not_joined: `this machine hasn't joined the room. ${join}`,
+    invalid_credentials: `this machine's credentials are damaged. ${join}`,
+    mismatch: `${CONFIG_FILE} names a different relay or room than the one this machine joined`,
+  }[kind];
 };
 
 export const joinedRepo = (io: Io): Extract<LoadedRepo, { kind: "ready" }> => {
   const r = loadRepo(io.cwd);
-  if (r.kind !== "ready") throw new Fail(NOT_READY[r.kind]);
+  if (r.kind !== "ready") throw new Fail(notReady(io, r.kind));
   return r;
 };
 
@@ -300,7 +309,7 @@ export const invite = async (
   io.out(`Invite code: ${i.data.code}`);
   const as = o.admin ? "as an ADMIN, who can remove others" : "as a member";
   io.out(`It works ${times(i.data.uses)}, for ${hours(o.hours ?? 24)}, ${as}. Send it privately.`);
-  io.out(`In their clone, teammates run: crewlatch join <invite code>`);
+  io.out(`In their clone, teammates run: ${forTeammate(io, "join <invite code>")}`);
 };
 
 /** A message from the person themself, not from one of their agents. */
@@ -334,10 +343,16 @@ export const join_ = async (
     replace: boolean;
   },
 ): Promise<void> => {
-  const r = loadRepo(io.cwd);
-  if (r.kind === "unconfigured" || r.kind === "invalid_config") throw new Fail(NOT_READY[r.kind]);
+  let r = loadRepo(io.cwd);
+  if (r.kind === "unconfigured") {
+    await goToRoom(io, notReady(io, "unconfigured"));
+    r = loadRepo(io.cwd);
+  }
+  if (r.kind === "unconfigured" || r.kind === "invalid_config")
+    throw new Fail(notReady(io, r.kind));
   if (r.kind === "ready" && !o.replace) {
     io.out(`This machine is already in room ${r.config.room} on ${r.config.relay}.`);
+    await offerPlugin(io, r.repo);
     await offerTools(io, r.repo);
     return;
   }
@@ -358,6 +373,6 @@ export const join_ = async (
   });
   io.out(`Joined as ${safeName(name)}${joined.role === "admin" ? ", an admin" : ""}.`);
   for (const l of guardHint(io)) io.out(l);
-  for (const l of launchHint(io)) io.out(l);
+  await offerPlugin(io, r.repo);
   await offerTools(io, r.repo);
 };

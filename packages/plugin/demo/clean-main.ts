@@ -4,7 +4,8 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { claudeVersion, findClaude } from "../../cli/src/probe/sandbox.js";
+import { findClaude } from "../../cli/src/claude.js";
+import { claudeVersion } from "../../cli/src/probe/sandbox.js";
 import { clean, runClaude } from "./clean.js";
 
 const own = process.env.CLAUDE_CONFIG_DIR;

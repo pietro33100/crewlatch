@@ -111,7 +111,7 @@ export const credentialsArePrivate = (io: Io, repo: RepoRoot): boolean | null =>
 };
 
 export const TOOLS_RULE = "mcp__plugin_crewlatch_crewlatch__*";
-const LOCAL_SETTINGS = ".claude/settings.local.json";
+export const LOCAL_SETTINGS = ".claude/settings.local.json";
 
 type Settings = Record<string, unknown> & { permissions?: { allow?: unknown } };
 export const readSettings = (path: string): Settings | null | "bad" => {
@@ -133,34 +133,56 @@ const allowed = (s: Settings | null | "bad"): boolean =>
 export const toolsAllowed = (repo: RepoRoot): boolean =>
   allowed(readSettings(join(repo.root, LOCAL_SETTINGS)));
 
+export const localSettingsTracked = (repo: RepoRoot): boolean =>
+  git(repo.root, "ls-files", "--error-unmatch", "--", LOCAL_SETTINGS) !== null;
+
+export type Changed = "done" | "unreadable" | "tracked";
+
 /**
- * Lets this user's agents call Crewlatch's tools without a prompt each time
- * (A12). Only in the per-user settings file, and never where git would commit it.
+ * Changes this user's own settings for this repo, and keeps the rest of the
+ * file, its mode and any link as they are. Never where git would commit it.
+ * `change` returns null if the file isn't as Claude Code writes it.
  */
-export const allowTools = (repo: RepoRoot): "done" | "unreadable" | "tracked" => {
+const changeLocal = (repo: RepoRoot, change: (s: Settings) => Settings | null): Changed => {
   const path = join(repo.root, LOCAL_SETTINGS);
   const s = readSettings(path) ?? {};
-  if (s === "bad") return "unreadable";
-  const { permissions: p = {} } = s;
-  if (typeof p !== "object" || p === null || !Array.isArray(p.allow ?? [])) return "unreadable";
-  if (git(repo.root, "ls-files", "--error-unmatch", "--", LOCAL_SETTINGS) !== null) {
-    return "tracked";
-  }
+  const next = s === "bad" ? null : change(s);
+  if (next === null) return "unreadable";
+  if (localSettingsTracked(repo)) return "tracked";
   if (git(repo.root, "check-ignore", "-q", "--", LOCAL_SETTINGS) === null) {
     const exclude = join(repo.commonDir, "info", "exclude");
     mkdirSync(dirname(exclude), { recursive: true });
     const old = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
     appendFileSync(exclude, `${old === "" || old.endsWith("\n") ? "" : "\n"}${LOCAL_SETTINGS}\n`);
   }
-  if (allowed(s)) return "done";
-  const allow = [...((p.allow as unknown[] | undefined) ?? []), TOOLS_RULE];
+  if (next === s) return "done";
   const real = realTarget(path) ?? path; // a link stays a link, and the mode stays what it was
   const mode = (statSync(real, { throwIfNoEntry: false })?.mode ?? 0o644) & 0o777;
   mkdirSync(dirname(real), { recursive: true });
   const tmp = `${real}.${process.pid}.tmp`;
-  const text = `${JSON.stringify({ ...s, permissions: { ...p, allow } }, null, 2)}\n`;
-  writeFileSync(tmp, text, { mode: 0o600 });
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
   chmodSync(tmp, mode);
   renameSync(tmp, real);
   return "done";
 };
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Lets this user's agents call Crewlatch's tools without a prompt each time (A12). */
+export const allowTools = (repo: RepoRoot): Changed =>
+  changeLocal(repo, (s) => {
+    const { permissions: p = {} } = s;
+    if (!isRecord(p) || !Array.isArray(p.allow ?? [])) return null;
+    if (allowed(s)) return s;
+    const allow = [...((p.allow as unknown[] | undefined) ?? []), TOOLS_RULE];
+    return { ...s, permissions: { ...p, allow } };
+  });
+
+/** Turns a plugin on for this user, in this repo (A21). */
+export const enablePlugin = (repo: RepoRoot, id: string): Changed =>
+  changeLocal(repo, (s) => {
+    const { enabledPlugins: on = {} } = s;
+    if (!isRecord(on)) return null;
+    return on[id] === true ? s : { ...s, enabledPlugins: { ...on, [id]: true } };
+  });

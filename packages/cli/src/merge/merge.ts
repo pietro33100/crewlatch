@@ -23,7 +23,7 @@ import { clean, clockTime, safeName } from "../../../local/src/render.js";
 import { CONFIG_FILE, type RepoRoot, writePrivate } from "../../../local/src/repo.js";
 import { processAlive } from "../../../local/src/shim.js";
 import { readWho, sessionOf } from "../../../local/src/who.js";
-import { typed } from "../command.js";
+import { forPerson, typed } from "../command.js";
 import { Fail, type Io, Usage } from "../io.js";
 import type { Member } from "../relay.js";
 import { inRoom, joinedRepo } from "../rooms.js";
@@ -581,7 +581,7 @@ class Merge {
       `${files.join(" and ")} can't land with a task: everyone's merges run the commands in there, so only a person changes that.`,
       `To take it out of ${git.branch}: ${undo.join(" && ")}, then commit.`,
       "If the task needs the change, ask your user to run this in a terminal of their own, and merge after that:",
-      `  ${typed(this.io, "tasks publish")}`,
+      `  ${forPerson(this.io, "tasks publish")}`,
     );
   }
 
@@ -596,7 +596,7 @@ class Merge {
       note,
       `Can't merge ${this.id}: ${c.text}.`,
       "A merge runs only commands that a person has put on that branch. Ask your user to run this in a terminal of their own:",
-      `  ${typed(this.io, "tasks publish")}`,
+      `  ${forPerson(this.io, "tasks publish")}`,
     );
   }
 

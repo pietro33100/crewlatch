@@ -35,9 +35,9 @@ import {
 } from "../../../local/src/guard-files.js";
 import { type RepoRoot, realTarget } from "../../../local/src/repo.js";
 import { VERSION } from "../../../local/src/version.js";
-import { sessionOf } from "../../../local/src/who.js";
 import { git } from "../files.js";
 import { Fail, type Io } from "../io.js";
+import { personOnly } from "../person.js";
 import { joinedRepo } from "../rooms.js";
 
 const BEGIN = "# >>> crewlatch guard >>>";
@@ -247,14 +247,6 @@ export const installGuard = async (io: Io): Promise<number> => {
 };
 const shown = (repo: RepoRoot, dir: string, h: HookName): string =>
   relative(repo.root, join(dir, h)).replaceAll("\\", "/");
-
-/** What only a person may do, in a terminal of their own: Claude's have the session's id. */
-export const personOnly = (io: Io, what: string): void => {
-  if (sessionOf(io.env) === null) return;
-  throw new Fail(
-    `only a person can run \`crewlatch ${what}\`, in a terminal outside Claude Code. Nothing was changed`,
-  );
-};
 
 export const uninstallGuard = async (io: Io): Promise<number> => {
   personOnly(io, "guard uninstall");

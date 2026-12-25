@@ -9,12 +9,12 @@ import { PEER_LABEL } from "../../../local/src/peer.js";
 import { ACTIVE, clean, safeName } from "../../../local/src/render.js";
 import { loadRepo, type RepoRoot } from "../../../local/src/repo.js";
 import { makeScrubber } from "../../../local/src/scrub.js";
-import { typed } from "../command.js";
+import { forPerson, forTeammate } from "../command.js";
 import { fileAt, git } from "../files.js";
-import { personOnly } from "../guard/install.js";
 import { Fail, type Io, Usage } from "../io.js";
+import { personOnly } from "../person.js";
 import { asMember } from "../relay.js";
-import { DISCONNECTED, inRoom, NOT_READY } from "../rooms.js";
+import { DISCONNECTED, inRoom, notReady } from "../rooms.js";
 import { type Changes, check, type Report } from "./check.js";
 import {
   type Problem,
@@ -27,7 +27,7 @@ import {
 } from "./file.js";
 import { type PublishOptions, publish } from "./publish.js";
 
-const IMPORT = "crewlatch tasks import --approve";
+const importIt = (io: Io): string => forTeammate(io, "tasks import --approve");
 const plural = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`;
 const names = (ids: readonly string[]): string => {
   const shown = ids.slice(0, 20).map(taskId).join(", ");
@@ -46,7 +46,7 @@ export const showTasks = (io: Io): Promise<void> =>
     const pause = s.paused ? " The room is paused: no new claims." : "";
     if (all.length === 0) {
       io.out(`No tasks yet.${pause} Write ${TASKS_FILE}, or have Claude draft it with`);
-      io.out(`/crewlatch:plan <goals>. Then an admin runs: ${IMPORT}`);
+      io.out(`/crewlatch:plan <goals>. Then an admin runs: ${importIt(io)}`);
       return;
     }
     const count = (...of: string[]): number => all.filter((t) => of.includes(t.status)).length;
@@ -67,7 +67,8 @@ interface Here {
 /** The repo, joined or not: a plan can be checked before anyone has a login. */
 const here = (io: Io): Here => {
   const r = loadRepo(io.cwd);
-  if (r.kind === "unconfigured" || r.kind === "invalid_config") throw new Fail(NOT_READY[r.kind]);
+  if (r.kind === "unconfigured" || r.kind === "invalid_config")
+    throw new Fail(notReady(io, r.kind));
   return r;
 };
 
@@ -138,7 +139,7 @@ const advise = (io: Io, h: Here, r: Report): void => {
   io.out(`These can't be merged until this ${TASKS_FILE} is on ${branch}: ${names(r.unlanded)}.`);
   io.out("A person puts it there, which approves its commands for every merge. In a terminal");
   io.out("of your own, not through Claude Code, run this in the repo:");
-  io.out(`  ${typed(io, "tasks publish")}`);
+  io.out(`  ${forPerson(io, "tasks publish")}`);
 };
 
 export const publishTasks = async (io: Io, o: PublishOptions): Promise<void> => {
@@ -180,7 +181,7 @@ export const checkTasks = async (io: Io): Promise<void> => {
     const why =
       repo.kind === "ready"
         ? (DISCONNECTED[seen?.ok === false ? seen.why : ""] ?? "the relay closed the connection")
-        : NOT_READY[repo.kind];
+        : notReady(io, repo.kind);
     io.out(`Not compared with the room: ${why}.`);
   } else {
     const what = summary(r.changes);
@@ -195,7 +196,7 @@ export const checkTasks = async (io: Io): Promise<void> => {
     if (what !== "" || waiting > 0) {
       const me = repo.kind === "ready" ? own(room.members, repo.creds.member_id) : undefined;
       io.out(
-        `${me?.role === "admin" ? "To import and approve" : "An admin can import and approve it"}: ${IMPORT}`,
+        `${me?.role === "admin" ? "To import and approve" : "An admin can import and approve it"}: ${importIt(io)}`,
       );
     }
   }
@@ -233,7 +234,7 @@ export const importTasks = async (io: Io, o: { approve: boolean }): Promise<void
     });
     if (!o.approve && proposed.length > 0) {
       io.out("Nobody can claim proposed tasks. To approve them:");
-      io.out(`  ${IMPORT}`);
+      io.out(`  ${importIt(io)}`);
     }
     advise(io, h, r);
   });

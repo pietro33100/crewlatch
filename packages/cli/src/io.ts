@@ -4,11 +4,15 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import type { ClientSocket } from "../../local/src/client/client.js";
+import { VERSION } from "../../local/src/version.js";
+import { type ClaudeSaid, runClaude } from "./claude.js";
 
 export interface Io {
   env: Readonly<Record<string, string | undefined>>;
   cwd: string;
   platform: NodeJS.Platform;
+  /** This build's version. */
+  version: string;
   /** The plugin this command was shipped in. */
   pluginRoot: string;
   out(line: string): void;
@@ -19,6 +23,8 @@ export interface Io {
   /** Like ask, without showing what is typed. */
   askSecret(question: string): Promise<string>;
   fetch: typeof fetch;
+  /** Runs Claude Code's own command. Null if it isn't there. */
+  claude(args: readonly string[], cwd: string): Promise<ClaudeSaid | null>;
   open?: (url: string) => ClientSocket;
   /** How long to wait for the relay before giving up on it. */
   connectMs?: number;
@@ -59,6 +65,7 @@ export const nodeIo = (): Io => ({
   env: process.env,
   cwd: process.cwd(),
   platform: process.platform,
+  version: VERSION,
   pluginRoot: join(dirname(fileURLToPath(import.meta.url)), ".."),
   out: (l) => void process.stdout.write(`${l}\n`),
   err: (l) => void process.stderr.write(`${l}\n`),
@@ -66,6 +73,7 @@ export const nodeIo = (): Io => ({
   ask: (q) => prompt(q, false),
   askSecret: (q) => prompt(q, true),
   fetch: globalThis.fetch,
+  claude: (args, cwd) => runClaude(process.env, process.platform, args, cwd),
   onInterrupt: (f) => {
     const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
     for (const s of signals) process.on(s, f);

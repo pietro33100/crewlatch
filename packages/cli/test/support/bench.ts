@@ -42,6 +42,10 @@ export class Bench {
   interactive = false;
   connectMs: number | undefined;
   env: Record<string, string | undefined> = {};
+  /** As built from a checkout. Set it to a plain version for what we publish. */
+  version = "0.1.0+dev";
+  /** Stands in for `claude`: null is a machine without it. */
+  claude: ((args: readonly string[], cwd: string) => { ok: boolean; out: string }) | null = null;
   /** Set to make the relay unreachable, or to answer something else. */
   respond: (() => Promise<Response>) | null = null;
 
@@ -85,7 +89,9 @@ export class Bench {
       env: this.env,
       cwd,
       platform: process.platform,
+      version: this.version,
       pluginRoot: this.plugin,
+      claude: async (args, at) => this.claude?.(args, at) ?? null,
       out: line,
       err: line,
       interactive: this.interactive,

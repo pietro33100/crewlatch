@@ -13,9 +13,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { DataDir } from "../../../local/src/data.js";
 import { findRepo, repoKey, writeCredentials } from "../../../local/src/repo.js";
+import { command, type Env } from "../claude.js";
 import type { Stub } from "./stub.js";
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -28,27 +29,6 @@ export const until = async (cond: () => boolean, ms: number, every = 50): Promis
   }
   return true;
 };
-
-type Env = Readonly<Record<string, string | undefined>>;
-
-/** Where `claude` is, or null. CREWLATCH_CLAUDE names another one, for testing versions. */
-export const findClaude = (env: Env, platform: NodeJS.Platform): string | null => {
-  if (env.CREWLATCH_CLAUDE) return existsSync(env.CREWLATCH_CLAUDE) ? env.CREWLATCH_CLAUDE : null;
-  const names = platform === "win32" ? ["claude.exe", "claude.cmd"] : ["claude"];
-  for (const dir of (env.PATH ?? env.Path ?? "").split(delimiter)) {
-    for (const n of names) if (dir !== "" && existsSync(join(dir, n))) return join(dir, n);
-  }
-  return null;
-};
-
-/**
- * Program, arguments and `shell` for child_process. An npm install on Windows
- * is a .cmd file, which only a shell can start.
- */
-export const command = (claude: string, args: string[]): [string, string[], boolean] =>
-  claude.endsWith(".cmd")
-    ? [`"${claude}"`, args.map((a) => `"${a.replaceAll('"', '\\"')}"`), true]
-    : [claude, args, false];
 
 export const claudeVersion = (claude: string): string | null => {
   const [cmd, args, shell] = command(claude, ["--version"]);

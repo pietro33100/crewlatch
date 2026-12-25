@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+
+import { findClaude } from "../../../cli/src/claude.js";
 import type { ProbeOptions } from "../../../cli/src/probe/probe.js";
-import { claudeVersion, findClaude } from "../../../cli/src/probe/sandbox.js";
+import { claudeVersion } from "../../../cli/src/probe/sandbox.js";
 import { PLUGIN } from "./plugins.js";
 
 const found = findClaude(process.env, process.platform);

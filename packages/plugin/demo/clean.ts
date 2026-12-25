@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import { command } from "../../cli/src/probe/sandbox.js";
+import { command } from "../../cli/src/claude.js";
 import { DataDir } from "../../local/src/data.js";
 import { repoKey } from "../../local/src/repo.js";
 import { nodeIsOldEnough, processAlive } from "../../local/src/shim.js";
