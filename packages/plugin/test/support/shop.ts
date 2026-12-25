@@ -121,8 +121,12 @@ export class Shop {
     const who = `[user]\n\tname = ${name}\n\temail = ${name}@example.invalid\n`;
     writeFileSync(join(home, ".gitconfig"), `${who}${config.join("")}`);
     const drop = /^(CLAUDE|ANTHROPIC|MCP_|AWS_|GOOGLE_|OTEL_|CREWLATCH_|npm_|GIT_|PATH$)/i;
+    // What npm knows a CI machine by. There, npx installs without asking.
+    const ci = /^(CI$|CI_|GITHUB_|CONTINUOUS_INTEGRATION$|BUILD_(ID|NUMBER)$|RUN_ID$)/i;
     return {
-      ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !drop.test(k))),
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(([k]) => !drop.test(k) && !ci.test(k)),
+      ),
       PATH: `${dirname(CLAUDE)}${delimiter}${process.env.PATH ?? process.env.Path ?? ""}`,
       HOME: home,
       USERPROFILE: home,

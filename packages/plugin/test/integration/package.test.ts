@@ -94,7 +94,8 @@ describe("the npm package", () => {
       const text = readFileSync(join(pkg, f), "utf8");
       expect(text.includes(ROOT) || text.includes(ROOT.replaceAll("\\", "/")), f).toBe(false);
       expect(text, f).not.toMatch(/\/Users\/|\/home\/\w|[A-Z]:\\+Users/);
-      if (user.length > 5) expect(text.includes(user), f).toBe(false);
+      // GitHub's machines call their user `runner`, which is also a word in our code.
+      if (user.length > 5 && user !== "runner") expect(text.includes(user), f).toBe(false);
     }
   });
 
