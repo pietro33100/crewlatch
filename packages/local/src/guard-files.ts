@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { defaultBranches, isBranchName } from "./git.js";
 import { type RepoRoot, writePrivate } from "./repo.js";
+import { newer } from "./version.js";
 
 export const HOOKS = ["pre-commit", "pre-push"] as const;
 export type HookName = (typeof HOOKS)[number];
@@ -125,9 +126,6 @@ export const guardIsCurrent = (repo: RepoRoot, bundle: string): boolean | null =
     return false;
   }
 };
-
-const newer = (a: string, b: string): boolean =>
-  a.localeCompare(b, "en", { numeric: true, sensitivity: "base" }) > 0;
 
 /** Brings an installed guard up to date, and never back. Installs nothing. Never throws. */
 export const refreshGuard = (repo: RepoRoot, from: GuardSource, integration: string): boolean => {

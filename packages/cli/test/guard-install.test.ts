@@ -409,6 +409,10 @@ describe("the guard", () => {
     expect(calls()).toHaveLength(1);
     expect(refreshGuard(root(), from, "hack/main")).toBe(false); // 0.10 is newer than 0.2
     expect(refreshGuard(root(), { ...from, version: "0.10.0" }, "hack/main")).toBe(true);
+    // A release takes over from its own candidate.
+    writeGuard(root(), { ...older, version: "0.11.0-rc.1" }, "hack/main");
+    expect(refreshGuard(root(), { ...from, version: "0.11.0" }, "hack/main")).toBe(true);
+    expect(refreshGuard(root(), { ...older, version: "0.11.0-rc.2" }, "hack/main")).toBe(false);
     expect(guardInfo(root().commonDir)?.node).toBe(process.execPath);
   });
 

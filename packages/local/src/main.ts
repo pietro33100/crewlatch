@@ -7,8 +7,7 @@ import { isMainThread, parentPort, Worker, workerData } from "node:worker_thread
 import type { LinkConfig } from "./agent.js";
 import { startFront } from "./front.js";
 import { directLink, serveLink, workerLink } from "./link.js";
-
-declare const __CREWLATCH_VERSION__: string;
+import { VERSION } from "./version.js";
 
 /** Longest time between the two signals of an ordinary end, on a busy machine. */
 const GOODBYE_MS = 1_000;
@@ -29,7 +28,7 @@ if (!isMainThread && parentPort !== null) {
     env: process.env,
     cwd: process.cwd(),
     claudePid: process.ppid,
-    version: __CREWLATCH_VERSION__,
+    version: VERSION,
     pluginRoot: join(dirname(fileURLToPath(import.meta.url)), ".."),
     openLink: workerLink(
       (config) => new Worker(new URL(import.meta.url), { workerData: config, stdout: true }),

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The crewlatch command: reads its arguments and runs one subcommand.
 import { type ParseArgsOptionsConfig, parseArgs } from "node:util";
+import { VERSION } from "../../local/src/version.js";
 import { type DoctorDeps, doctor } from "./doctor/doctor.js";
 import { stats } from "./doctor/stats.js";
 import { installGuard, uninstallGuard } from "./guard/install.js";
@@ -17,8 +18,6 @@ import {
   setPaused,
   showTasks,
 } from "./tasks/commands.js";
-
-declare const __CREWLATCH_VERSION__: string | undefined;
 
 const HELP = `crewlatch: several people's Claude Code agents in one repository
 
@@ -102,7 +101,7 @@ const dispatch = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<numb
     return a === undefined ? 64 : 0;
   }
   if (a === "--version" || a === "-v") {
-    io.out(typeof __CREWLATCH_VERSION__ === "string" ? __CREWLATCH_VERSION__ : "dev");
+    io.out(VERSION);
     return 0;
   }
   const text = { type: "string" } as const;

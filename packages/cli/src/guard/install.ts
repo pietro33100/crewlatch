@@ -34,12 +34,11 @@ import {
   writeGuard,
 } from "../../../local/src/guard-files.js";
 import { type RepoRoot, realTarget } from "../../../local/src/repo.js";
+import { VERSION } from "../../../local/src/version.js";
 import { sessionOf } from "../../../local/src/who.js";
 import { git } from "../files.js";
 import { Fail, type Io } from "../io.js";
 import { joinedRepo } from "../rooms.js";
-
-declare const __CREWLATCH_VERSION__: string | undefined;
 
 const BEGIN = "# >>> crewlatch guard >>>";
 const END = "# <<< crewlatch guard <<<";
@@ -204,11 +203,10 @@ const bundleOf = (io: Io): string => join(io.pluginRoot, "dist", "guard.js");
 export const installGuard = async (io: Io): Promise<number> => {
   const { repo, config } = joinedRepo(io);
   const place = placeOf(repo);
-  const version = typeof __CREWLATCH_VERSION__ === "string" ? __CREWLATCH_VERSION__ : "0.0.0-dev";
   if (!existsSync(bundleOf(io))) throw new Fail("this copy of the plugin isn't complete");
   writeGuard(
     repo,
-    { bundle: bundleOf(io), version, node: process.execPath },
+    { bundle: bundleOf(io), version: VERSION, node: process.execPath },
     config.integration_branch,
   );
   if (place.kind === "outside") {
