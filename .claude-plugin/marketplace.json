@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "crewlatch",
+  "owner": {
+    "name": "The Crewlatch contributors"
+  },
+  "description": "Crewlatch: Claude Code agents of different people, coordinated in one git repository.",
+  "plugins": [
+    {
+      "name": "crewlatch",
+      "description": "Coordinates Claude Code agents on different machines working in one git repository: atomic task claims, file leases enforced before each edit, and a shared room.",
+      "category": "development",
+      "source": {
+        "source": "npm",
+        "package": "crewlatch",
+        "version": "0.1.0-rc.1"
+      }
+    }
+  ]
+}

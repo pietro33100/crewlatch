@@ -1,9 +1,12 @@
 {
   "name": "crewlatch",
-  "version": "0.1.0-dev",
+  "version": "0.1.0-rc.1",
   "description": "Coordinates Claude Code agents on different machines working in one git repository: atomic task claims, file leases enforced before each edit, and a shared room.",
   "author": { "name": "The Crewlatch contributors" },
+  "homepage": "https://github.com/pietro33100/crewlatch#readme",
+  "repository": "https://github.com/pietro33100/crewlatch",
   "license": "Apache-2.0",
+  "keywords": ["multi-agent", "coordination", "git", "file-leases", "merge-queue"],
   "defaultEnabled": false,
   "engines": { "claude-code": ">=2.1.328" }
 }

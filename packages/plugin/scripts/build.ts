@@ -4,7 +4,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { build } from "esbuild";
+import { build, type Metafile } from "esbuild";
 import { relayBuild } from "../../relay-node/scripts/build.ts";
 
 const PLUGIN = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -25,9 +25,18 @@ const replaceFile = (path: string, contents: Uint8Array): void => {
   renameSync(tmp, path);
 };
 
-export const buildPlugin = async (outdir = join(PLUGIN, "dist")): Promise<void> => {
+/** The version that is, or will be, published. */
+export const pluginVersion = (): string => {
   const manifest = readFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8");
-  const { version } = JSON.parse(manifest) as { version: string };
+  return (JSON.parse(manifest) as { version: string }).version;
+};
+
+/** Returns what went into the bundles. A build that isn't for a release says so in its version. */
+export const buildPlugin = async (
+  outdir = join(PLUGIN, "dist"),
+  o: { release?: boolean } = {},
+): Promise<Metafile[]> => {
+  const version = `${pluginVersion()}${o.release === true ? "" : "+dev"}`;
   const common = {
     bundle: true,
     format: "esm",
@@ -42,6 +51,7 @@ export const buildPlugin = async (outdir = join(PLUGIN, "dist")): Promise<void> 
     define: { __CREWLATCH_VERSION__: JSON.stringify(version) },
     legalComments: "eof",
     logLevel: "warning",
+    metafile: true,
     write: false,
   } as const;
   const built = await Promise.all([
@@ -64,10 +74,11 @@ export const buildPlugin = async (outdir = join(PLUGIN, "dist")): Promise<void> 
       },
     }),
     // On its own, so that no other command has to load it.
-    build({ ...relayBuild(outdir), write: false }),
+    build({ ...relayBuild(outdir), metafile: true, write: false }),
   ]);
   mkdirSync(outdir, { recursive: true });
   for (const f of built.flatMap((b) => b.outputFiles)) replaceFile(f.path, f.contents);
+  return built.map((b) => b.metafile);
 };
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {

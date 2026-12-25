@@ -1,13 +1,13 @@
 {
   "name": "@crewlatch/plugin",
-  "version": "0.1.0-dev",
   "private": true,
   "description": "The Crewlatch plugin for Claude Code: hooks, tools and the crewlatch command, bundled.",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "node scripts/build.ts"
+    "build": "node scripts/build.ts",
+    "pack": "node scripts/pack.ts"
   },
   "devDependencies": {
     "@crewlatch/cli": "workspace:*",

@@ -3,6 +3,7 @@ spikes/**/logs/
 spikes/.work/
 .DS_Store
 dist/
+packages/plugin/release/
 coverage/
 *.tsbuildinfo
 
