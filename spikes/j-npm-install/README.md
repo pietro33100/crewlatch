@@ -9,7 +9,9 @@
 pnpm --filter @crewlatch/plugin build
 node spikes/j-npm-install/install.mjs         # installed for the user
 node spikes/j-npm-install/install.mjs local   # installed for the one repo
+node packages/plugin/scripts/pack.ts --tgz && node spikes/j-npm-install/setup.mjs   # what `join` relies on, 4 s
 ```
+In `setup.mjs`, git's `insteadOf` makes `pietro33100/crewlatch` a folder here, so the real command runs without GitHub.
 
 ## Measured
 | Question | Result |
@@ -30,6 +32,19 @@ node spikes/j-npm-install/install.mjs local   # installed for the one repo
 | the repo (`--scope local`) | `local 0.0.2` | 0.0.2 |
 
 Enabling the plugin in the repo's local settings makes a second record, `local`. A plain update changes only that one, says that it worked, and the session goes on with the user's copy.
+
+**The one command**, `claude plugin install crewlatch --marketplace pietro33100/crewlatch --scope local`:
+
+| Case | Result |
+|---|---|
+| Marketplace unknown | Adds it to the user's settings, over HTTPS if SSH isn't set up, and installs |
+| Other settings in `settings.local.json` | Kept. `enabledPlugins` gets the explicit `false` |
+| Run again | Exit 0. A `true` that we wrote stays `true` |
+| Another marketplace is called `crewlatch` | Refused: "its source doesn't match" |
+| The repo's own settings declare one with that name | Ignored in a folder that isn't trusted; ours is added |
+| `claude plugin list --json` in the repo | One entry per plugin, with its scope, version and whether it is on **here** |
+
+**An update takes two commands.** After the marketplace moved on, `claude plugin update` said "already at the latest version". It found the new one only after `claude plugin marketplace update crewlatch`.
 
 Not measured: updates from `/plugin` inside a session, auto-update, Windows (CI does that), and a real registry.
 
