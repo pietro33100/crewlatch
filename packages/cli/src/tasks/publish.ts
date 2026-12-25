@@ -110,7 +110,7 @@ class Publisher {
       const files = await this.changes(base);
       if (files.size === 0) {
         io.out(`${branch} already has what is here, so there's nothing to publish.`);
-        if (this.o.only === undefined) await this.settle();
+        if (this.o.only === undefined) await this.settle(base);
         return;
       }
       const names = [...files.keys()];
@@ -123,11 +123,13 @@ class Publisher {
         this.net, // without the guard, which keeps this branch for merges
       );
       if (r.ok) {
+        // Git does this itself, but not in a clone that was told to follow only another branch.
+        await this.exec(["update-ref", git.remote, commit]);
         await this.remember(commit);
         io.out(
           `${fresh ? `Made ${branch} on origin. ` : ""}It's there now, as ${commit.slice(0, 7)}.`,
         );
-        if (this.o.only === undefined) await this.settle();
+        if (this.o.only === undefined) await this.settle(commit);
         return;
       }
       const moved = (await git.fetch(this.net.ask)) && (await git.commit(git.remote)) !== base;
@@ -321,7 +323,7 @@ class Publisher {
   }
 
   /** Uncommitted copies here would keep git from switching to a task's branch. */
-  private async settle(): Promise<void> {
+  private async settle(published: string): Promise<void> {
     const files = [...this.here.keys()]; // by now, each is there, or a newer one that has it
     const r = await this.exec(["status", "--porcelain", "--", ...files]);
     if (!r.ok || r.out.trim() === "") return;
@@ -330,9 +332,9 @@ class Publisher {
     this.io.out(`  git checkout origin/${this.branch} -- ${files.join(" ")}`);
     if (!personHere(this.io) || !(await saysYes(this.io, "Do that now?"))) return;
     // Nothing is lost: what is there now was made from these copies.
-    let done = await this.exec(["checkout", this.git.remote, "--", ...files]);
+    let done = await this.exec(["checkout", published, "--", ...files]);
     if (done.ok && currentBranch(this.repo) === this.branch) {
-      done = await this.exec(["merge", "--quiet", "--ff-only", this.git.remote]);
+      done = await this.exec(["merge", "--quiet", "--ff-only", published]);
     }
     this.io.out(
       done.ok

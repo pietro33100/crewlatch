@@ -175,6 +175,20 @@ describe("tasks publish", () => {
     expect(b.out).toContain("This clone's copies are the published ones now.");
   });
 
+  it("settles them with what it published, also in a clone that follows one other branch", async () => {
+    // As `git clone --single-branch` makes it: a push doesn't move origin/hack/main here.
+    git(b.repo, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+    expect(await publish()).toBe(0);
+    writeFileSync(file(), plan({ page: "test -d page" }));
+    b.interactive = true;
+    b.answers = ["y"];
+    expect(await publish(), b.out).toBe(0);
+    expect(readFileSync(file(), "utf8")).toBe(plan({ page: "test -d page" }));
+    expect(git(b.repo, "rev-parse", "origin/hack/main")).toBe(
+      git(origin(), "rev-parse", "hack/main"),
+    );
+  });
+
   it("keeps what others changed there, and gives up when both changed the same", async () => {
     expect(await publish()).toBe(0);
     // Different tasks: both changes stay.
