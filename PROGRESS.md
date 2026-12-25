@@ -1,7 +1,50 @@
 # Progress
 
 ## Current phase
-**Phase 6: git guard and merge slot. Complete: your ultrareview's findings are fixed, and CI is green.** Branch `phase-6`, from `phase-5`. `main` moved to it on 2026-12-24, with your OK.
+**Phase 7: the Node relay. Complete, waiting for your answers in the report.** Branch `phase-7`, from `phase-6`, where `main` is. Nothing of it is pushed, so CI hasn't run it.
+
+## Phase 7 (2026-12-25)
+A team can host the relay itself: one process, one folder, the same engine and the same tests as on Cloudflare. ADR 0015 records the design.
+
+**Built:**
+- **`packages/relay-node`:** Phase 2's engine on `node:http`, `ws` and one SQLite file per room, bundled into one file of 1 MB.
+- **`crewlatch relay dev` runs it from the plugin alone.** No wrangler, no checkout. `room create` finds its secret by itself.
+- **One set of HTTP rules** for both relays (`engine/http.ts`), moved out of the Worker.
+- **A Dockerfile and a CI job** that builds the image, checks it end to end and replaces its container on the way.
+- **`docs/self-host.md`**, and a cost note from measured counts.
+- New dependency: `ws` 8.23.4, in `relay.js` only.
+
+**Acceptance:**
+
+| Point | Holds |
+|---|---|
+| The Phase 2 suite passes against both relays | The same 20 tests, in one place, on workerd and on a real Node server with real files |
+| Phase 2's criteria hold for Node | 50 agents and one winner; one winner for overlapping leases; resume without loss or repeat; abandonment on time; three `kill -9` under load with every confirmed command still there, once |
+| A cost note for 48 h and four agents, from measured counts | `docs/cost-cloudflare.md`: within the Free plan's daily limits, so it costs nothing. The tightest is duration, at most 83% if the room never sleeps; rows written are at 22%. Commands per turn and per task are measured; how many of those a team has in 48 hours is a guess, and the note says so |
+
+**Tests:** 1,123 pass and 1 is skipped (Windows only); lines covered: core 100%, relay-node 94%. 40 contract tests pass with Claude Code 2.1.358, run beside the coverage run, and 2 are skipped (the halves without a terminal, as before). The property tests pass with 2,000 runs. The end-to-end check passes on both built relays. By hand, from a copy of the plugin outside the checkout: `relay dev`, `room create`, a stop, a `kill -9`, and `join` from a second clone.
+
+**Measured** (MacBook Air M3, Node 24.18, 50 agents, client and relay on one machine):
+
+| | Result | Limit |
+|---|---|---|
+| A command until its reply | p50 6.4 ms, p99 9.2 ms, each on the disk before the reply | 150 ms |
+| A command until each agent has the event | p50 5.8 ms, p99 10.6 ms | 200 ms |
+| Another room's reply while a room with 500 full tasks writes its snapshot | 62 ms at worst | |
+| `pnpm demo --auto` with haiku | 28 commands and 49 events for four sessions and two tasks | |
+
+**Review:** a fresh reviewer found all three points met, no blocker, one major bug and nine minor ones. All ten are fixed, each except the Docker health check with a test that failed first:
+- **Major, on both relays:** an agent that left while the disk was full stayed online, and its task stayed claimed, for good. That it left couldn't be stored, and nothing tried again.
+- **Minor:** a room on a failing disk was opened again every second; rooms that couldn't be opened weren't logged; `127.1` as the address switched off the check of `Host` and `Origin`; a room file emptied by a broken restore was deleted together with its log; half an upgrade request got a 500; a create secret with spaces was accepted and then never matched; `room create` insisted on `relay dev`'s secret for any relay on this machine; anyone who knew a large room's id could make the relay open it over and over; the image's health check ignored the port setting.
+- **Docs:** the cost note's summary named the wrong limit as the tightest, and `docker restart` doesn't pick up a new secret.
+- Ten of the reviewer's 16 planted bugs went unnoticed by our tests. All but one are caught now. That one, a rollback that SQLite has already done by itself, changes nothing that anybody could see.
+
+**Tests changed to new behaviour** (not weakened):
+- `relay dev` used to ask for a checkout, and a test said so. It doesn't any more, and `cli/test/relay-dev.test.ts` tests the real thing.
+- Phase 2's acceptance, limits, time and HTTP tests moved to `relay-cloudflare/test/harness/suite/`. The assertions are the same. Where the runtimes differ (the text in the reply to a close), each target states its own exact value.
+- The contract tests and the demo run on the Node relay, because that is what `relay dev` is now. The plugin's integration tests stay on workerd.
+- In the demo, the interactive session may use git like the others. In the first run haiku looked at its own diff there and waited at a permission prompt, and three checks failed.
+- The vitest project `relay-node` is now the new package. The engine's tests are `relay-engine`.
 
 ## Phase 6 (2026-12-24)
 Finished work now lands: one task at a time, rebased and tested on top of what is there. ADR 0014 records the design; A20 the changes to the spec.
@@ -398,9 +441,11 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 
 - **Phase 6 (2026-12-24, approved with the plan, with two changes):** A20. Only a person runs `tasks publish`, enforced in code and in the Bash hook; and `main` waits for the ultrareview. Later that day: the push of `phase-6` waits for it too.
 
+- **Phase 7 (2026-12-25, approved with the plan):** no HTTPS inside the relay; Docker is tested in CI only; the demo uses your login; old `relay dev` rooms don't move over; nothing is published.
+
 ## Next
-1. **Phase 7**, starting in plan mode: the Node relay, on the engine that the Cloudflare one uses.
-2. Phase branches stay stacked: `phase-7` starts from `phase-6`, where `main` is.
+1. **Your OK to push `phase-7`**, so that CI runs it on Windows and in Docker. `main` moves after that is green, with your OK.
+2. **Phase 8**, starting in plan mode, on a branch from `phase-7`.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
@@ -410,13 +455,19 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Unauthenticated traffic still costs something.** Anyone who knows a room id (it is in the committed `.crewlatch.json`) can open sockets and send frames. Each costs a billed request, and the runtime accepts messages of up to 32 MiB before the relay's 16 KiB check sees them (unconfirmed whether that can exhaust memory). Cloudflare-level rate limiting is outside Crewlatch.
 - **Untestable locally:** production's frozen clock (the read-once rule is what makes local tests representative) and whether the output gate covers `ws.send` (the relay awaits `storage.sync()` before any frame that reports a commit, so it doesn't rely on it).
 - **The cost figures assume** production counts rows written as local workerd reports them (UNDOCUMENTED), and that auto-answered pings may be billed as incoming messages.
+- **From Phase 7** (ADR 0015, Consequences):
+  - **The Docker image and its CI job have never run.** There is no Docker on this machine, and nothing is pushed.
+  - Nobody has run the relay behind a real proxy or on a real server yet.
+  - Windows runs the relay's tests in CI only, from the next push on. There a stop is a kill.
+  - There is no command to list or delete rooms. A room is deleted by deleting its files while the relay is stopped.
+  - `node:sqlite` is still a release candidate.
+  - Rooms made by `relay dev` before this phase stay in wrangler's folder. `pnpm --filter @crewlatch/relay-cloudflare dev` opens them.
 - **The lease index** is a per-process cache of 16 rooms. A relay hosting more rooms in one isolate rebuilds the index when it switches; correct, just slower.
 - **From Phase 3:**
   - **Windows is only partly tested.** U1, U3, the lease gate and the end of `claude -p` are checked there in CI. There is no pseudo-terminal we can drive, so the U2, crash and `/branch` contract tests don't run on it, and doctor says `NOT CHECKED` for U2. How an interactive session ends there is unknown (F50).
   - **An edit can still go unchecked** if the room takes over 3 s to connect, or our answer over 5 s (A17). Claude is then told which file it was, and it is counted.
   - The push guard doesn't expand variables or aliases, or open scripts. Shell commands can also write files without the gate. The git guard is the backstop for both, where it is installed.
   - Until there is a marketplace (Phase 8), sessions start with `--plugin-dir` and a `--settings` line, which `join` prints.
-  - Two `relay dev` on the same state folder fail with `database is locked`.
   - The probe types into a real terminal session, so it depends on the wording of Claude Code's first-launch dialogs. If that changes, U2 becomes `NOT CHECKED`, not a false pass.
   - `claude plugin validate` gives one warning: no icon.
 - **From Phase 4** (ADR 0012, Consequences):
