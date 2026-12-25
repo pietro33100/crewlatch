@@ -226,6 +226,41 @@ export const inTerminal = (
     stdio: ["pipe", "pipe", "ignore"],
   });
 
+export interface Said {
+  code: number | null;
+  out: string;
+}
+/** Answers a program's questions in turn, and waits for its end. */
+export const converse = async (
+  c: ChildProcess,
+  answers: ReadonlyArray<readonly [question: string, answer: string]>,
+  ms = 60_000,
+): Promise<Said> => {
+  let out = "";
+  let read = 0;
+  c.stdout?.on("data", (d) => {
+    out += String(d);
+  });
+  let over = false;
+  const end = new Promise<number | null>((resolve) => {
+    c.once("error", () => resolve(null));
+    c.once("close", (code) => resolve(code));
+  }).then((code) => {
+    over = true;
+    return code;
+  });
+  for (const [question, answer] of answers) {
+    const asked = (): boolean => out.includes(question, read);
+    if (!(await until(() => asked() || over, ms)) || !asked()) {
+      c.kill();
+      throw new Error(`"${question}" was never asked:\n${out}`);
+    }
+    read = out.indexOf(question, read) + question.length;
+    c.stdin?.write(`${answer}\r`);
+  }
+  return { code: await end, out };
+};
+
 export const hasPython = (): boolean => {
   try {
     execFileSync("python3", ["-I", "-c", "import pty, termios"], {

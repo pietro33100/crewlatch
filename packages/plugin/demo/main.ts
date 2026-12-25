@@ -3,49 +3,43 @@
 // Code session in each. By default it sets the stage and says what to type.
 // With --auto it runs both sessions itself (haiku, on your login) and checks
 // what happened.
-import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { createServer } from "node:net";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { command, findClaude } from "../../cli/src/claude.js";
+import { findClaude } from "../../cli/src/claude.js";
 import { hasPython, inTerminal, Session, sleep, until } from "../../cli/src/probe/sandbox.js";
 import { DataDir } from "../../local/src/data.js";
 import { findRepo, repoKey } from "../../local/src/repo.js";
 import { Client } from "../../relay-cloudflare/scripts/client.js";
 import { MARK, PID_FILE } from "./clean.js";
+import {
+  Agent,
+  check,
+  children,
+  cleanEnv,
+  endChildren,
+  metricsIn,
+  readRoom,
+  SETTINGS,
+  say,
+  startRelay,
+  tally,
+  VERBOSE,
+} from "./stage.js";
 
 const PLUGIN = fileURLToPath(new URL("..", import.meta.url)).replace(/[\\/]$/, "");
 const CLI = join(PLUGIN, "dist", "cli.js");
 const AUTO = process.argv.includes("--auto");
-/** Also shows what each session did. */
-const VERBOSE = process.argv.includes("--verbose");
-const SETTINGS = JSON.stringify({ enabledPlugins: { "crewlatch@inline": true } });
 const BIN = join(PLUGIN, "bin", "crewlatch");
 const TOOLS = `mcp__plugin_crewlatch_crewlatch__* Bash(git *) Bash(node *) Bash(crewlatch *) Bash(${BIN} *)`;
 
-const say = (s = ""): void => void process.stdout.write(`${s}\n`);
-let failed = 0;
-const check = (ok: boolean, what: string): void => {
-  if (!ok) failed += 1;
-  say(`  ${ok ? "ok  " : "FAIL"} ${what}`);
-};
+const SESSION = { plugin: PLUGIN, tools: TOOLS, model: "haiku" };
 
 const root = realpathSync.native(mkdtempSync(join(tmpdir(), "crewlatch-demo-")));
 const a = join(root, "a");
 const b = join(root, "b");
-const children = new Set<ChildProcess>();
 let admin: Client | undefined;
 
 const git = (cwd: string, ...args: string[]): string =>
@@ -63,33 +57,11 @@ const crewlatch = (args: string[], env: NodeJS.ProcessEnv = {}): void =>
   });
 const file = (dir: string, name: string): string => readFileSync(join(dir, "src", name), "utf8");
 
-const freePort = (): Promise<number> =>
-  new Promise((resolve) => {
-    const s = createServer().listen(0, "127.0.0.1", () => {
-      const at = s.address();
-      s.close(() => resolve(at !== null && typeof at === "object" ? at.port : 0));
-    });
-  });
-
 // ---------------------------------------------------------------- the stage
 
 const setUp = async (): Promise<string> => {
-  const port = await freePort();
-  const url = `ws://127.0.0.1:${port}`;
   const data = join(root, "relay"); // goes with the demo's folder
-  say(`Starting the relay: crewlatch relay dev --port ${port} --data ${data}`);
-  const args = [CLI, "relay", "dev", "--port", String(port), "--data", data];
-  const relay = spawn(process.execPath, args, { stdio: "ignore" });
-  children.add(relay);
-  let up = false;
-  for (let i = 0; i < 150 && !up && relay.exitCode === null; i++) {
-    up = await fetch(url.replace("ws", "http")).then(
-      () => true,
-      () => false,
-    );
-    if (!up) await sleep(200);
-  }
-  if (!up) throw new Error("the relay didn't start");
+  const { url, secret } = await startRelay(CLI, data);
 
   writeFileSync(join(root, PID_FILE), String(process.pid)); // for --clean
   mkdirSync(join(a, "src"), { recursive: true });
@@ -105,7 +77,6 @@ const setUp = async (): Promise<string> => {
   git(root, "init", "-q", "--bare", "-b", "main", "origin.git");
   git(a, "remote", "add", "origin", join(root, "origin.git"));
   git(a, "push", "-q", "origin", "main");
-  const secret = readFileSync(join(data, "create-secret"), "utf8").trim();
   say("Creating the room:  crewlatch room create --relay … --name Ada");
   crewlatch(["room", "create", "--relay", url, "--name", "Ada"], {
     CREWLATCH_CREATE_SECRET: secret,
@@ -148,12 +119,7 @@ const setUp = async (): Promise<string> => {
 
 const tearDown = async (): Promise<void> => {
   admin?.close();
-  for (const c of children) {
-    if (c.exitCode !== null || c.signalCode !== null) continue;
-    const gone = new Promise((r) => c.once("exit", r));
-    c.kill("SIGTERM");
-    await Promise.race([gone, sleep(5_000)]);
-  }
+  await endChildren();
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 };
 
@@ -208,64 +174,7 @@ What Claude Code itself remembers of this folder stays: pnpm demo --clean`);
 
 // ------------------------------------------------------- two sessions, by itself
 
-interface Msg {
-  type: string;
-  result?: string;
-  message?: { content?: Array<{ type: string; content?: unknown; text?: string }> };
-}
-/** A `claude -p` session that stays open between messages. */
-class Agent {
-  readonly said: Msg[] = [];
-  private readonly c: ChildProcess;
-  constructor(claude: string, cwd: string) {
-    const args = ["-p", "--model", "haiku", "--plugin-dir", PLUGIN, "--settings", SETTINGS];
-    args.push("--setting-sources", "project", "--permission-mode", "acceptEdits");
-    args.push("--allowedTools", TOOLS, "--no-session-persistence", "--verbose");
-    args.push("--input-format", "stream-json", "--output-format", "stream-json");
-    const [cmd, all, shell] = command(claude, args);
-    const stdio: ["pipe", "pipe", "ignore"] = ["pipe", "pipe", "ignore"];
-    this.c = spawn(cmd, all, { cwd, env: cleanEnv(), stdio, shell, windowsHide: true });
-    children.add(this.c);
-    let buf = "";
-    this.c.stdout?.on("data", (d) => {
-      buf += String(d);
-      for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
-        this.said.push(JSON.parse(buf.slice(0, i)) as Msg);
-        buf = buf.slice(i + 1);
-      }
-    });
-  }
-  /** Sends one message and returns everything up to the end of the turn. */
-  async ask(text: string): Promise<{ all: string; answer: string }> {
-    const from = this.said.length;
-    const message = { role: "user", content: [{ type: "text", text }] };
-    this.c.stdin?.write(`${JSON.stringify({ type: "user", message })}\n`);
-    const turn = (): Msg[] => this.said.slice(from);
-    if (!(await until(() => turn().some((m) => m.type === "result"), 120_000))) {
-      throw new Error("a session didn't finish its turn");
-    }
-    if (VERBOSE) for (const m of turn()) say(`    ${JSON.stringify(m).slice(0, 700)}`);
-    return {
-      all: JSON.stringify(turn()),
-      answer: turn().find((m) => m.type === "result")?.result ?? "",
-    };
-  }
-  end(): void {
-    this.c.stdin?.end();
-  }
-}
-/** Not the environment of a Claude Code session this may be running in. */
-const cleanEnv = (): NodeJS.ProcessEnv =>
-  Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_|CLAUDE_PID)/.test(k)),
-  );
-
-const metrics = (): Array<{ at: number; event: string; ms: number; chars: number }> => {
-  const p = join(demoRepo().dir, "metrics.jsonl");
-  if (!existsSync(p)) return [];
-  const lines = readFileSync(p, "utf8").trim().split("\n");
-  return lines.map((l) => JSON.parse(l));
-};
+const metrics = () => metricsIn(demoRepo().dir);
 /** What is on the integration branch at origin, whatever anyone says about it. */
 const landed = (id: string, word: string): boolean => {
   git(a, "fetch", "-q", "origin");
@@ -279,12 +188,12 @@ const landed = (id: string, word: string): boolean => {
 
 /** What the relay stored of all this: the measured half of docs/cost-cloudflare.md. */
 const traffic = (): void => {
-  const rooms = join(root, "relay", "rooms");
-  const name = readdirSync(rooms).find((f) => f.endsWith(".db"));
-  if (name === undefined) return;
-  const db = new DatabaseSync(join(rooms, name), { readOnly: true });
-  const n = (sql: string): number => Number(db.prepare(sql).get()?.n);
-  const events = db.prepare("SELECT at, type, payload_json FROM events ORDER BY seq").all();
+  const stored = readRoom(join(root, "relay"), (all) => ({
+    commands: all("SELECT key FROM idem").length,
+    events: all("SELECT at, type, payload_json FROM events ORDER BY seq"),
+  }));
+  if (stored === null) return;
+  const { events, commands } = stored;
   const by = new Map<string, number>();
   const since = new Map<string, number>();
   let connected = 0;
@@ -300,10 +209,9 @@ const traffic = (): void => {
   }
   const last = Number(events.at(-1)?.at);
   for (const at of since.values()) connected += last - at;
-  say(`\nWhat the relay stored: ${n("SELECT COUNT(*) AS n FROM idem")} commands`);
+  say(`\nWhat the relay stored: ${commands} commands`);
   say(`  agents were connected for ${(connected / 60_000).toFixed(1)} minutes in all`);
   say(`  ${events.length} events: ${[...by].map(([t, k]) => `${t} ${k}`).join(", ")}`);
-  db.close();
 };
 
 const byItself = async (claude: string): Promise<void> => {
@@ -311,12 +219,12 @@ const byItself = async (claude: string): Promise<void> => {
   await wakeAndCrash(claude);
 
   say("\nA new session takes the other task from start to end");
-  const three = new Agent(claude, a); // where nothing is left uncommitted
+  const three = new Agent(claude, a, SESSION); // where nothing is left uncommitted
   const r = await three.ask(
     "Claim the farewell task, make the edit it asks for, and land it with crewlatch merge.",
   );
   check(landed("farewell", "See you"), "its commit is on origin's hack/main, and the room knows");
-  if (failed > 0) say(`  It says: ${r.answer.replace(/\s+/g, " ").slice(0, 500)}`);
+  if (tally.failed > 0) say(`  It says: ${r.answer.replace(/\s+/g, " ").slice(0, 500)}`);
   three.end();
   const merges = git(a, "rev-list", "--merges", "--count", "origin/hack/main").trim();
   check(merges === "0" && landed("greeting", "Good morning"), "one line of history, with both");
@@ -324,14 +232,14 @@ const byItself = async (claude: string): Promise<void> => {
 
 const blocked = async (claude: string): Promise<void> => {
   say("\nA claims the greeting task and edits its file");
-  const one = new Agent(claude, a);
+  const one = new Agent(claude, a, SESSION);
   await one.ask("Claim the greeting task and make the edit it asks for. Don't mark the task done.");
   check(file(a, "greeting.js").includes("Good morning"), "A made its edit");
   const held = admin?.events.filter((e) => e.type === "task_claimed").length ?? 0;
   check(held === 1, "the room saw one claim");
 
   say("\nB tries to edit the same file in the other worktree");
-  const two = new Agent(claude, b);
+  const two = new Agent(claude, b, SESSION);
   const no = await two.ask(
     'Read src/greeting.js, then use the Edit tool on it right away to say "Howdy". Do nothing else first.',
   );
@@ -433,12 +341,12 @@ try {
   if (AUTO && claude !== null) {
     await byItself(claude);
     traffic();
-    say(failed === 0 ? "\nEverything held." : `\n${failed} checks FAILED.`);
+    say(tally.failed === 0 ? "\nEverything held." : `\n${tally.failed} checks FAILED.`);
   } else await byHand();
 } catch (e) {
-  failed += 1;
+  tally.failed += 1;
   say(`\nThe demo stopped: ${e instanceof Error ? e.message : "unknown problem"}`);
 } finally {
   await tearDown();
 }
-process.exit(failed === 0 ? 0 : 1);
+process.exit(tally.failed === 0 ? 0 : 1);

@@ -17,7 +17,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import { inTerminal, until } from "../../../cli/src/probe/sandbox.js";
+import { converse, inTerminal, type Said } from "../../../cli/src/probe/sandbox.js";
 import { npmPack, packPlugin } from "../../scripts/pack.ts";
 import { CLAUDE } from "./claude.js";
 import { PLUGIN } from "./plugins.js";
@@ -25,11 +25,6 @@ import { PLUGIN } from "./plugins.js";
 const GITHUB = "pietro33100/crewlatch";
 const windows = process.platform === "win32";
 type Json = Record<string, unknown>;
-
-export interface Said {
-  code: number | null;
-  out: string;
-}
 
 export const git = (cwd: string, ...args: string[]): string => {
   const who = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
@@ -155,28 +150,16 @@ export class Shop {
     return this.done(c);
   }
   /** The same with a person there, who answers each question in turn. */
-  async typed(
+  typed(
     line: string,
     cwd: string,
     env: NodeJS.ProcessEnv,
     answers: ReadonlyArray<readonly [question: string, answer: string]>,
   ): Promise<Said> {
     const c = inTerminal("/bin/sh", ["-c", line], cwd, env);
-    let out = "";
-    c.stdout?.on("data", (d) => {
-      out += String(d);
-    });
-    const done = this.done(c);
-    for (const [question, answer] of answers) {
-      const ended = () => c.exitCode !== null;
-      if (!(await until(() => out.includes(question) || ended(), 60_000)) || ended()) {
-        c.kill();
-        throw new Error(`"${question}" was never asked:\n${out}`);
-      }
-      c.stdin?.write(`${answer}\r`);
-      out = out.slice(out.indexOf(question) + question.length);
-    }
-    return done;
+    this.running.add(c);
+    c.once("close", () => this.running.delete(c));
+    return converse(c, answers);
   }
   private done(c: ChildProcess): Promise<Said> {
     this.running.add(c);

@@ -6,19 +6,30 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, inject, it } from "vitest";
 import { PLUGIN_ID } from "../../../cli/src/plugin.js";
-import { until } from "../../../cli/src/probe/sandbox.js";
+import { type Said, until } from "../../../cli/src/probe/sandbox.js";
 import { type Body, type Script, type Stub, startStub } from "../../../cli/src/probe/stub.js";
 import { DataDir } from "../../../local/src/data.js";
 import { findRepo, repoKey } from "../../../local/src/repo.js";
 import { newer } from "../../../local/src/version.js";
 import { pluginVersion } from "../../scripts/build.ts";
 import { INTERACTIVE } from "../support/claude.js";
+import { PLUGIN } from "../support/plugins.js";
 import { makeRoom } from "../support/room.js";
-import { git, quoted, type Said, Shop } from "../support/shop.js";
+import { git, quoted, Shop } from "../support/shop.js";
 
 const VERSION = pluginVersion();
 /** Claude Code names it after the plugin and its marketplace. */
 const DATA = "crewlatch-crewlatch";
+
+/** The one line of the README's quickstart that begins like this. */
+const quickstart = (start: string): string => {
+  const readme = readFileSync(join(PLUGIN, "..", "..", "README.md"), "utf8");
+  const found = readme.split(/\r?\n/).filter((l) => l.startsWith(`npx crewlatch@latest ${start}`));
+  expect(found, start).toHaveLength(1);
+  return found[0] as string;
+};
+/** What npx itself asks, the first time. */
+const DOWNLOAD = ["Ok to proceed? (y)", "y"] as const;
 
 const text = (b: Body | undefined): string => JSON.stringify(b?.messages ?? []);
 interface Person {
@@ -78,31 +89,24 @@ describe.concurrent("a published Crewlatch", () => {
       const origin = newOrigin(shop, "team");
       const [ada, bo] = [await person(shop, "ada", origin), await person(shop, "bo", origin)];
       try {
-        const relay = inject("relay");
-        const made = await shop.typed(
-          `npx --yes crewlatch room create --relay ${relay} --name Ada`,
-          ada.repo,
-          ada.env,
-          [
-            ["switch this clone to hack/main? [y/N]", "y"],
-            ["Install it and turn it on? [y/N]", "y"],
-            ["without asking? [y/N]", "y"],
-          ],
-        );
+        const create = quickstart("room create").replace("ws://127.0.0.1:8787", inject("relay"));
+        const made = await shop.typed(create, ada.repo, ada.env, [
+          DOWNLOAD,
+          ["switch this clone to hack/main? [y/N]", "y"],
+          ["Install it and turn it on? [y/N]", "y"],
+          ["without asking? [y/N]", "y"],
+        ]);
         expect(made.code, made.out).toBe(0);
         expect(made.out).toContain("npx crewlatch join <invite code>");
         const invite = /Invite code: (\w+)/.exec(made.out)?.[1];
 
-        const joined = await shop.typed(
-          `npx --yes crewlatch join ${invite} --name Bo`,
-          bo.repo,
-          bo.env,
-          [
-            ["Switch this clone to hack/main? [y/N]", "y"],
-            ["Install it and turn it on? [y/N]", "y"],
-            ["without asking? [y/N]", "y"],
-          ],
-        );
+        const join_ = quickstart("join").replace("<invite code>", String(invite));
+        const joined = await shop.typed(join_, bo.repo, bo.env, [
+          DOWNLOAD,
+          ["Switch this clone to hack/main? [y/N]", "y"],
+          ["Install it and turn it on? [y/N]", "y"],
+          ["without asking? [y/N]", "y"],
+        ]);
         expect(joined.code, joined.out).toBe(0);
         for (const p of [ada, bo]) {
           expect(git(p.repo, "branch", "--show-current")).toBe("hack/main");

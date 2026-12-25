@@ -138,6 +138,9 @@ describe("the npm package", () => {
       name: "crewlatch",
       source: { source: "npm", package: "crewlatch", version },
     });
+    // The newest entry of the changelog, which release.yml looks for as well.
+    const log = readFileSync(join(ROOT, "CHANGELOG.md"), "utf8");
+    expect(/^## (\S+) \(/m.exec(log)?.[1]).toBe(version);
     // plugin.json has it. Given twice, `claude plugin validate` warns.
     expect(market.plugins[0]).not.toHaveProperty("version");
     const cli = (root: string) =>

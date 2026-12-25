@@ -21,6 +21,7 @@ export const MARK = "demo";
 export const PID_FILE = "demo.pid";
 
 const NAME = /^crewlatch-demo-([A-Za-z0-9]{6})$/;
+/** Two worktrees of one repo, or, in the release demo, two clones. */
 const WORKTREES = ["a", "b"] as const;
 
 /** The system's temporary folders. Demos of a shell with another TMPDIR may be in any of them. */
@@ -116,7 +117,7 @@ export const find = (
     open.some((r) => r.session !== null && data.repo(key).agentOf(r.session) !== null);
 
   const demos = [...roots].sort().map((root): Demo => {
-    const own = [repoKey(join(root, "a", ".git"))].filter((k) => keys.delete(k));
+    const own = WORKTREES.map((w) => repoKey(join(root, w, ".git"))).filter((k) => keys.delete(k));
     const folder = existsSync(root);
     let pid = Number.NaN;
     try {

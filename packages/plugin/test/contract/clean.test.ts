@@ -72,8 +72,8 @@ const remember = (paths: string[]): void => {
   const prompts = paths.map((p) => JSON.stringify({ display: `typed in ${p}`, project: p }));
   writeFileSync(join(config, "history.jsonl"), `${prompts.join("\n")}\n`);
 };
-const dataOf = (root: string): string =>
-  join(config, "plugins", "data", "crewlatch-inline", "repos", repoKey(join(root, "a", ".git")));
+const dataOf = (root: string, clone = "a"): string =>
+  join(config, "plugins", "data", "crewlatch-inline", "repos", repoKey(join(root, clone, ".git")));
 const trusted = (): string[] =>
   Object.keys(JSON.parse(readFileSync(projectsFile(), "utf8")).projects).sort();
 
@@ -90,6 +90,7 @@ it("removes a demo's traces and nothing else", async () => {
   const real = join(dir, "work");
   for (const r of [demo, marked, real]) mkdirSync(dataOf(r), { recursive: true });
   writeFileSync(join(dataOf(marked), MARK), "");
+  mkdirSync(dataOf(demo, "b")); // the release demo's b is a clone of its own
   const all = trusted();
 
   expect(await run({ dryRun: true })).toBe(0);
@@ -106,6 +107,7 @@ it("removes a demo's traces and nothing else", async () => {
   const history = readFileSync(join(config, "history.jsonl"), "utf8");
   expect(history.trim().split("\n").length).toBe(survivors.length);
   expect([demo, marked, real].map((r) => existsSync(dataOf(r)))).toEqual([false, false, true]);
+  expect(existsSync(dataOf(demo, "b"))).toBe(false);
   out = [];
   expect(await run({ yes: true })).toBe(0);
   expect(out).toContain("There's nothing of a demo's to remove.");
