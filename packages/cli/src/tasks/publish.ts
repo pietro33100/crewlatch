@@ -11,12 +11,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type CrewlatchJson, CrewlatchJsonSchema, unknownSettings } from "@crewlatch/core";
 import { z } from "zod";
+import { currentBranch } from "../../../local/src/git.js";
 import { type Ran, runGit } from "../../../local/src/git-run.js";
 import { clean, safeName } from "../../../local/src/render.js";
 import { CONFIG_FILE, type RepoRoot, writePrivate } from "../../../local/src/repo.js";
 import { Fail, type Io } from "../io.js";
 import { ASK_MS, MergeGit } from "../merge/git.js";
-import { personHere, personOnly } from "../person.js";
+import { personHere, personOnly, saysYes } from "../person.js";
 import { parseTasks, TASKS_FILE } from "./file.js";
 
 const FILES = [CONFIG_FILE, TASKS_FILE] as const;
@@ -109,6 +110,7 @@ class Publisher {
       const files = await this.changes(base);
       if (files.size === 0) {
         io.out(`${branch} already has what is here, so there's nothing to publish.`);
+        if (this.o.only === undefined) await this.settle();
         return;
       }
       const names = [...files.keys()];
@@ -125,7 +127,7 @@ class Publisher {
         io.out(
           `${fresh ? `Made ${branch} on origin. ` : ""}It's there now, as ${commit.slice(0, 7)}.`,
         );
-        if (this.o.only === undefined) await this.settle(names);
+        if (this.o.only === undefined) await this.settle();
         return;
       }
       const moved = (await git.fetch(this.net.ask)) && (await git.commit(git.remote)) !== base;
@@ -319,12 +321,24 @@ class Publisher {
   }
 
   /** Uncommitted copies here would keep git from switching to a task's branch. */
-  private async settle(files: readonly Name[]): Promise<void> {
+  private async settle(): Promise<void> {
+    const files = [...this.here.keys()]; // by now, each is there, or a newer one that has it
     const r = await this.exec(["status", "--porcelain", "--", ...files]);
     if (!r.ok || r.out.trim() === "") return;
     this.io.out("Your own copies aren't committed, and git won't switch branches over them.");
     this.io.out("To settle that:");
     this.io.out(`  git checkout origin/${this.branch} -- ${files.join(" ")}`);
+    if (!personHere(this.io) || !(await saysYes(this.io, "Do that now?"))) return;
+    // Nothing is lost: what is there now was made from these copies.
+    let done = await this.exec(["checkout", this.git.remote, "--", ...files]);
+    if (done.ok && currentBranch(this.repo) === this.branch) {
+      done = await this.exec(["merge", "--quiet", "--ff-only", this.git.remote]);
+    }
+    this.io.out(
+      done.ok
+        ? "This clone's copies are the published ones now."
+        : `That didn't work. git said: ${clean(done.err, 300)}`,
+    );
   }
 }
 

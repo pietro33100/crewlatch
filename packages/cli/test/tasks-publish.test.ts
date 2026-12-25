@@ -149,6 +149,32 @@ describe("tasks publish", () => {
     expect(b.out).toContain("nothing to publish");
   });
 
+  it("settles them itself after a person's yes, and brings the integration branch along", async () => {
+    b.interactive = true;
+    const question = "Do that now? [y/N] ";
+    git(b.repo, "branch", "task/api", "main");
+    b.answers = ["n"];
+    expect(await publish()).toBe(0);
+    expect(b.asked.at(-1)).toBe(question);
+    expect(git(b.repo, "status", "--porcelain")).not.toBe("");
+    // From a branch of their own: the copies are as published, and that branch stays where it is.
+    writeFileSync(file(), plan({ page: "test -d page" }));
+    const main = git(b.repo, "rev-parse", "HEAD");
+    b.answers = ["y"];
+    expect(await publish(), b.out).toBe(0);
+    expect(git(b.repo, "rev-parse", "HEAD")).toBe(main);
+    expect(git(b.repo, "diff", "origin/hack/main", "--", "tasks.yaml", ".crewlatch.json")).toBe("");
+    // On the integration branch itself, nothing is left over.
+    git(b.repo, "switch", "-q", "hack/main");
+    writeFileSync(file(), plan({ last: "test -d last" }));
+    writeFileSync(join(b.repo, "mine.txt"), "mine\n");
+    b.answers = ["y"];
+    expect(await publish(), b.out).toBe(0);
+    expect(git(b.repo, "rev-parse", "HEAD")).toBe(git(b.repo, "rev-parse", "origin/hack/main"));
+    expect(git(b.repo, "status", "--porcelain")).toBe("?? mine.txt");
+    expect(b.out).toContain("This clone's copies are the published ones now.");
+  });
+
   it("keeps what others changed there, and gives up when both changed the same", async () => {
     expect(await publish()).toBe(0);
     // Different tasks: both changes stay.

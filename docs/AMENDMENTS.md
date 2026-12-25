@@ -220,3 +220,4 @@ Each item's decision is recorded under its heading.
   - `room create` also switches the clone to the integration branch, in the same question as the push.
   - `crewlatch members`, `members remove <name or id>` and `invite --cancel <id>` are new. Spec §7 and §12 want invites and tokens to be revocable; the relay could do it, and no command did. Only an admin can use the last two, and Claude can't remove anyone.
   - One member can have at most 100 of a room's 256 connections.
+  - `tasks publish` offers to settle this clone's own copies afterwards, after a yes. It used to print a git command only.
