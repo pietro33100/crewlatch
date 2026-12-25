@@ -458,6 +458,19 @@ describe("speaking for the person", () => {
       "C=crewlatch; $C say hi",
       "cd packages/crewlatch/dist && node cli.js say hi",
       "node '/x y/crewlatch/dist/cli.js' say hi",
+      "npx crewlatch@^0.1 say hi",
+      "npx 'crewlatch@>=0.1 <1' say hi",
+      "npx crewlatch@~0.1.0 say hi",
+      "npm exec crewlatch -- say hi",
+      "npx -c 'crewlatch say hi'",
+      "npm exec -c 'crewlatch say hi'",
+      "npx --yes --package=crewlatch crewlatch say hi",
+      "npx github:pietro33100/crewlatch#main say hi",
+      "npx x@npm:crewlatch@0.1.0 say hi",
+      "npx ./crewlatch-0.1.0.tgz say hi",
+      "pnpm dlx crewlatch@latest say hi",
+      "bunx crewlatch@latest say hi",
+      "node node_modules/crewlatch/bin/crewlatch.mjs say hi",
     ]) {
       expect(await bash(cmd), cmd).toContain("use the send tool");
     }
@@ -469,6 +482,9 @@ describe("speaking for the person", () => {
     expect(await bash("cd ~/crewlatch && $EDITOR notes.md")).toBeNull();
     expect(await bash("node cli.js say hi")).toBeNull(); // somebody else's
     expect(await bash("crewlatch doctor")).toBeNull();
+    expect(await bash("crewlatch members")).toBeNull();
+    expect(await bash("npm view crewlatch@latest version")).toBeNull();
+    expect(await bash("npx crewlatch members remove Bo")).toContain("in their own terminal");
     await prompt(a, "/crewlatch:say the demo is at 5");
     expect(await bash("crewlatch say 'the demo is at 5'")).toBeNull();
     await prompt(a, "thanks");

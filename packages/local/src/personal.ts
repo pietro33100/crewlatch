@@ -15,22 +15,30 @@ export type Personal =
   | "tasks import --approve"
   | "tasks cancel"
   | "tasks publish"
-  | "guard uninstall";
+  | "guard uninstall"
+  | "members remove";
 
 /**
  * What Claude may not start even if the person asks for it by typing: a way into
- * the room, an approval of commands that run on everyone's machines (A20), and
- * an end to the guard. These are for the person's own terminal.
+ * the room or out of it, an approval of commands that run on everyone's machines
+ * (A20), and an end to the guard. These are for the person's own terminal.
  */
-const NEVER: ReadonlySet<Personal> = new Set(["invite", "tasks publish", "guard uninstall"]);
+const NEVER: ReadonlySet<Personal> = new Set([
+  "invite",
+  "tasks publish",
+  "guard uninstall",
+  "members remove",
+]);
 
 /** What `crewlatch` would do with these arguments, if that's a person's to start. */
-const personal = (args: readonly string[]): Personal | null => {
+const personal = (given: readonly string[]): Personal | null => {
+  const args = given[0] === "--" ? given.slice(1) : given; // `npm exec crewlatch -- say hi`
   const [a] = args;
   if (args.includes("--help")) return null; // which is then all it does
   if (a === "say" || a === "invite" || a === "pause" || a === "resume") return a;
   const sub = args.slice(1).find((w) => !w.startsWith("-"));
   if (a === "guard") return sub === "uninstall" ? "guard uninstall" : null;
+  if (a === "members") return sub === "remove" ? "members remove" : null;
   if (a !== "tasks") return null;
   if (sub === "publish") return "tasks publish";
   if (sub === "import")
@@ -38,13 +46,15 @@ const personal = (args: readonly string[]): Personal | null => {
   return sub === "cancel" ? "tasks cancel" : null;
 };
 
-const CLI = /(?:^|[/\\])crewlatch(?:\.(?:cmd|js|mjs|ps1))?(?:@[\w.-]+)?$|crewlatch.*[/\\]cli\.js$/i;
+/** Also as npm takes it: with a version or a branch, from a repo, by another name, in a file. */
+const CLI =
+  /(?:^|[/\\:])crewlatch(?:\.(?:cmd|js|mjs|ps1))?(?:[@#].*)?$|crewlatch[^/\\]*\.tgz$|crewlatch.*[/\\]cli\.js$/i;
 /** Commands that only mention it. Anything else with the CLI among its words may run it. */
 const TALK_ABOUT = /^(?:echo|printf|git|gh|grep|egrep|rg|man|which|type)$/;
 
-/** Commands that run what they are given in another terminal, or on another machine. */
+/** Commands that run a line they are given: in another terminal, on another machine, or by `-c`. */
 const LAUNCHER =
-  /^(?:tmux|screen|script|osascript|expect|watch|ssh|xterm|konsole|kitty|alacritty|wezterm|gnome-terminal|wt)$/;
+  /^(?:npx|npm|pnpm|yarn|bunx|tmux|screen|script|osascript|expect|watch|ssh|xterm|konsole|kitty|alacritty|wezterm|gnome-terminal|wt)$/;
 
 const CLAUDE = /(?:^|\/)claude(?:\.(?:cmd|exe|ps1))?$/i;
 

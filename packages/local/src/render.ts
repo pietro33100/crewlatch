@@ -150,6 +150,9 @@ export const personalReason = (p: Personal): string => {
   const ask = "Tell them if you think it's needed.";
   const own = "only your user can run it, in their own terminal outside Claude Code";
   if (p === "invite") return `\`crewlatch invite\` lets someone into the room, so ${own}. ${ask}`;
+  if (p === "members remove") {
+    return `\`crewlatch members remove\` takes someone out of the room, so ${own}. ${ask}`;
+  }
   if (p === "tasks publish") {
     return `\`crewlatch tasks publish\` approves commands for everyone's machines, so ${own}. Give them the command.`;
   }

@@ -6,6 +6,7 @@ import { type DoctorDeps, doctor } from "./doctor/doctor.js";
 import { stats } from "./doctor/stats.js";
 import { installGuard, uninstallGuard } from "./guard/install.js";
 import { Fail, type Io, Usage } from "./io.js";
+import { cancelInvite, removeMember, showMembers } from "./members.js";
 import { merge } from "./merge/merge.js";
 import { relayDev } from "./relay-dev.js";
 import { invite, join_, roomCreate, sayAs } from "./rooms.js";
@@ -27,6 +28,13 @@ const HELP = `crewlatch: several people's Claude Code agents in one repository
       --shared <path or dir/**> (repeatable), --replace
   crewlatch invite [--uses <n>] [--hours <n>] [--admin]
       Make an invite code. Admins only.
+  crewlatch invite --cancel <id>
+      End an invite before its time. \`crewlatch members\` shows the ids.
+  crewlatch members
+      Show who is in the room, and to admins the open invites.
+  crewlatch members remove <name or id>
+      Take someone out of the room: their token and invites stop working at
+      once. Admins only, and only for a person, outside Claude Code.
   crewlatch join <invite code> --name <your name> [--label <label>] [--replace]
       Join the room this repo's .crewlatch.json names.
   crewlatch say [--to <name>] [--urgent] <message>
@@ -133,10 +141,24 @@ const dispatch = async (argv: string[], io: Io, deps?: DoctorDeps): Promise<numb
       uses: text,
       hours: text,
       admin: flag,
+      cancel: text,
     });
     none(positionals);
+    if (v.cancel !== undefined) {
+      if (Object.keys(v).length > 1) throw new Usage("--cancel goes with nothing else");
+      await cancelInvite(io, v.cancel);
+      return 0;
+    }
     const o = { uses: number(v.uses, "uses", 100), hours: number(v.hours, "hours", 168) };
     await invite(io, { ...o, admin: v.admin === true });
+    return 0;
+  }
+  if (a === "members") {
+    const [sub, ...rest] = parse(argv.slice(1), {}).positionals;
+    none(rest.slice(1));
+    if (sub === undefined) await showMembers(io);
+    else if (sub === "remove") await removeMember(io, rest[0]);
+    else throw new Usage(`there's no command "members ${sub.slice(0, 40)}"`);
     return 0;
   }
   if (a === "join") {
