@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 6: git guard and merge slot. Complete: your ultrareview's findings are fixed, and CI is green.** Branch `phase-6`, from `phase-5`. `main` is still at `phase-5` and waits for your OK.
+**Phase 6: git guard and merge slot. Complete: your ultrareview's findings are fixed, and CI is green.** Branch `phase-6`, from `phase-5`. `main` moved to it on 2026-12-24, with your OK.
 
 ## Phase 6 (2026-12-24)
 Finished work now lands: one task at a time, rebased and tested on top of what is there. ADR 0014 records the design; A20 the changes to the spec.
@@ -399,9 +399,8 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 - **Phase 6 (2026-12-24, approved with the plan, with two changes):** A20. Only a person runs `tasks publish`, enforced in code and in the Bash hook; and `main` waits for the ultrareview. Later that day: the push of `phase-6` waits for it too.
 
 ## Next
-1. **With your OK, `main` moves to `phase-6`.** It is at `phase-5` now.
-2. **Phase 7**, starting in plan mode: the Node relay, on the engine that the Cloudflare one uses.
-3. Phase branches stay stacked: `phase-7` starts from `phase-6`.
+1. **Phase 7**, starting in plan mode: the Node relay, on the engine that the Cloudflare one uses.
+2. Phase branches stay stacked: `phase-7` starts from `phase-6`, where `main` is.
 
 ## Known issues and open items
 - **CI notice:** on Windows, `pnpm/action-setup`'s installer prints Node's `DEP0190` deprecation warning (it spawns with `shell: true`). It comes from that third-party action, not from Crewlatch, and is harmless.
