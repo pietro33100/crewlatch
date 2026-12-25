@@ -506,6 +506,16 @@ export class RoomEngine {
       this.failHello(conn, m, "unauthorized", "unknown or revoked token");
       return;
     }
+    // An agent that reconnects takes its old socket's place, so that one doesn't count.
+    const others = this.authedConns().filter((c) => {
+      const o = c.meta() as Authed;
+      return o.member_id === member.id && (o.agent_id === null || o.agent_id !== f.agent_id);
+    });
+    if (others.length >= LIMITS_RELAY.socketsPerMember) {
+      this.out.send(conn, errFrame("rate_limited", "this member has too many connections"));
+      this.drop(conn, CLOSE.full, "full", now);
+      return;
+    }
     let agent: { id: string; name: string } | null = null;
     if (f.agent !== undefined) {
       const wanted = f.agent_id === undefined ? undefined : own(this.s.agents, f.agent_id);

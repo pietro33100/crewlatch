@@ -128,8 +128,40 @@ describe("socket caps", () => {
   it("caps the room at 256 sockets", async () => {
     const r = new TestRelay();
     const c = await r.createRoom();
-    for (let i = 0; i < LIMITS_RELAY.sockets; i++) await r.connect(c.token, {});
+    const tokens = [c.token];
+    for (const name of ["Bo", "Cy"]) tokens.push((await r.join(c.invite.code, name)).token);
+    for (let i = 0; i < LIMITS_RELAY.sockets; i++) await r.connect(tokens[i % 3] as string, {});
     expect(r.engine.admit()).toEqual({ ok: false, status: 429, message: "too many connections" });
+  });
+
+  it("caps one member's share, so that nobody can keep an admin out", async () => {
+    const r = new TestRelay();
+    const c = await r.createRoom();
+    const { token, member_id } = await r.join(c.invite.code);
+    const hello = (more: object = {}): string =>
+      JSON.stringify({ v: 1, kind: "hello", token, ...more });
+    const agent = { machine_label: "bo" };
+    const first = await r.open();
+    await r.engine.onFrame(first, hello({ agent }));
+    const id = Object.keys(r.engine.state.agents)[0];
+    for (let i = 1; i < LIMITS_RELAY.socketsPerMember; i++) {
+      const s = await r.open();
+      await r.engine.onFrame(s, hello());
+      expect(s.closed).toBeNull();
+    }
+    const over = await r.open();
+    await r.engine.onFrame(over, hello({ agent }));
+    expect(over.closed?.code).toBe(4429);
+    expect(Object.keys(r.engine.state.agents)).toHaveLength(1);
+    // An agent that comes back takes the place of its old connection.
+    const again = await r.open();
+    await r.engine.onFrame(again, hello({ agent, agent_id: id }));
+    expect([again.closed, first.closed?.code]).toEqual([null, 4409]);
+    // The admin gets in, and puts an end to it.
+    expect(r.engine.admit()).toEqual({ ok: true });
+    const { conn: admin } = await r.connect(c.token, {});
+    await r.ok(admin, "member_revoke", { member_id });
+    expect(r.engine.stats().sockets).toBeLessThanOrEqual(2);
   });
 });
 

@@ -5,6 +5,8 @@ export const LIMITS_RELAY = {
   /** Sockets per room, and of those, sockets that haven't said hello yet. */
   sockets: 256,
   unauthedSockets: 32,
+  /** One member's share: the rest is for the others, an admin who removes them included. */
+  socketsPerMember: 100,
   /** Failed hellos before the socket is closed with 4401. */
   helloFailures: 3,
   /** A socket must say hello within this long… */
