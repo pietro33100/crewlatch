@@ -1,58 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
-// A Node host for the engine: node:sqlite as the store, a manual clock, and
-// in-memory sockets. Phase 7's relay-node grows from the store half of this.
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import type { Conn, ConnMeta, Host, Row, SqlValue, Store } from "../../src/engine/host.js";
+// A Node host for the engine: relay-node's store in memory, a manual clock, and
+// sockets that only remember what they were sent.
+import { NodeStore } from "../../../relay-node/src/store.js";
+import type { Conn, ConnMeta, Host, Row, SqlValue } from "../../src/engine/host.js";
 
-export class NodeStore implements Store {
-  private written = 0;
-  private read = 0;
-  private depth = 0;
+/** The Node relay's own store, in memory, which can be told to fail. */
+export class TestStore extends NodeStore {
   /** Statements matching this throw, as SQLite does for a value over its size limit. */
   failOn: RegExp | null = null;
-  constructor(readonly db: DatabaseSync = new DatabaseSync(":memory:")) {}
 
-  exec(sql: string, ...params: SqlValue[]): Row[] {
+  override exec(sql: string, ...params: SqlValue[]): Row[] {
     if (this.failOn?.test(sql)) throw new Error("string or blob too big: SQLITE_TOOBIG");
-    const st = this.db.prepare(sql);
-    if (/^\s*(SELECT|WITH)\b/i.test(sql)) {
-      const rows = st.all(...(params as SQLInputValue[])) as Row[];
-      this.read += rows.length;
-      return rows;
-    }
-    const r = st.run(...(params as SQLInputValue[]));
-    this.written += Number(r.changes);
-    return [];
+    return super.exec(sql, ...params);
   }
 
-  tx<T>(fn: () => T): T {
-    if (this.depth > 0) return fn();
-    this.db.exec("BEGIN IMMEDIATE");
-    this.depth += 1;
-    try {
-      const out = fn();
-      this.db.exec("COMMIT");
-      return out;
-    } catch (e) {
-      this.db.exec("ROLLBACK");
-      throw e;
-    } finally {
-      this.depth -= 1;
-    }
-  }
-
-  rowsWritten(): number {
-    return this.written;
-  }
   /** Everything stored, as text: for tests of what must never be in it. */
   dump(): string {
     const tables = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all();
     return JSON.stringify(tables.map((t) => this.db.prepare(`SELECT * FROM ${t.name}`).all()));
-  }
-
-  /** Rows returned (node:sqlite doesn't count rows scanned; workerd's cursors do). */
-  rowsRead(): number {
-    return this.read;
   }
 }
 
@@ -116,7 +81,7 @@ export class NodeHost implements Host {
   private seed: number;
 
   constructor(
-    readonly store: NodeStore,
+    readonly store: TestStore,
     readonly clock: ManualClock,
     seed = 1,
   ) {

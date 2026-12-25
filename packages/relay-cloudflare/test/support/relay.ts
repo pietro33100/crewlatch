@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Drives the room engine the way the Durable Object does, on the Node host.
 import { type EngineOptions, RoomEngine } from "../../src/engine/engine.js";
-import { type FakeConn, type Frame, ManualClock, NodeHost, NodeStore } from "./node-host.js";
+import { type FakeConn, type Frame, ManualClock, NodeHost, TestStore } from "./node-host.js";
 
 export const T0 = Date.UTC(2026, 0, 1, 9, 0, 0);
 export const SEC = 1_000;
@@ -18,7 +18,7 @@ export interface Created {
 let rooms = 0;
 
 export class TestRelay {
-  readonly store = new NodeStore();
+  readonly store = new TestStore();
   readonly clock = new ManualClock(T0);
   host: NodeHost;
   engine: RoomEngine;

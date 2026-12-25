@@ -7,7 +7,7 @@ export default defineProject({
     alias: { "@crewlatch/core": fileURLToPath(new URL("../core/src/index.ts", import.meta.url)) },
   },
   test: {
-    name: "relay-node",
+    name: "relay-engine",
     include: ["test/node/**/*.test.ts"],
     testTimeout: 60_000,
   },

@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // scripts/ run under Node's type stripping, which needs the .ts extension.
+    "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "paths": { "@crewlatch/core": ["../core/src/index.ts"] }
+  },
+  "include": ["src", "scripts", "test", "*.config.ts"]
+}

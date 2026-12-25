@@ -1,0 +1,20 @@
+{
+  "name": "@crewlatch/relay-node",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Crewlatch relay for your own machine or server: Node, ws and node:sqlite, wrapping @crewlatch/core.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node scripts/build.ts"
+  },
+  "dependencies": {
+    "@crewlatch/core": "workspace:*",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2"
+  }
+}
