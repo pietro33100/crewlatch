@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  type CrewlatchJson,
   CrewlatchJsonSchema,
   LIMITS,
   NameSchema,
@@ -23,9 +24,9 @@ import {
 import { address } from "../../local/src/talk.js";
 import { forPerson, forTeammate, typed } from "./command.js";
 import { allowTools, git, saveCredentials, TOOLS_RULE, toolsAllowed } from "./files.js";
-import { Fail, type Io, Usage } from "./io.js";
+import { Cancelled, Fail, type Io, Usage } from "./io.js";
 import { personHere, saysYes } from "./person.js";
-import { goToRoom, lookAtOrigin, offerPush } from "./place.js";
+import { goToRoom, hasOrigin, hasRoom, lookAtOrigin, offerPush } from "./place.js";
 import { offerPlugin } from "./plugin.js";
 import {
   asMember,
@@ -160,11 +161,10 @@ export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
   }
   const branch = settings.data.integration_branch;
   await lookAtOrigin(io, repo, branch);
-  for (const at of [branch, `origin/${branch}`]) {
-    const ref = `refs/${at === branch ? "heads" : "remotes"}/${at}`;
-    if (git(repo.root, "cat-file", "-e", `${ref}:${CONFIG_FILE}`) !== null) {
+  for (const where of ["here", "origin"] as const) {
+    if (hasRoom(repo, branch, where)) {
       throw new Fail(
-        `${at} already has ${CONFIG_FILE}, so this repo has a room. To get in, run: ${forPerson(io, "join <invite code>")}`,
+        `${where === "here" ? "" : "origin/"}${branch} already has ${CONFIG_FILE}, so this repo has a room. To get in, run: ${forPerson(io, "join <invite code>")}`,
       );
     }
   }
@@ -186,19 +186,47 @@ export const roomCreate = async (io: Io, o: CreateOptions): Promise<void> => {
   io.out(`  Invite code: ${room.invite.code}`);
   io.out(`  It works ${times(room.invite.uses)}, for 24 hours. Send it privately.`);
   io.out("");
-  const next = integrationBranch(repo, branch);
-  if (await offerPush(io, repo, CrewlatchJsonSchema.parse(committed))) {
-    io.out(`In their clone, teammates run: ${forTeammate(io, "join <invite code>")}`);
-  } else {
-    io.out(next.line);
-    io.out("Next, so teammates can join:");
-    for (const s of next.steps) io.out(`  ${s}`);
-    io.out(`They ${next.arrive}, then run: ${forTeammate(io, "join <invite code>")}`);
+  await resumable(io, "The room is there.", async () => {
+    await sharePlace(io, repo, CrewlatchJsonSchema.parse(committed));
+    for (const l of guardHint(io)) io.out(l);
+    io.out("");
+    await offerPlugin(io, repo);
+    await offerTools(io, repo);
+  });
+};
+
+/** What is left can be stopped at any question. `join` asks what is still open. */
+const resumable = async (io: Io, done: string, rest: () => Promise<void>): Promise<void> => {
+  try {
+    await rest();
+  } catch (e) {
+    if (e instanceof Cancelled) {
+      io.out("");
+      io.out(`${done} To go on from here: ${forPerson(io, "join")}`);
+    }
+    throw e;
   }
-  for (const l of guardHint(io)) io.out(l);
-  io.out("");
-  await offerPlugin(io, repo);
-  await offerTools(io, repo);
+};
+
+/** Gets the room's file to the teammates, or says how to. */
+const sharePlace = async (io: Io, repo: RepoRoot, config: CrewlatchJson): Promise<void> => {
+  const next = integrationBranch(repo, config.integration_branch);
+  if (await offerPush(io, repo, config)) {
+    io.out(`In their clone, teammates run: ${forTeammate(io, "join <invite code>")}`);
+    return;
+  }
+  io.out(next.line);
+  io.out("Next, so teammates can join:");
+  for (const s of next.steps) io.out(`  ${s}`);
+  io.out(`They ${next.arrive}, then run: ${forTeammate(io, "join <invite code>")}`);
+};
+
+/** `room create` was stopped before that, or the answer was no. */
+const shareIfMissing = async (io: Io, repo: RepoRoot, config: CrewlatchJson): Promise<void> => {
+  const branch = config.integration_branch;
+  if (!personHere(io) || !hasOrigin(repo) || hasRoom(repo, branch, "origin")) return;
+  await lookAtOrigin(io, repo, branch);
+  if (!hasRoom(repo, branch, "origin")) await sharePlace(io, repo, config);
 };
 
 interface Next {
@@ -352,6 +380,7 @@ export const join_ = async (
     throw new Fail(notReady(io, r.kind));
   if (r.kind === "ready" && !o.replace) {
     io.out(`This machine is already in room ${r.config.room} on ${r.config.relay}.`);
+    await shareIfMissing(io, r.repo, r.config);
     await offerPlugin(io, r.repo);
     await offerTools(io, r.repo);
     return;
@@ -372,7 +401,10 @@ export const join_ = async (
     machine_label: label,
   });
   io.out(`Joined as ${safeName(name)}${joined.role === "admin" ? ", an admin" : ""}.`);
-  for (const l of guardHint(io)) io.out(l);
-  await offerPlugin(io, r.repo);
-  await offerTools(io, r.repo);
+  const { repo } = r;
+  await resumable(io, "You're in the room.", async () => {
+    for (const l of guardHint(io)) io.out(l);
+    await offerPlugin(io, repo);
+    await offerTools(io, repo);
+  });
 };

@@ -15,7 +15,10 @@ export const ASK_MS = 5 * 60_000;
 /** A big rebase, or one that signs its commits. */
 const REBASE_MS = 5 * 60_000;
 /** The repo's own pre-push hooks run in it, and may run tests. */
-const PUSH_MS = 15 * 60_000;
+export const PUSH_MS = 15 * 60_000;
+
+/** For `git merge`: only forwards, and never over a file here that git ignores. */
+export const FORWARD = ["--quiet", "--ff-only", "--no-overwrite-ignore"];
 
 /** What git leaves around a conflict. The lines between them are harder to tell from text. */
 const MARKER = "^(<{7,}|>{7,}) ";

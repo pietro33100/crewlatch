@@ -39,6 +39,12 @@ export interface Io {
 export class Fail extends Error {}
 /** The command was typed wrong. */
 export class Usage extends Fail {}
+/** Ctrl-C at a question. */
+export class Cancelled extends Fail {
+  constructor() {
+    super("cancelled");
+  }
+}
 
 const prompt = (question: string, hidden: boolean): Promise<string> =>
   new Promise((resolve, reject) => {
@@ -51,13 +57,15 @@ const prompt = (question: string, hidden: boolean): Promise<string> =>
       };
     }
     rl.once("SIGINT", () => {
+      reject(new Cancelled());
       rl.close();
-      reject(new Fail("cancelled"));
     });
+    // Ctrl-D, or a terminal that went away: that's no answer, so not a yes either.
+    rl.once("close", () => resolve(""));
     rl.question(question, (answer) => {
+      resolve(answer.trim());
       rl.close();
       if (hidden) process.stdout.write("\n");
-      resolve(answer.trim());
     });
   });
 

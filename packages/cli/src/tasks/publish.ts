@@ -16,7 +16,7 @@ import { type Ran, runGit } from "../../../local/src/git-run.js";
 import { clean, safeName } from "../../../local/src/render.js";
 import { CONFIG_FILE, type RepoRoot, writePrivate } from "../../../local/src/repo.js";
 import { Fail, type Io } from "../io.js";
-import { ASK_MS, MergeGit } from "../merge/git.js";
+import { ASK_MS, FORWARD, PUSH_MS as HOOKS_MS, MergeGit } from "../merge/git.js";
 import { personHere, personOnly, saysYes } from "../person.js";
 import { parseTasks, TASKS_FILE } from "./file.js";
 
@@ -117,10 +117,14 @@ class Publisher {
       io.out(`Publishing ${names.join(" and ")} to ${branch}.`);
       await this.approve(base, files);
       const commit = await this.commit(base, files);
+      // Without hooks, because the guard keeps this branch for merges. But a branch that is
+      // new there may take commits of this person's along, and their own hook looks at those.
+      const own = ["rev-list", "--count", base, "--not", "--remotes=origin"];
+      const theirs = fresh && (await this.must(own)) !== "0";
       const r = await runGit(
         this.repo.root,
         ["push", "--porcelain", "--no-follow-tags", "origin", `${commit}:refs/heads/${branch}`],
-        this.net, // without the guard, which keeps this branch for merges
+        theirs ? { ...this.net, ms: HOOKS_MS, hooks: true } : this.net,
       );
       if (r.ok) {
         // Git does this itself, but not in a clone that was told to follow only another branch.
@@ -134,7 +138,10 @@ class Publisher {
       }
       const moved = (await git.fetch(this.net.ask)) && (await git.commit(git.remote)) !== base;
       if (!moved || n === ATTEMPTS) {
-        throw new Fail(`the push to ${branch} failed. git said: ${clean(r.err, 300)}`);
+        const how = theirs
+          ? `. Commits of yours that aren't on origin go along, so your own pre-push hook ran. Once they are there, this pushes only its own`
+          : "";
+        throw new Fail(`the push to ${branch} failed. git said: ${clean(r.err, 300)}${how}`);
       }
       io.out(`Someone pushed to ${branch} meanwhile, so this starts again from there.`);
     }
@@ -331,10 +338,17 @@ class Publisher {
     this.io.out("To settle that:");
     this.io.out(`  git checkout origin/${this.branch} -- ${files.join(" ")}`);
     if (!personHere(this.io) || !(await saysYes(this.io, "Do that now?"))) return;
-    // Nothing is lost: what is there now was made from these copies.
+    // What is there now was made from the copies that we read. A newer one would be lost.
+    for (const f of files) {
+      const now = await this.exec(["hash-object", `--path=${f}`, "--", f]);
+      if (!now.ok || now.out.trim() !== this.here.get(f)) {
+        this.io.out("They changed while this waited, so they stay as they are.");
+        return;
+      }
+    }
     let done = await this.exec(["checkout", published, "--", ...files]);
     if (done.ok && currentBranch(this.repo) === this.branch) {
-      done = await this.exec(["merge", "--quiet", "--ff-only", published]);
+      done = await this.exec(["merge", ...FORWARD, published]);
     }
     this.io.out(
       done.ok

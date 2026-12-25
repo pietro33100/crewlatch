@@ -3,7 +3,8 @@
 // `.crewlatch.json` belongs on the integration branch: tasks' branches start
 // there, and Crewlatch is off in a checkout without it. A person who says yes
 // doesn't have to do that by hand. Nothing here forces, and nothing is lost: git
-// itself refuses to switch over work that isn't committed.
+// itself refuses to switch over work that isn't committed, and we tell it to
+// refuse for files that it ignores as well.
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import { clean } from "../../local/src/render.js";
 import { CONFIG_FILE, findRepo, type RepoRoot } from "../../local/src/repo.js";
 import { git } from "./files.js";
 import { Fail, type Io } from "./io.js";
-import { ASK_MS } from "./merge/git.js";
+import { ASK_MS, FORWARD } from "./merge/git.js";
 import { personHere, saysYes } from "./person.js";
 import { publish } from "./tasks/publish.js";
 
@@ -33,6 +34,12 @@ const fetch = async (repo: RepoRoot, ...refs: string[]): Promise<boolean> => {
 /** Also in a clone that was told to follow only one branch. */
 const fetchBranch = (repo: RepoRoot, branch: string): Promise<boolean> =>
   fetch(repo, `+refs/heads/${branch}:${remote(branch)}`);
+
+/** Whether `branch` has the room's file: here, or on origin as last seen. */
+export const hasRoom = (repo: RepoRoot, branch: string, where: "here" | "origin"): boolean => {
+  const ref = where === "here" ? `refs/heads/${branch}` : remote(branch);
+  return git(repo.root, "cat-file", "-e", `${ref}:${CONFIG_FILE}`) !== null;
+};
 
 /** Before a room is made: is there one already, on a branch this clone hasn't seen yet? */
 export const lookAtOrigin = async (io: Io, repo: RepoRoot, branch: string): Promise<void> => {
@@ -88,27 +95,38 @@ const uncommitted = (repo: RepoRoot): boolean =>
   "";
 
 /**
- * Puts this checkout on `branch`, as new as origin's. Returns null, or what git
- * said if it can't. The person's own hooks run, as if they had typed it.
+ * Puts this checkout on `branch`, as new as origin's. Returns null, or why it
+ * is still where it was. The person's own hooks run, as if they had typed it.
  */
 const switchTo = async (repo: RepoRoot, branch: string): Promise<string | null> => {
   const run = async (...args: string[]): Promise<string | null> => {
     const r = await runGit(repo.root, args, { ms: ASK_MS, ask: true, hooks: true });
-    return r.ok ? null : clean(r.err, 300);
+    return r.ok ? null : `git said: ${clean(r.err, 300)}`;
   };
-  if (currentBranch(repo) !== branch) {
-    const here = git(repo.root, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`) !== null;
-    const why = await (here
-      ? run("switch", "--quiet", "--no-guess", branch)
-      : run("switch", "--quiet", "--no-track", "-c", branch, remote(branch)));
-    if (why !== null) return why;
+  const [local, there] = [`refs/heads/${branch}`, remote(branch)];
+  const has = (a: string, b: string): boolean =>
+    git(repo.root, "merge-base", "--is-ancestor", b, a) !== null;
+  const known = git(repo.root, "show-ref", "--verify", "--quiet", local) !== null;
+  if (known && !has(there, local) && !has(local, there)) {
+    const n = Number(git(repo.root, "rev-list", "--count", local, "--not", there) ?? 0);
+    return `your own ${branch} has ${n} commit${n === 1 ? "" : "s"} that origin's doesn't. To keep it under another name: git branch -m ${branch} ${branch}-2`;
+  }
+  let why: string | null = null;
+  if (currentBranch(repo) === branch) why = await run("merge", ...FORWARD, there);
+  else {
+    // First the branch and then this checkout, so that it can't end up halfway.
+    if (known && !has(local, there))
+      why = await run("fetch", "--quiet", "--no-write-fetch-head", ".", `${there}:${local}`);
+    const how = known ? ["--no-guess", branch] : ["--no-track", "-c", branch, there];
+    why ??= await run("switch", "--quiet", "--no-overwrite-ignore", ...how);
+    if (currentBranch(repo) === branch) why = null; // only a hook of theirs that runs afterwards failed
   }
   // For a later `git pull`. Not with --track, which a clone of one branch refuses.
-  if (git(repo.root, "config", "--get", `branch.${branch}.remote`) === null) {
+  if (why === null && git(repo.root, "config", "--get", `branch.${branch}.remote`) === null) {
     git(repo.root, "config", `branch.${branch}.remote`, "origin");
-    git(repo.root, "config", `branch.${branch}.merge`, `refs/heads/${branch}`);
+    git(repo.root, "config", `branch.${branch}.merge`, local);
   }
-  return run("merge", "--quiet", "--ff-only", remote(branch));
+  return why;
 };
 
 /** For `join` in a checkout without the room's settings: finds them, and offers to go there. */
@@ -144,7 +162,7 @@ export const goToRoom = async (io: Io, notHere: string): Promise<void> => {
     throw new Fail(`Crewlatch only works where those settings are. ${byHand}`);
   }
   const why = await switchTo(repo, branch);
-  if (why !== null) throw new Fail(`couldn't switch to ${branch}. git said: ${why}`);
+  if (why !== null) throw new Fail(`couldn't switch to ${branch}: ${why}`);
   io.out(`Switched to ${branch}.`);
 };
 
@@ -183,6 +201,10 @@ export const offerPush = async (
   if (stay) io.out("This clone stays where it is, because you have uncommitted changes.");
   const question = stay ? "Push it?" : `Push it, and switch this clone to ${branch}?`;
   if (!(await saysYes(io, question))) return false;
+  if (readFileSync(file, "utf8") !== text) {
+    io.out(`${CONFIG_FILE} changed while this waited, so nothing was pushed.`);
+    return false;
+  }
   try {
     await publish(io, { repo, config }, { replace: false, only: [CONFIG_FILE] });
   } catch (e) {
@@ -201,7 +223,7 @@ export const offerPush = async (
   if (why === null) io.out(`This clone is on ${branch} now.`);
   else {
     writeFileSync(file, text);
-    io.out(`But this clone stays on ${here}. git said: ${why}`);
+    io.out(`But this clone stays on ${here}: ${why}`);
   }
   return true;
 };

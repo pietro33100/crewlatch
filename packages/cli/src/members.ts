@@ -7,6 +7,7 @@ import { z } from "zod";
 import { clean, safeName } from "../../local/src/render.js";
 import { Fail, type Io, Usage } from "./io.js";
 import { personOnly, saysYes } from "./person.js";
+import type { Member } from "./relay.js";
 import { inRoom } from "./rooms.js";
 
 const HOUR_MS = 3_600_000;
@@ -34,6 +35,23 @@ const left = (ms: number): string => {
   return h <= 1 ? "for less than an hour" : `for ${h} more hours`;
 };
 
+type Invite = z.output<typeof InvitesSchema>["invites"][number];
+/** Only an admin may ask. */
+const openInvites = async (m: Member): Promise<Invite[]> => {
+  const r = await m.cmd("invite_list", {});
+  const open = r.ok ? InvitesSchema.safeParse(r.result).data?.invites : undefined;
+  if (open === undefined) throw new Fail("the relay didn't say which invites are open");
+  return open;
+};
+const showInvites = (io: Io, m: Member, open: readonly Invite[]): void => {
+  for (const i of open) {
+    const as = i.role === "admin" ? "as an ADMIN" : "as a member";
+    io.out(
+      `  ${i.invite_id}  ${as}, ${count(i.uses_left, "use")} left, ${left(i.expires_at - m.now())}`,
+    );
+  }
+};
+
 export const showMembers = (io: Io): Promise<void> =>
   inRoom(io, async (m, state, { creds }) => {
     const all = present(state);
@@ -50,18 +68,11 @@ export const showMembers = (io: Io): Promise<void> =>
       );
     });
     if (state.members[creds.member_id]?.role !== "admin") return;
-    const r = await m.cmd("invite_list", {});
-    const open = r.ok ? InvitesSchema.safeParse(r.result).data?.invites : undefined;
-    if (open === undefined) throw new Fail("the relay didn't say which invites are open");
+    const open = await openInvites(m);
     if (open.length === 0) return;
     io.out("");
     io.out("Open invites:");
-    for (const i of open) {
-      const as = i.role === "admin" ? "as an ADMIN" : "as a member";
-      io.out(
-        `  ${i.invite_id}  ${as}, ${count(i.uses_left, "use")} left, ${left(i.expires_at - m.now())}`,
-      );
-    }
+    showInvites(io, m, open);
     io.out("To end one: crewlatch invite --cancel <its id>");
   });
 
@@ -87,8 +98,28 @@ export const removeMember = async (io: Io, who: string | undefined): Promise<voi
     }
     const r = await m.cmd("member_revoke", { member_id: one.id });
     if (!r.ok) throw new Fail(`the relay refused: ${clean(r.message, 200)}`);
-    io.out(`Removed ${name}. They can only come back with a new invite.`);
+    io.out(`Removed ${name}.`);
+    await endInvites(io, m, name);
   });
+};
+
+/** Invites are for several people, so the one that somebody came with may still be open. */
+const endInvites = async (io: Io, m: Member, name: string): Promise<void> => {
+  const open = await openInvites(m);
+  if (open.length > 0) {
+    io.out(`Whoever knows an open invite can join with it, ${name} too:`);
+    showInvites(io, m, open);
+    const which = open.length === 1 ? "that invite" : `all ${open.length} of them`;
+    if (!io.interactive || !(await saysYes(io, `End ${which} as well?`))) {
+      io.out("To end one: crewlatch invite --cancel <its id>");
+      return;
+    }
+    for (const i of open) {
+      const r = await m.cmd("invite_revoke", { invite_id: i.invite_id });
+      if (!r.ok) throw new Fail(`the relay refused: ${clean(r.message, 200)}`);
+    }
+  }
+  io.out(`${name} can only come back with a new invite.`);
 };
 
 export const cancelInvite = async (io: Io, id: string): Promise<void> => {

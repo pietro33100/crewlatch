@@ -58,6 +58,31 @@ describe("members remove", () => {
     expect(b.out).not.toContain("Eve");
   });
 
+  it("offers to end the open invites, since they may know one: the one they came with", async () => {
+    b.interactive = true;
+    b.answers = ["y", "n"];
+    expect(await b.run(["members", "remove", "Bo"])).toBe(0);
+    expect(b.asked.at(-1)).toContain("End that invite as well? [y/N]");
+    expect(b.out).toContain("Whoever knows an open invite can join with it, Bo too");
+    expect(b.out).toMatch(/^ {2}i_\w+ {2}as a member, 9 uses left/m);
+    expect(b.out).not.toContain("only come back with a new invite");
+    b.interactive = false;
+    expect(await b.run(["join", code, "--name", "Bo", "--replace"], bo)).toBe(0); // so it's true
+
+    b.interactive = true;
+    await b.run(["invite", "--admin"]);
+    const other = b.invite;
+    b.answers = ["y", "y"];
+    expect(await b.run(["members", "remove", "Bo"])).toBe(0);
+    expect(b.asked.at(-1)).toContain("End all 2 of them as well? [y/N]");
+    expect(b.out).toContain("Bo can only come back with a new invite");
+    b.interactive = false;
+    for (const c of [code, other]) {
+      expect(await b.run(["join", c, "--name", "Bo", "--replace"], bo)).toBe(1);
+      expect(b.out).toContain("invalid or expired invite");
+    }
+  });
+
   it("needs an id where a name could mean two people", async () => {
     const other = clone("bo2");
     await b.run(["join", code, "--name", "Bo"], other);
