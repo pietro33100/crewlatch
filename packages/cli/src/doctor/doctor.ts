@@ -10,11 +10,13 @@ import { BEHAVIOURS } from "../../../local/src/data.js";
 import { clean, safeName } from "../../../local/src/render.js";
 import { CONFIG_FILE, loadRepo } from "../../../local/src/repo.js";
 import { MIN_NODE, nodeIsOldEnough, processAlive, setupLine } from "../../../local/src/shim.js";
+import { isCheckout, newer } from "../../../local/src/version.js";
 import { findClaude, MIN_CLAUDE } from "../claude.js";
-import { typed } from "../command.js";
+import { forPerson, typed } from "../command.js";
 import { credentialsArePrivate, readSettings } from "../files.js";
 import { type GuardState, guardState } from "../guard/install.js";
 import { Fail, type Io } from "../io.js";
+import { type Installed, installedPlugin, PLUGIN_ID } from "../plugin.js";
 import {
   type Outcome,
   type ProbeOptions,
@@ -92,9 +94,10 @@ export const doctor = async (
   const claude = deps.findClaude(io.env, io.platform);
   const version = claude === null ? null : deps.claudeVersion(claude);
   // Everything slow comes first, so that bad news can open the report.
-  const [results, repo] = await Promise.all([
+  const [results, repo, plugin] = await Promise.all([
     behaviours(io, o, deps, { claude, version, say }),
     repoLines(io, secrets),
+    claude === null ? null : askForPlugin(io),
   ]);
   const failed = results.filter(([, r]) => r.result === "fail").map(([b]) => b);
   if (failed.length > 0) banner(failed, say);
@@ -120,7 +123,9 @@ export const doctor = async (
 
   for (const l of hookSettings(io, deps.managedDir)) line(l);
   for (const l of repo) line(l);
-  line(sessionLine(dirs));
+  const sessions = running(dirs);
+  for (const l of pluginLines(io, plugin, sessions > 0)) line(l);
+  line(sessionLine(sessions));
 
   say("");
   say("Claude Code behaviour that Crewlatch relies on, and that isn't documented:");
@@ -374,11 +379,49 @@ const repoLines = async (io: Io, secrets: string[]): Promise<Line[]> => {
   return lines;
 };
 
-const sessionLine = (dirs: ReturnType<typeof dataDirs>): Line => {
-  let n = 0;
-  for (const d of dirs) {
-    for (const r of d.runs()) if (processAlive(r.pid)) n += 1;
+type Asked = Installed | "none" | "didn't say";
+/** Null where it doesn't matter: outside a room, and for builds from a checkout. */
+const askForPlugin = async (io: Io): Promise<Asked | null> => {
+  const r = loadRepo(io.cwd);
+  if (r.kind !== "ready" || isCheckout(io.version)) return null;
+  return (await installedPlugin(io, r.repo)) ?? "didn't say";
+};
+
+const VERSION = /^\d+\.\d+\.\d+(?:[-+][\w.+-]+)?$/;
+const pluginLines = (io: Io, p: Asked | null, loaded: boolean): Line[] => {
+  if (p === null) return [];
+  if (p === "didn't say") {
+    return [{ status: "not_checked", text: "Claude Code didn't say which plugins it has" }];
   }
+  if (p === "none" || !p.enabled) {
+    return [
+      {
+        status: loaded ? "note" : "fail", // on by --plugin-dir, or by an administrator
+        text: `The Crewlatch plugin isn't on in this repo${loaded ? " by your own settings" : ", so nothing checks edits here"}`,
+        fix: `${forPerson(io, "join")} (in a terminal; it asks before it changes anything)`,
+      },
+    ];
+  }
+  const version = VERSION.test(p.version) ? p.version : "of an unknown version";
+  if (p.version === io.version || !VERSION.test(p.version)) {
+    return [{ status: "ok", text: `The Crewlatch plugin ${version} is on in this repo` }];
+  }
+  const scope = /^(?:user|project|local|managed)$/.test(p.scope) ? p.scope : "user";
+  return [
+    {
+      status: "note",
+      text: `The plugin is ${version} and this command is ${io.version}`,
+      fix: newer(p.version, io.version)
+        ? "npx crewlatch@latest"
+        : `claude plugin marketplace update crewlatch, then: claude plugin update ${PLUGIN_ID} --scope ${scope}`,
+    },
+  ];
+};
+
+const running = (dirs: ReturnType<typeof dataDirs>): number =>
+  dirs.reduce((n, d) => n + d.runs().filter((r) => processAlive(r.pid)).length, 0);
+
+const sessionLine = (n: number): Line => {
   return n > 0
     ? {
         status: "ok",

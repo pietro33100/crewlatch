@@ -307,3 +307,74 @@ describe("the other checks", () => {
     expect(b.out).toContain("no .crewlatch.json");
   });
 });
+
+describe("the plugin that people install (A21)", () => {
+  const ID = "crewlatch@crewlatch";
+  /** What `claude plugin list --json` says, or null if it can't be asked. */
+  const has = (p: { version: string; scope: string; enabled: boolean } | "none" | null): void => {
+    b.claude = (args) => {
+      expect(args.join(" ")).toBe("plugin list --json");
+      const list = p === "none" || p === null ? [] : [{ id: ID, ...p }];
+      return { ok: p !== null, out: p === null ? "error" : JSON.stringify(list) };
+    };
+  };
+  beforeEach(() => {
+    compat();
+    b.version = "0.2.0";
+  });
+
+  it("is fine when it is on here, and as new as this command", async () => {
+    has({ version: "0.2.0", scope: "local", enabled: true });
+    expect(await doctor()).toBe(0);
+    expect(lineOf("plugin 0.2.0")).toMatch(/ok .*The Crewlatch plugin 0\.2\.0 is on in this repo/);
+  });
+
+  it("is a failure when it isn't on: then nothing checks edits here", async () => {
+    for (const p of ["none", { version: "0.2.0", scope: "user", enabled: false }] as const) {
+      has(p);
+      expect(await doctor()).toBe(1);
+      expect(lineOf("FAIL")).toContain("The Crewlatch plugin isn't on in this repo");
+      expect(lineOf("Fix: npx crewlatch join")).not.toBe("");
+    }
+  });
+
+  it("doesn't cry wolf over a plugin that a session has loaded some other way", async () => {
+    has("none");
+    const run = { socket: "/x", cc_version: V, session: "s", started: 1 };
+    data().writeRun(process.pid, { ...run, pid: process.pid });
+    expect(await doctor()).toBe(0);
+    expect(lineOf("isn't on in this repo")).toMatch(/^ {2}- /);
+  });
+
+  it("says how to update whichever of the two is older", async () => {
+    has({ version: "0.1.0", scope: "local", enabled: true });
+    expect(await doctor()).toBe(0);
+    expect(lineOf("this command is 0.2.0")).toContain("The plugin is 0.1.0");
+    expect(b.out).toContain(
+      "claude plugin marketplace update crewlatch, then: claude plugin update crewlatch@crewlatch --scope local",
+    );
+    has({ version: "0.3.0", scope: "local", enabled: true });
+    expect(await doctor()).toBe(0);
+    expect(lineOf("Fix: npx crewlatch@latest")).not.toBe("");
+    // A version from elsewhere isn't believed to be a version, nor shown as it is.
+    has({ version: "9.9.9\u001b[31m; rm -rf /", scope: "$(id)", enabled: true });
+    expect(await doctor()).toBe(0);
+    expect(b.out).not.toContain("\u001b");
+    expect(b.out).not.toContain("$(id)");
+  });
+
+  it("isn't passed over in silence when Claude Code doesn't say", async () => {
+    has(null);
+    expect(await doctor()).toBe(2);
+    expect(lineOf("which plugins")).toMatch(/^ {2}\? /);
+  });
+
+  it("isn't asked about in a build from a checkout, which has no version to install", async () => {
+    b.version = "0.2.0+dev";
+    b.claude = () => {
+      throw new Error("not to be asked");
+    };
+    expect(await doctor()).toBe(0);
+    expect(b.out).not.toContain("plugin 0");
+  });
+});
