@@ -210,7 +210,7 @@ const run = async (claude: string): Promise<void> => {
   check(both, "and that file has both changes in the end, though nobody was asked");
 
   // Two tasks publish one each, and the third builds on both: so on somebody else's as well.
-  // It heard of it when it claimed the task, and what landed calls that very function.
+  // It heard of it when it claimed the task, and what landed imports that very function.
   const functions: Record<string, string> = { item: "parseLine", money: "formatMoney" };
   const receipt = join(final, "src", "receipt.js");
   const code = existsSync(receipt) ? readFileSync(receipt, "utf8") : "";
@@ -219,14 +219,14 @@ const run = async (claude: string): Promise<void> => {
   const theirs = of("contract_published").find(
     (e) =>
       who(e.payload.owner_agent) !== user &&
-      code.includes(`${functions[String(e.payload.name)]}(`) &&
+      new RegExp(`^import .*\\b${functions[String(e.payload.name)]}\\b`, "m").test(code) &&
       new RegExp(`Builds on contract ${String(e.payload.name)} v\\d+, at `).test(read),
   );
   check(
     theirs !== undefined,
     theirs === undefined
       ? `${user ?? "nobody"} built on a contract that the other agent published`
-      : `${who(theirs.payload.owner_agent)} published the contract "${String(theirs.payload.name)}", and ${user}'s code calls it`,
+      : `${who(theirs.payload.owner_agent)} published the contract "${String(theirs.payload.name)}", and ${user}'s code uses it`,
   );
 
   const merged = of("task_merged").map((e) => String(e.payload.id));

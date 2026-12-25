@@ -55,7 +55,7 @@ Then tell each Claude: *"Work through the Crewlatch tasks until all are merged."
 
 - both agents claimed work, and all four tasks landed, one at a time;
 - an edit was refused because the other agent had the file, and the two settled it between themselves;
-- one agent published a contract, and the code of the other calls what it describes;
+- one agent published a contract, and the code of the other uses what it describes;
 - the tests pass, and no person ran a git command.
 
 Of the last five runs with Haiku, four passed every check, in one to two minutes and for about $0.04 each. In the fifth, the agent asked for the file before it edited, so there was no edit to refuse. All four tasks landed in each of them. Models vary, so yours may differ.
