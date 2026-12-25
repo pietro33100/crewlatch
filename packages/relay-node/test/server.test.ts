@@ -226,9 +226,13 @@ describe.concurrent("requests", () => {
     const s = connect(r.port, "127.0.0.1", () => s.write("POST /v1/rooms HTTP/1.1\r\nHost: lo"));
     s.on("error", () => {});
     await new Promise((resolve) => setTimeout(resolve, 100));
+    // Nor does a client that never answers the goodbye.
+    const deaf = await client(r, await create(r));
+    deaf.pause();
     const t = Date.now();
     await r.stop();
     expect(Date.now() - t).toBeLessThan(6_000);
+    deaf.terminate();
   });
 
   it("a handshake that is no WebSocket's leaves no socket behind", async (ctx) => {
