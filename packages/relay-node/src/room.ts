@@ -35,7 +35,7 @@ export interface RoomDeps {
   onIdle(room: Room): void;
 }
 
-class WsConn implements Conn {
+export class WsConn implements Conn {
   private m: ConnMeta = { phase: "closed" };
   pongAt: number | null = null;
   private missed = 0;

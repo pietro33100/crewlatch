@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: Apache-2.0
+// What only the Node relay has to get right about its files (ADR 0015).
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SimAgent } from "../../relay-cloudflare/test/harness/sim-agent.js";
+import { internalError } from "../../relay-cloudflare/test/harness/suite/http.js";
+import type { Created } from "../../relay-cloudflare/test/harness/target.js";
+import type { Room } from "../src/room.js";
+import { FolderInUse } from "../src/rooms.js";
+import { type Relay, type RelayOptions, startRelay } from "../src/server.js";
+import { ask, openSocket, removeDir, SECRET, tempDir, UPGRADE } from "./target.js";
+
+const MIN = 60_000;
+const NO_ROOM = { status: 404, body: { code: "not_found", message: "no such room" } };
+let dir: string;
+let relays: Relay[];
+let logs: string[];
+
+beforeEach(() => {
+  dir = tempDir();
+  relays = [];
+  logs = [];
+});
+afterEach(async () => {
+  for (const r of relays) await r.stop();
+  removeDir(dir);
+});
+
+const start = async (o: Partial<RelayOptions> = {}): Promise<Relay> => {
+  const r = await startRelay({ dataDir: dir, secret: SECRET, log: (l) => logs.push(l), ...o });
+  relays.push(r);
+  return r;
+};
+const create = async (r: Relay, settings: Record<string, unknown> = {}): Promise<Created> => {
+  const res = await ask(
+    `${r.url}/v1/rooms`,
+    "POST",
+    { Authorization: `Bearer ${SECRET}` },
+    JSON.stringify({ admin_name: "Ada", settings }),
+  );
+  if (res.status !== 201) throw new Error(`create failed: ${JSON.stringify(res)}`);
+  return res.body as unknown as Created;
+};
+const join_ = async (r: Relay, room: string, invite: string) => {
+  const { status, body } = await ask(
+    `${r.url}/v1/rooms/${room}/join`,
+    "POST",
+    {},
+    JSON.stringify({ invite, name: "Bo" }),
+  );
+  return { status, body };
+};
+const agent = (r: Relay, c: Created, label: string | null = "machine-a"): SimAgent =>
+  new SimAgent({ open: (id: string) => openSocket(r.url, id) } as never, c.room_id, c.token, {
+    machineLabel: label,
+  });
+const task = (id: string) => ({ id, title: "T", goal: "Do it", done_when: "true" });
+const until = async (cond: () => boolean, ms = 5_000): Promise<void> => {
+  const end = Date.now() + ms;
+  while (!cond()) {
+    if (Date.now() > end) throw new Error("timed out");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
+const roomOf = (r: Relay, id: string): Room => {
+  const room = r.rooms.get(id);
+  if (room === null) throw new Error("no such room");
+  return room;
+};
+
+describe("the data folder", () => {
+  it("is one relay's at a time, and free again once that one stops", async () => {
+    const first = await start();
+    await expect(start()).rejects.toThrow(FolderInUse);
+    const c = await create(first); // the first one goes on
+    await first.stop();
+    const second = await start();
+    expect((await join_(second, c.room_id, c.invite.code)).status).toBe(200);
+  });
+
+  it.skipIf(process.platform === "win32")("can be read by nobody else", async () => {
+    const r = await start();
+    const c = await create(r);
+    const a = agent(r, c);
+    await a.connect(); // so that the file is open, with its -wal and -shm
+    const files = readdirSync(join(dir, "rooms"));
+    expect(files.length).toBe(3);
+    for (const f of files) expect(statSync(join(dir, "rooms", f)).mode & 0o777, f).toBe(0o600);
+    expect(statSync(join(dir, "rooms")).mode & 0o777).toBe(0o700);
+  });
+
+  it("holds hashes, not the tokens and codes themselves", async () => {
+    const r = await start();
+    const c = await create(r);
+    const all = JSON.stringify(
+      ["tokens", "invites", "events", "idem", "meta"].map((t) =>
+        roomOf(r, c.room_id).store.exec(`SELECT * FROM ${t}`),
+      ),
+    );
+    expect(all).toContain(c.member_id);
+    expect(all).not.toContain(c.token);
+    expect(all).not.toContain(c.invite.code);
+  });
+});
+
+describe("room ids as file names", () => {
+  it("takes only the ids it makes, so that two spellings can't be one file", async () => {
+    const r = await start();
+    const c = await create(r);
+    const odd = [
+      c.room_id.toUpperCase(),
+      `R${c.room_id.slice(1)}`,
+      `${c.room_id}x`,
+      c.room_id.slice(0, -1),
+      "relay",
+      "CON",
+    ];
+    for (const id of odd) {
+      expect(r.rooms.get(id), id).toBeNull();
+      expect(await join_(r, id, c.invite.code), id).toEqual(NO_ROOM);
+    }
+    expect((await join_(r, c.room_id, c.invite.code)).status).toBe(200);
+    expect(r.rooms.loaded().length).toBeLessThanOrEqual(1);
+  });
+
+  it("makes no file for a room that doesn't exist, or for one that is refused", async () => {
+    const r = await start();
+    expect(await join_(r, "r_0000000000000000", "ABC")).toEqual(NO_ROOM);
+    const refused = await ask(
+      `${r.url}/v1/rooms`,
+      "POST",
+      { Authorization: `Bearer ${SECRET}` },
+      JSON.stringify({ admin_name: "Ada", settings: { lease_ttl_min: -1 } }),
+    );
+    expect(refused.status).toBe(400);
+    expect(readdirSync(join(dir, "rooms"))).toEqual([]);
+  });
+
+  it("clears away a room that a crash left half made", async () => {
+    const r = await start();
+    const id = "r_0123456789abcdef";
+    writeFileSync(join(dir, "rooms", `${id}.db`), "");
+    expect(await join_(r, id, "ABC")).toEqual(NO_ROOM);
+    expect(existsSync(join(dir, "rooms", `${id}.db`))).toBe(false);
+  });
+});
+
+describe("rooms that nobody is using", () => {
+  it("are closed, and open again as they were", async () => {
+    const r = await start();
+    const c = await create(r);
+    await until(() => r.rooms.loaded().length === 0);
+    const a = agent(r, c, null);
+    await a.connect();
+    expect(r.rooms.loaded().length).toBe(1);
+    await a.ok("task_import", { tasks: [task("t1")], approve: true });
+    a.close();
+    // The hello deadline or the sweep is still armed; without them there is nothing to wait for.
+    await until(() => a.closed !== null);
+    const room = r.rooms.loaded()[0];
+    if (room !== undefined) await room.fire();
+    await until(() => r.rooms.loaded().length === 0);
+    const b = agent(r, c, null);
+    const w = await b.connect();
+    expect((w.snapshot as { tasks: object }).tasks).toHaveProperty("t1");
+  });
+});
+
+describe("what fell due while the relay was down", () => {
+  it("is done at the start: a lease that ran out, and work whose grace period did", async () => {
+    let t = Date.now();
+    const now = () => t;
+    const first = await start({ now });
+    const c = await create(first, { abandon_grace_min: 10 });
+    const admin = agent(first, c, null);
+    await admin.connect();
+    await admin.ok("task_import", { tasks: [task("t1")], approve: true });
+    const a = agent(first, c);
+    await a.connect();
+    await a.ok("claim_task", { id: "t1" });
+    a.close();
+    await admin.until(() => admin.types().includes("agent_offline"));
+    await first.stop();
+
+    t += 9 * MIN; // still within the grace period
+    const second = await start({ now });
+    await until(() => second.rooms.loaded()[0]?.alarmAt === t + MIN);
+    expect(roomOf(second, c.room_id).engine.state.tasks.t1?.status).toBe("claimed");
+    await second.stop();
+
+    t += 2 * MIN;
+    const third = await start({ now });
+    // Nobody connects: the start alone does it.
+    await until(() => third.rooms.loaded().length === 0);
+    const { state } = roomOf(third, c.room_id).engine;
+    expect(state.tasks.t1).toMatchObject({ status: "ready", claimant: null });
+  });
+
+  it("an agent that was connected then gets its grace period from the start on", async () => {
+    let t = Date.now();
+    const now = () => t;
+    const first = await start({ now });
+    const c = await create(first, { abandon_grace_min: 10 });
+    const a = agent(first, c);
+    await a.connect();
+    await a.ok("task_import", { tasks: [task("t1")], approve: true });
+    await a.ok("claim_task", { id: "t1" });
+    await first.stop();
+    await until(() => a.closed !== null);
+    expect(a.closed).toEqual({ code: 1001, reason: "the relay is restarting" });
+
+    t += 60 * MIN; // it couldn't have come back earlier
+    const second = await start({ now });
+    await until(() => second.rooms.loaded()[0]?.alarmAt === t + 10 * MIN);
+    const { state } = roomOf(second, c.room_id).engine;
+    expect(state.tasks.t1?.status).toBe("claimed");
+    expect(state.agents[a.agentId as string]?.status).toBe("offline");
+  });
+});
+
+describe("a disk that fails", () => {
+  it("full: the command is refused, nothing changes, and it works again with room", async () => {
+    const r = await start();
+    const c = await create(r);
+    const a = agent(r, c, null);
+    await a.connect();
+    const room = roomOf(r, c.room_id);
+    const pages = Number(room.store.db.prepare("PRAGMA page_count").get()?.page_count);
+    room.store.db.exec(`PRAGMA max_page_count = ${pages}`);
+    const before = JSON.stringify(room.engine.state);
+    const big = Array.from({ length: 50 }, (_, i) => ({
+      ...task(`t${i}`),
+      notes: "n".repeat(900),
+    }));
+    expect(await a.cmd("task_import", { tasks: big }, "import")).toMatchObject({
+      kind: "err",
+      code: "internal",
+    });
+    expect(JSON.stringify(room.engine.state)).toBe(before);
+    expect(a.closed).toBeNull();
+    room.store.db.exec("PRAGMA max_page_count = 1000000");
+    await a.ok("task_import", { tasks: big }, "import");
+    a.assertClean();
+  });
+
+  it("broken: nothing is acknowledged, and the room starts again from its file", async () => {
+    const r = await start();
+    const c = await create(r);
+    const a = agent(r, c);
+    await a.connect();
+    await a.ok("agent_status", { status: "busy" });
+    const room = roomOf(r, c.room_id);
+    const { db } = room.store;
+    const exec = db.exec.bind(db);
+    db.exec = (sql: string) => {
+      if (sql === "COMMIT") throw Object.assign(new Error("disk I/O error"), { errcode: 10 });
+      exec(sql);
+    };
+    const reply = a.cmd("task_import", { tasks: [task("lost")] }).catch((e: Error) => e.message);
+    expect(await reply).toMatch(/^socket closed/); // no ack, and no err that would settle it
+    await until(() => !r.rooms.loaded().includes(room));
+    const again = await a.connect();
+    expect(again.mode).toBe("events");
+    a.assertClean();
+    const fresh = roomOf(r, c.room_id);
+    expect(fresh).not.toBe(room);
+    expect(fresh.engine.state.tasks).toEqual({});
+    await a.ok("task_import", { tasks: [task("t1")] });
+    expect(logs.filter((l) => l.includes("a write failed"))).toHaveLength(1);
+  });
+
+  it("a room whose file is damaged doesn't stop the relay or the other rooms", async () => {
+    const first = await start();
+    const bad = await create(first);
+    const good = await create(first);
+    await first.stop();
+    writeFileSync(
+      join(dir, "rooms", `${bad.room_id}.db`),
+      "this isn't a database, not at all".repeat(200),
+    );
+    const second = await start();
+    expect(await join_(second, bad.room_id, bad.invite.code)).toEqual(internalError);
+    const ws = await ask(`${second.url}/v1/rooms/${bad.room_id}/ws`, "GET", UPGRADE);
+    expect({ status: ws.status, body: ws.body }).toEqual(internalError);
+    expect((await join_(second, good.room_id, good.invite.code)).status).toBe(200);
+    expect(logs.some((l) => l.includes(bad.room_id) && l.includes("can't be opened"))).toBe(true);
+    expect(logs.join()).not.toContain(dir);
+  });
+});

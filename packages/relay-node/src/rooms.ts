@@ -69,9 +69,10 @@ export class Rooms {
 
   constructor(private readonly o: RoomsOptions) {
     this.dir = join(o.dataDir, "rooms");
-    // Messages and token hashes are in here: for this user only.
+    // Messages and token hashes are in here: for this user only. The folder
+    // around it may be one that was there before, so its rights are its owner's.
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    chmodSync(o.dataDir, 0o700);
+    chmodSync(this.dir, 0o700);
     this.lock = lockFolder(o.dataDir);
   }
 
