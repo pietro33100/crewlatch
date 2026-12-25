@@ -49,6 +49,8 @@ describe("members remove", () => {
     const back = b.invite;
     expect(await b.run(["members", "remove", "Eve"])).toBe(0);
     expect(b.out).toContain("Removed Eve");
+    expect(b.out).toContain("To end one: crewlatch invite --cancel <its id>");
+    expect(b.asked).toEqual([]); // nobody is there to answer
     expect(revoked(idOf("Eve"))).toBe(true);
     expect(await b.run(["tasks"], eve)).toBe(1);
     expect(b.out).toMatch(/doesn't accept this machine's token|you were removed/);

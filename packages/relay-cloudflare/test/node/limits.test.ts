@@ -195,6 +195,25 @@ describe("socket caps", () => {
     expect(r.engine.stats().sockets).toBe(LIMITS_RELAY.adminSockets);
   });
 
+  it("gives nobody a place for naming another member's agent", async () => {
+    const r = new TestRelay();
+    const c = await r.createRoom();
+    const [bo, cy, dee] = [
+      await r.join(c.invite.code, "Bo"),
+      await r.join(c.invite.code, "Cy"),
+      await r.join(c.invite.code, "Dee"),
+    ];
+    const agent = { machine_label: "x" };
+    await r.connect(bo.token, { agent });
+    const [agent_id] = Object.keys(r.engine.state.agents);
+    for (let i = 1; i < LIMITS_RELAY.socketsPerMember; i++) await r.connect(bo.token, {});
+    for (let i = 0; i < LIMITS_RELAY.socketsPerMember; i++) await r.connect(cy.token, {});
+    const s = await r.open();
+    const hello = { v: 1, kind: "hello", token: dee.token, agent, agent_id };
+    await r.engine.onFrame(s, JSON.stringify(hello));
+    expect(s.closed?.code).toBe(4429);
+  });
+
   it("counts a connection that names an agent and doesn't take its place", async () => {
     const r = new TestRelay();
     const c = await r.createRoom();

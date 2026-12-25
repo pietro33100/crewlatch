@@ -405,6 +405,21 @@ describe("join, in a clone that isn't on the room's branch", () => {
     git(theirs, "branch", "--no-track", "hack/main", "origin/hack/main~1");
     expect(await joinThere()).toBe(1);
     expect([branch(theirs), mine()]).toEqual(["main", "mine\n"]);
+    // And if this clone is on the branch, from before the room.
+    git(theirs, "switch", "-q", "--no-track", "-C", "hack/main", "origin/main");
+    expect(await joinThere()).toBe(1);
+    expect(b.out).toContain("local.cfg");
+    expect(mine()).toBe("mine\n");
+  });
+
+  it("isn't misled by a hook of theirs that fails after the switch", async () => {
+    const hook = join(theirs, ".git", "hooks", "post-checkout");
+    writeFileSync(hook, "#!/bin/sh\nexit 1\n");
+    chmodSync(hook, 0o755);
+    answer(YES);
+    expect(await joinThere()).toBe(0);
+    expect(branch(theirs)).toBe("hack/main");
+    expect(b.out).toContain("Joined as Bo.");
   });
 
   it("neither switches nor spends the invite after a no, or over uncommitted work", async () => {
