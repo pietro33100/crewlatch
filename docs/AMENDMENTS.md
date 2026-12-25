@@ -216,3 +216,7 @@ Each item's decision is recorded under its heading.
 - **The plugin is enabled per person and repo**, in `.claude/settings.local.json`, by `join` and `room create`, after a yes. DESIGN §3 and ADR 0008 had planned the committed `.claude/settings.json`. This way no repo gets a new committed file, and nobody gets a plugin that they didn't ask for. It is installed with `--scope local` (F77).
 - **`room create` can put `.crewlatch.json` on the integration branch, and `join` can fetch it from there and switch to that branch.** Until now both only printed the git commands. Only after a yes from a person, in a terminal outside Claude Code; otherwise they still print them. The v0.1 demo asks for zero git commands from people.
 - **A limit on leased patterns: 10,000 in a room, 2,500 per agent.** Without it, 2,000 leases of 50 long patterns could add about 50 MB to a room's state, against 128 MB of memory for a Durable Object. Now leases stay under about 5 MB. A claim takes at most 50 patterns.
+- **As built, beyond the plan's text:**
+  - `room create` also switches the clone to the integration branch, in the same question as the push.
+  - `crewlatch members`, `members remove <name or id>` and `invite --cancel <id>` are new. Spec §7 and §12 want invites and tokens to be revocable; the relay could do it, and no command did. Only an admin can use the last two, and Claude can't remove anyone.
+  - One member can have at most 100 of a room's 256 connections.

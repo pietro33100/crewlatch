@@ -67,10 +67,10 @@ Core's `SCHEMA`/`SQL` (ADR 0004), shared with Phase 7: `events`, `snapshot`, `sn
 ### Limits (A15 and DESIGN §9)
 - Inbound text frames: **16 KiB until a `hello` succeeds** (larger: `err too_large`, close 1009); **1 MiB after** (larger: `err too_large`, no idempotency row, the socket stays open). Sizes are UTF-8 bytes. Binary frames: `err bad_request`, close 1003.
 - Outbound frames over 1 MiB (in practice, large snapshots) go as ordered `part` frames.
-- 20 commands per second per connection, burst 40 (`rate_limited`). 256 sockets per room, of which at most 32 wait for hello (the oldest makes way).
+- 20 commands per second per connection, burst 40 (`rate_limited`). 256 sockets per room, of which at most 32 wait for hello (the oldest makes way), and at most 100 of one member (added in Phase 8, so that an admin can always get in to remove them; the 101st gets 4429).
 
 ### Close codes
-Clients close with 1000. The relay sends: 1002 protocol (unknown `v`) · 1003 binary · 1009 too large (before hello) · 4401 unauthorized (3 failed hellos) · 4403 revoked · 4408 timeout (no hello in 10 s, made way for a newcomer, or stale) · 4409 replaced · 4429 full (core refused `agent_connect`, in practice the agent cap). A room that doesn't exist, or too many sockets, is refused before the upgrade (HTTP 404, 429).
+Clients close with 1000. The relay sends: 1002 protocol (unknown `v`) · 1003 binary · 1009 too large (before hello) · 4401 unauthorized (3 failed hellos) · 4403 revoked · 4408 timeout (no hello in 10 s, made way for a newcomer, or stale) · 4409 replaced · 4429 full (core refused `agent_connect`, in practice the agent cap; or one member's share of sockets). A room that doesn't exist, or too many sockets, is refused before the upgrade (HTTP 404, 429).
 
 ### Config and dependencies
 - `wrangler.jsonc`: `compatibility_date` 2026-12-17 (after 2026-04-07, the date R5 gives for automatic replies to close frames; locally they didn't happen, so `webSocketClose` replies itself, see R6), no `nodejs_compat`, the `ROOM` binding, and the declarative `"exports": {"Room": {"type": "durable-object", "storage": "sqlite"}}`. **Once deployed with `exports`, a Worker can't go back to the `migrations` array, and the storage type is fixed.** `send_metrics: false`.

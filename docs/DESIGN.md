@@ -270,7 +270,7 @@ This is as spec §9, with these clarifications:
   - 50 agents, 500 tasks, 2,000 leases and 10,000 leased patterns per room (A21);
   - message text ≤ 500 chars and summary ≤ 1,000;
   - 20 commands per second per connection, with a burst of 40;
-  - 256 sockets per room, at most 32 of them before `hello` (a newcomer closes the oldest); 100 usable invites.
+  - 256 sockets per room, at most 32 of them before `hello` (a newcomer closes the oldest) and at most 100 of one member; 100 usable invites.
 
 ## 10. Core engine, tasks and planning (Phases 1 and 5)
 - **State** holds settings, members, agents, tasks, leases, messages (a ring of the last 1,000), contracts, slot, `seq` and `paused`.
@@ -315,11 +315,13 @@ Text-keyed tables are `WITHOUT ROWID`, so an insert is one billed row, not two. 
 Rooms boot from the snapshot plus the tail of the log. Events below the snapshot's `seq` may be pruned. So invariant 5, "replay from empty reproduces state", is checked over the full log in core tests and over snapshot-plus-tail in the relays. The DO uses no secondary indexes beyond primary keys, because index rows are billed as rows written (F32).
 
 ## 12. Security (spec §12)
+Who is trusted with what, and the test behind each requirement: `docs/security.md`.
+
 - **Transport:** `wss` except for `ws://127.0.0.1`/`localhost`, which the CLI enforces.
 - **Credentials:**
-  - Tokens are 32 random bytes encoded as base64url and stored as SHA-256 hashes, checked with `timingSafeEqual`.
+  - Tokens are 32 random bytes encoded as base64url and stored as SHA-256 hashes, and looked up by them.
   - Tokens are bound to the relay URL and room in the credentials file (§6).
-  - Invite codes are random, expire (default 24 h), allow N uses, and can be revoked.
+  - Invite codes are random, expire (default 24 h), allow N uses, and can be revoked: `crewlatch invite --cancel`. `crewlatch members remove` ends a member's token, sockets and invites.
 - **Validation and limits:** every frame and tool input is validated with zod, and size and rate limits apply, in both the relay and the local process.
 - **What leaves the machine:** repo-relative paths, task metadata, ≤ 500-char text, contract summaries, branch names and shas. An outgoing-frame scrubber rejects anything that looks like an absolute path, `$HOME` or an env dump, and it is unit-tested. Lists of repo paths are held to the lease path rules instead, so that a folder named `home` or `root` is fine.
 - **Names** (member display names and agent names) are limited to 1–32 chars from `[A-Za-z0-9 ._-]`, because they appear in deny reasons and labels.
@@ -328,7 +330,7 @@ Rooms boot from the snapshot plus the tail of the log. Events below the snapshot
   - It can never approve anything. `_hook` never emits `allow` (§3), and there is no permission relay; `claude/channel/permission` is never declared (F20).
 - **Local IPC:**
   - The waiter socket lives in a 0700 directory, or is a named pipe on Windows. It is not a TCP port, and the waiter never forwards what it reads.
-  - The local process has no HTTP listener. The relay is one: listening on loopback, it refuses a foreign `Host` and any `Origin` (ADR 0015).
+  - The local process has no HTTP listener. The relay is one: listening on loopback, it refuses a foreign `Host` and any `Origin` (ADR 0015). So does the stand-in API of `doctor --probe`.
 - **Logs:**
   - Credentials files are 0600, and logs are redacted. So are the relay's room files and its create secret on Node, in a 0700 folder.
   - `doctor` masks tokens and paths under `$HOME`.

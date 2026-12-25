@@ -80,6 +80,30 @@ export const http = (R: RelayTarget): void => {
       expect(w.member).toEqual({ id: j.body.member_id, role: "member" });
     });
 
+    it("a room's tokens, invites and news are its own", async () => {
+      const [one, two] = [await R.createRoom(), await R.createRoom()];
+      const ada = new SimAgent(R, one.room_id, one.token);
+      const eve = new SimAgent(R, two.room_id, two.token);
+      await ada.connect();
+      await eve.connect();
+      const stray = new SimAgent(R, one.room_id, two.token);
+      await expect(stray.connect()).rejects.toThrow("unknown or revoked token");
+      expect(await R.join(one.room_id, two.invite.code, "Eve")).toEqual({
+        status: 403,
+        body: { code: "forbidden", message: "invalid or expired invite" },
+      });
+      // An admin there is nobody here.
+      const revoke = await eve.cmd("member_revoke", { member_id: one.member_id });
+      expect(revoke).toMatchObject({ kind: "err", code: "not_found" });
+      const before = eve.events.length;
+      await ada.ok("lease_acquire", { patterns: ["src/**"], mode: "exclusive" });
+      await eve.ok("lease_acquire", { patterns: ["src/**"], mode: "exclusive" });
+      await eve.until(() => eve.events.length > before);
+      const said = JSON.stringify(eve.events.slice(before));
+      expect(eve.types().slice(before)).toEqual(["lease_acquired"]);
+      expect(said).not.toContain(ada.agentId ?? "no agent");
+    });
+
     it("refuses unknown rooms without creating any storage", async () => {
       const id = "r_neverexisted";
       expect(await R.join(id, "ABC", "Bo")).toEqual({

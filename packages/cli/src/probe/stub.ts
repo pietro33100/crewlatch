@@ -30,7 +30,14 @@ const send = (res: ServerResponse, type: string, data: object): void => {
 export const startStub = async (script: Script): Promise<Stub> => {
   const requests: Body[] = [];
   let served = 0;
+  const error = (res: ServerResponse, status: number): void => {
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end('{"type":"error","error":{"type":"invalid_request_error","message":"stub"}}');
+  };
+  let own = "";
   const server = createServer((req, res) => {
+    // Spec §12: for programs on this machine, not for a web page that found the port.
+    if (req.headers.origin !== undefined || req.headers.host !== own) return error(res, 403);
     const parts: Buffer[] = [];
     req.on("data", (d: Buffer) => parts.push(d));
     req.on("end", () => void answer());
@@ -45,7 +52,12 @@ export const startStub = async (script: Script): Promise<Stub> => {
         );
         return;
       }
-      const body = JSON.parse(Buffer.concat(parts).toString("utf8")) as Body;
+      let body: Body;
+      try {
+        body = JSON.parse(Buffer.concat(parts).toString("utf8")) as Body;
+      } catch {
+        return error(res, 400);
+      }
       const main = (body.tools?.length ?? 0) > 0;
       const id = ++served;
       let blocks: Block[] = [{ text: "ok" }];
@@ -92,8 +104,9 @@ export const startStub = async (script: Script): Promise<Stub> => {
     };
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  own = `127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {
-    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    url: `http://${own}`,
     requests,
     close: () =>
       new Promise((resolve) => {
