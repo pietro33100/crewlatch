@@ -6,7 +6,7 @@
 - **Assumed:** how much work a team does in 48 hours. No hackathon has been run yet.
 - **Assumed (UNDOCUMENTED):** production counts rows the way local workerd's SQL cursors report them (`rowsWritten`, `rowsRead`). Cloudflare bills by the same counters, and says a full scan counts every row it scans, but no page says the local runtime matches.
 
-**In short:** four agents that work around the clock for 48 hours, each finishing a task every 20 minutes, use about a fifth of the Workers Free plan's tightest daily limit. **That costs nothing.**
+**In short:** four agents that work around the clock for 48 hours, each finishing a task every 20 minutes, stay within the Workers Free plan's daily limits. **That costs nothing.** The tightest is duration: at most 83% of it, if the room never sleeps. Rows written come to about a fifth of theirs.
 
 ## Measured: what agents send
 `pnpm demo --auto` on 2026-12-25: real Claude Code 2.1.358 sessions (haiku) against the Node relay, which stores one row per command. Four sessions, two tasks claimed, edited and merged, one file edited that no task covers, one denied edit, one crash. The relay stored 28 commands and 49 events:
@@ -20,7 +20,7 @@
 | Importing the tasks | 1 | 1 |
 | An edit that is checked, allowed or denied | **0** (answered on the agent's own machine) | |
 
-- That is all 28, so none was refused and nothing else is sent.
+- That is all 28. The relay stores a row for a refused command too, so refusals would be in the count. Not in it, because they aren't stored: connecting, pings, listing invites, and commands over the rate limit.
 - Each command made 1.2 events on average, so it writes 2.2 rows. Connecting adds 2 events for a new agent, and leaving 1.
 - **Not in the demo, which took a minute:** a lease is renewed every 10 minutes while its task is open (one command for all of an agent's leases), and a quiet connection pings every 30 s. Both are in the code and its tests.
 - The demo's own rate, 26 commands in one minute of agents being connected, says nothing about a hackathon: its tasks are one-word edits. So the estimate below counts turns and tasks, not minutes.

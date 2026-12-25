@@ -69,7 +69,7 @@ CREWLATCH_RELAY_DATA=/var/lib/crewlatch CREWLATCH_RELAY_NAMES=relay.example.com 
 
 | Variable | Default | |
 |---|---|---|
-| `ROOM_CREATE_SECRET` | none | What making a room takes. Without one nobody can make rooms; the rooms that exist go on |
+| `ROOM_CREATE_SECRET` | none | What making a room takes: up to 512 letters, digits and signs, no spaces. Without one nobody can make rooms; the rooms that exist go on |
 | `ROOM_CREATE_SECRET_FILE` | none | A file with the secret in it instead. The relay doesn't start if it can't read it |
 | `CREWLATCH_RELAY_DATA` | `/data` in Docker, else `./crewlatch-relay-data` | The folder for the rooms |
 | `CREWLATCH_RELAY_HOST` | `0.0.0.0` in Docker, else `127.0.0.1` | The address it listens on |
@@ -89,15 +89,19 @@ CREWLATCH_RELAY_DATA=/var/lib/crewlatch CREWLATCH_RELAY_NAMES=relay.example.com 
 - **Updates.** Update the relay before the team updates the plugin: `crewlatch merge` needs a relay at least as new as itself, and says so. Build the image again, then `docker rm --force crewlatch-relay` and the `docker run` from above. The volume stays, and agents reconnect by themselves.
 - **A restart** loses nothing that the relay had confirmed, also after a crash. Agents that were connected get the room's grace period (30 minutes unless you changed it) to come back before their work is given up.
 - **One relay per folder.** A second one refuses to start: "another relay is using this data folder". Don't put the folder on a network drive: SQLite's locks and its log don't work reliably there.
-- **A new create secret:** change it and restart. Rooms, members and invites stay as they are.
+- **A new create secret:** put it in `relay.env`, then `docker rm --force crewlatch-relay` and the `docker run` from above. `docker restart` isn't enough: a container keeps the environment it was made with, so the old secret would go on working. Without Docker, change it and restart. Rooms, members and invites stay as they are.
 - **Removing a room:** stop the relay and delete its files. There is no command for it yet.
 - **Logs** are a few fixed lines, never what is said in a room: `docker logs crewlatch-relay`.
 
 | The log says | What to do |
 |---|---|
 | `room r_…: a write failed; opening it again` | Look at the disk. The room starts again from what was confirmed |
-| `room r_…: can't be opened; trying again in 60 s` | Its file is damaged, or this user can't read it. The other rooms go on. Restore it from a backup |
+| `room r_…: can't be opened` | Its file is damaged or was emptied, or this user can't read it. The relay touches nothing, tries again every minute, and the other rooms go on. Restore it from a backup |
+| `room r_…: removed; it was never finished` | The relay stopped while it was making this room, and nobody ever got into it |
+| `a room couldn't be made` | Look at the disk, and at the folder's owner |
+| `an agent left, and that couldn't be stored; trying again` | The disk may be full. The agent goes offline as soon as there is room again |
 | `a frame failed; replied internal`, `alarm failed; retrying in 60 s` | One command or timer failed and changed nothing. If it repeats, look at the disk: it may be full |
+| `an event failed`, `the alarm failed` | The same, or a room that broke; then the line about the room is beside it |
 | `clock stepped back; acting at the last event's time` | The server's clock was set back. Nothing is wrong unless it goes on |
 
 ADR 0015 has the measured speed.

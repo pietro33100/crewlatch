@@ -15,15 +15,16 @@ Goal 6 of the spec is a relay that a team can also host itself, from the same co
 **One process per data folder.** Two processes on one room would each keep a state of their own, and two agents could hold one lease. SQLite holds an exclusive lock on `relay.lock` for as long as the process lives. The system lets go of it however the process ends, so there is no stale lock to clean up. It isn't a lock on the room files, so `sqlite3 … .backup` works on a running relay.
 
 **A room's id is its file's name**, so only ids of the exact form that the relay makes are opened (`r_` and 16 lowercase characters). On macOS and Windows `R_ABC` and `r_abc` are one file, and would otherwise be two engines on it.
-- A file with no tables is a room whose creation was cut short. It is removed, because nobody ever got a token for it. Any other file that has no room in it stays where it is and is reported.
+- A file with no tables is a room whose creation was cut short. It is removed, because nobody ever got a token for it, and the log says so. An empty file with a log (`-wal`) beside it is something else: a restore that was cut short, say. SQLite would delete that log on opening the file, so the relay looks first. That file, and any other that has no room in it, stays as it is and is reported.
 
 **A confirmed command is on the disk.** WAL with `synchronous=FULL`: each commit waits for the disk before the reply goes out. On macOS that needs `fullfsync` as well, since a plain fsync there stops at the drive's cache; it costs 3 ms a commit.
 
-**A failed write ends the room, not the relay.** After an I/O error nobody knows what is on the disk. The engine sends nothing more, the room's sockets are cut, and it opens again from its file, as the Durable Object does through `abort()`. A full disk is milder: SQLite rolls back, the command gets `internal`, and the room goes on. A damaged file is tried again every minute, and the other rooms go on.
+**A failed write ends the room, not the relay.** After an I/O error nobody knows what is on the disk. The engine sends nothing more, the room's sockets are cut, and it opens again from its file, as the Durable Object does through `abort()`: after a second, and then once a minute if that didn't help. A damaged file is tried again every minute too, and the other rooms go on.
+- **A full disk is milder:** SQLite rolls back, the command gets `internal`, and the room goes on. An agent that leaves just then is the hard case, because its going offline can't be stored, and nobody repeats it. So the engine, on either relay, reconciles again at the next event, and sets an alarm for a minute later. The phase review found this: before, such an agent kept its task for good.
 
 **Stopping is the same as crashing.** Sockets are closed with 1001, and the engine isn't told. The next start opens every room once: agents that were online go offline and get their grace period from then on, and what fell due meanwhile is done. There is one path, and the `kill -9` test covers it.
 
-**Rooms are opened when somebody asks, and closed when idle** (no sockets, nothing due, nothing under way). The timer looks at the clock at least once a minute, because `setTimeout` fires at once for anything beyond 24.8 days and stands still while a laptop sleeps.
+**Rooms are opened when somebody asks, and closed when idle** (no sockets, nothing due, nothing under way) and not used for a minute. Opening a 12 MB room takes about 6 ms of the only thread, and the room's id is in the repository, so without that minute anybody could make the relay do it over and over. The timer looks at the clock at least once a minute, because `setTimeout` fires at once for anything beyond 24.8 days and stands still while a laptop sleeps.
 
 **Clients that go bad:**
 - Pings every 20 s; gone after two without an answer. A client that is still working through what it was sent counts as alive.
@@ -31,7 +32,7 @@ Goal 6 of the spec is a relay that a team can also host itself, from the same co
 - `ws` cuts off frames over 1 MiB + 64 KiB with 1009. Up to there the engine decides, as on Cloudflare (A15).
 
 **No HTTPS, and nothing but this machine by default.** It listens on 127.0.0.1 unless told otherwise. The guide puts Caddy or another proxy in front, which gets certificates better than we would. The CLI already refuses `ws://` to other machines.
-- On loopback a request with an `Origin`, or for a foreign `Host`, gets 403 (spec §12), so that a web page can't use the relay, also not through DNS rebinding. Node's WebSocket client sends no `Origin` (tested on 24.18). The names that a proxy passes on go into `CREWLATCH_RELAY_NAMES`.
+- On loopback (by the address that the system reports, so `127.1` counts) a request with an `Origin`, or for a foreign `Host`, gets 403 (spec §12), so that a web page can't use the relay, also not through DNS rebinding. Node's WebSocket client sends no `Origin` (tested on 24.18). The names that a proxy passes on go into `CREWLATCH_RELAY_NAMES`.
 
 **`crewlatch relay dev` is this relay, in-process.** It needs neither wrangler nor a checkout. Its rooms and a generated create secret are in `~/.crewlatch/relay`, or in `--data`. `room create` reads that secret for a relay on this machine, and for no other.
 - The relay is a bundle of its own, `dist/relay.js` (1 MB), which only this command loads. The Docker image runs the same file. `ws` is CommonJS, so the bundle defines `require`, and it never looks for `ws`'s optional native helpers outside itself.
