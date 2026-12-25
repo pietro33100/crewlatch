@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 8: hardening and the v0.1 release. Built and reviewed locally; nothing is pushed, published or public.** Branch `phase-8`, from `phase-7`. `main` is at `phase-7` (`0089632`). What comes next needs your OK, step by step: see Next.
+**Phase 8: hardening and the v0.1 release. Built and reviewed. Pushed on 2026-12-25 with your OK; CI isn't green yet. Nothing is published or public.** Branch `phase-8`, from `phase-7`. `main` is at `phase-7` (`0089632`). What comes next needs your OK, step by step: see Next.
 
 ## Phase 8 (2026-12-25)
 Someone without this checkout can install Crewlatch, and set a repository up without typing a git command. ADR 0016 records how it is delivered; A21 the changes to the spec; `docs/security.md` the security review.
@@ -45,7 +45,8 @@ Someone without this checkout can install Crewlatch, and set a repository up wit
 - Property tests pass with 2,000 runs each. Both smoke checks, `claude plugin validate --strict` and `pnpm demo --auto` pass.
 - **The README's quickstart, word for word,** in a clean home with an npm stand-in: it works, with 6 seconds of commands, eight answers (npx's one included) and no git command. The plan came from `examples/tasks.yaml`, since `/crewlatch:plan` needs a real model. It showed that npx asked about the download twice; fixed (F83).
 - **Teeth check:** 42 planted bugs. Three got through: two have a test now, and one changed nothing, because a second check covers it.
-- **CI has not run on this phase.** The new Windows code (starting git by its full path) and `release.yml` have never run where they are meant to.
+- **CI's first run** (2026-12-25, `602e625`): Windows passed on Node 24 and 26, the code that starts git and node by their full path included, with 1,181 tests and 29 contract tests; Docker passed too. On Ubuntu two tests failed because of what they expected of the machine. One took the user name `runner` for a person's, and one waited for a question that npx doesn't ask in CI. Both were reproduced here and corrected. The second run waits for your OK to push.
+- `release.yml` has never run.
 
 **History scan before going public** (every file version on every branch, all commit messages and authors): no keys, tokens, private addresses, email addresses of yours, or home folders. Your first name is in three files (`docs/DESIGN.md`, `docs/MASTER_PROMPT.md` and a test), and the computer model in two. Every commit is by `pietro33100` with GitHub's no-reply address. The old branches `phase-0` to `phase-7` and the past Actions logs become public with the repository.
 
@@ -520,7 +521,7 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 
 ## Next
 Each step needs your OK by itself:
-1. Push `phase-8` and watch CI. Before that, an ultrareview if you want one; only you can start it (`/code-review ultra`).
+1. Push the two corrected tests and watch CI's second run. An ultrareview if you want one; only you can start it (`/code-review ultra`).
 2. Move `main` to it.
 3. Make the repository public. Anyone can then copy all of it, for good.
 4. You publish `0.1.0-rc.1` to npm, with your second factor (CONTRIBUTING.md has the commands).
