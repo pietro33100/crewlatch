@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 8: hardening and the v0.1 release. Built and reviewed. Pushed with your OK, and CI is green. Nothing is published or public.** Branch `phase-8`, from `phase-7`. `main` moved to it (`ee3b77d`) on 2026-12-26; what came after that commit is only on `phase-8`. What comes next needs your OK, step by step: see Next.
+**Phase 8: hardening and the v0.1 release. Built and reviewed. CI is green, `main` is at it, and the repository is public since 2026-12-26. Nothing is on npm yet.** Branch `phase-8`, from `phase-7`. What comes next needs your OK, step by step: see Next.
 
 ## Phase 8 (2026-12-25)
 Someone without this checkout can install Crewlatch, and set a repository up without typing a git command. ADR 0016 records how it is delivered; A21 the changes to the spec; `docs/security.md` the security review.
@@ -521,9 +521,9 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 
 ## Next
 Each step needs your OK by itself:
-1. ~~Push `phase-8`, and move `main` to it~~: done on 2026-12-26.
-2. Push the README and the templates, and move `main` to them when CI is green. An ultrareview if you want one; only you can start it (`/code-review ultra`).
-3. Make the repository public. Anyone can then copy all of it, for good.
+1. ~~Push `phase-8`, and move `main` to it~~: done on 2026-12-26 (`95f53db`).
+2. ~~Make the repository public~~: done on 2026-12-26, with private vulnerability reporting on. Before that, the history, 42 CI runs' logs and the one pull request were scanned: no secrets, no private addresses.
+3. Protect `main` on GitHub (CONTRIBUTING.md). An ultrareview if you want one; only you can start it (`/code-review ultra`).
 4. You publish `0.1.0-rc.1` to npm, with your second factor (CONTRIBUTING.md has the commands).
 5. Install it for real from GitHub and npm. Then set up trusted publishing, run `release.yml` for `0.1.0`, approve it, and tag it.
 6. Optional: deploy the relay to your Cloudflare account and run the smoke check against it.
