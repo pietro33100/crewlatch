@@ -1,7 +1,7 @@
 # Progress
 
 ## Current phase
-**Phase 8: hardening and the v0.1 release. Built and reviewed. Pushed on 2026-12-25 with your OK; CI isn't green yet. Nothing is published or public.** Branch `phase-8`, from `phase-7`. `main` is at `phase-7` (`0089632`). What comes next needs your OK, step by step: see Next.
+**Phase 8: hardening and the v0.1 release. Built and reviewed. Pushed with your OK, and CI is green. Nothing is published or public.** Branch `phase-8`, from `phase-7`. `main` moved to it (`ee3b77d`) on 2026-12-26; what came after that commit is only on `phase-8`. What comes next needs your OK, step by step: see Next.
 
 ## Phase 8 (2026-12-25)
 Someone without this checkout can install Crewlatch, and set a repository up without typing a git command. ADR 0016 records how it is delivered; A21 the changes to the spec; `docs/security.md` the security review.
@@ -12,7 +12,7 @@ Someone without this checkout can install Crewlatch, and set a repository up wit
 - **`crewlatch members`, `members remove` and `invite --cancel`.** The relay could do this all along, and no command did.
 - **`doctor` looks at the installed plugin:** whether it is on here, and whether it and the command have different versions.
 - **`pnpm demo --release`:** §11's acceptance with two real sessions, on the packed package.
-- **README, CHANGELOG, CONTRIBUTING, SECURITY** and `examples/tasks.yaml`. The install test takes its commands from the README.
+- **README, CHANGELOG, CONTRIBUTING, SECURITY** and `examples/tasks.yaml`. The install test takes its commands from the README, the one that takes the plugin out included. After the report, the README got real output, a diagram, a table of commands and a section on taking it out, and `.github` got templates for issues and pull requests. There is no code of conduct, because it needs an address to write to.
 - **`release.yml`,** started by hand. It hands a version in to npm, and a person approves it with a second factor. No token is stored.
 - No new dependency.
 
@@ -45,7 +45,7 @@ Someone without this checkout can install Crewlatch, and set a repository up wit
 - Property tests pass with 2,000 runs each. Both smoke checks, `claude plugin validate --strict` and `pnpm demo --auto` pass.
 - **The README's quickstart, word for word,** in a clean home with an npm stand-in: it works, with 6 seconds of commands, eight answers (npx's one included) and no git command. The plan came from `examples/tasks.yaml`, since `/crewlatch:plan` needs a real model. It showed that npx asked about the download twice; fixed (F83).
 - **Teeth check:** 42 planted bugs. Three got through: two have a test now, and one changed nothing, because a second check covers it.
-- **CI's first run** (2026-12-25, `602e625`): Windows passed on Node 24 and 26, the code that starts git and node by their full path included, with 1,181 tests and 29 contract tests; Docker passed too. On Ubuntu two tests failed because of what they expected of the machine. One took the user name `runner` for a person's, and one waited for a question that npx doesn't ask in CI. Both were reproduced here and corrected. The second run waits for your OK to push.
+- **CI's first run** (2026-12-25, `602e625`): Windows passed on Node 24 and 26, the code that starts git and node by their full path included, with 1,181 tests and 29 contract tests; Docker passed too. On Ubuntu two tests failed because of what they expected of the machine. One took the user name `runner` for a person's, and one waited for a question that npx doesn't ask in CI. Both were reproduced here and corrected. **The second run** (2026-12-26, `ee3b77d`) passed on all seven jobs, and so did the run on `main`.
 - `release.yml` has never run.
 
 **History scan before going public** (every file version on every branch, all commit messages and authors): no keys, tokens, private addresses, email addresses of yours, or home folders. Your first name is in three files (`docs/DESIGN.md`, `docs/MASTER_PROMPT.md` and a test), and the computer model in two. Every commit is by `pietro33100` with GitHub's no-reply address. The old branches `phase-0` to `phase-7` and the past Actions logs become public with the repository.
@@ -521,8 +521,8 @@ Recorded rather than changed: the idempotency key has no agent in it (ADR 0005),
 
 ## Next
 Each step needs your OK by itself:
-1. Push the two corrected tests and watch CI's second run. An ultrareview if you want one; only you can start it (`/code-review ultra`).
-2. Move `main` to it.
+1. ~~Push `phase-8`, and move `main` to it~~: done on 2026-12-26.
+2. Push the README and the templates, and move `main` to them when CI is green. An ultrareview if you want one; only you can start it (`/code-review ultra`).
 3. Make the repository public. Anyone can then copy all of it, for good.
 4. You publish `0.1.0-rc.1` to npm, with your second factor (CONTRIBUTING.md has the commands).
 5. Install it for real from GitHub and npm. Then set up trusted publishing, run `release.yml` for `0.1.0`, approve it, and tag it.
